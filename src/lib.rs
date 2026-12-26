@@ -5,10 +5,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub mod tui;
+pub use tui::{tui_main, TuiState};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_CONTEXT_CAP: usize = 60_000;
@@ -106,6 +110,54 @@ pub struct Runtime {
     pub state: Mutex<State>,
     pub config: Config,
     pub state_dir: PathBuf,
+    /// Optional channel for child agent events (the parent turn receives its own sink).
+    pub events: Option<mpsc::Sender<(String, EngineEvent)>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineEvent {
+    TextDelta(String),
+    ToolCall { name: String, arguments: String },
+    ToolResult { name: String, result: String },
+    Status(String),
+    Done(String),
+    Error(String),
+}
+
+pub trait EventSink {
+    fn emit(&mut self, event: EngineEvent);
+}
+
+/// Headless sink preserving stdout streaming and tool lines on stderr.
+pub struct IoEventSink<'a, W: Write, E: Write> {
+    pub out: &'a mut W,
+    pub err: &'a mut E,
+}
+
+impl<W: Write, E: Write> EventSink for IoEventSink<'_, W, E> {
+    fn emit(&mut self, event: EngineEvent) {
+        match event {
+            EngineEvent::TextDelta(chunk) => {
+                let _ = self.out.write_all(chunk.as_bytes());
+                let _ = self.out.flush();
+            }
+            EngineEvent::ToolCall { name, arguments } => {
+                let _ = writeln!(self.err, "tool {}: {}", name, truncate(&arguments, 200));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct ChannelEventSink {
+    pub agent_id: String,
+    pub tx: mpsc::Sender<(String, EngineEvent)>,
+}
+
+impl EventSink for ChannelEventSink {
+    fn emit(&mut self, event: EngineEvent) {
+        let _ = self.tx.send((self.agent_id.clone(), event));
+    }
 }
 
 #[derive(Clone)]
@@ -198,11 +250,132 @@ pub fn run_root<W: Write, E: Write>(
     let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
     state.agents.push(agent.clone());
     save_state(state_dir, &state)?;
-    let runtime = Arc::new(Runtime { state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf() });
+    let runtime = Arc::new(Runtime { state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(), events: None });
     let ctx = AgentCtx {
         id: agent.id, name: agent.name, workspace: agent.workspace, cwd, depth: 0,
     };
-    run_agent(&runtime, &ctx, brief, out, err).map(|_| ())
+    let mut sink = IoEventSink { out, err };
+    run_agent(&runtime, &ctx, brief, &mut sink).map(|_| ())
+}
+
+/// Create a workspace for `dir` (default cwd) with a root agent named after the directory.
+pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Result<Agent, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create workspace dir {}: {}", dir.display(), e))?;
+    fs::create_dir_all(state_dir.join("sessions"))
+        .map_err(|e| format!("cannot create sessions dir: {}", e))?;
+    let ws = ensure_workspace(state, dir);
+    let name = ws.name.clone();
+    let mut agent = new_agent(state, None, &name, &ws.id, dir, state_dir);
+    agent.status = "idle".into();
+    state.agents.push(agent.clone());
+    save_state(state_dir, state)?;
+    Ok(agent)
+}
+
+/// Best-effort load of the last recorded history snapshot for an agent.
+pub fn load_session_history(state_dir: &Path, agent_id: &str) -> Vec<Message> {
+    let path = state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let Ok(raw) = fs::read_to_string(path) else { return Vec::new() };
+    raw.lines().rev()
+        .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok())
+        .unwrap_or_default()
+}
+
+/// Run a single turn for a registered agent, feeding events to `sink`.
+pub fn run_agent_turn(rt: &Arc<Runtime>, agent: &Agent, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+    let depth = {
+        let state = rt.state.lock().unwrap();
+        agent_depth(&state, agent)
+    };
+    let ctx = AgentCtx {
+        id: agent.id.clone(), name: agent.name.clone(), workspace: agent.workspace.clone(),
+        cwd: PathBuf::from(&agent.cwd), depth,
+    };
+    run_agent(rt, &ctx, brief, sink)
+}
+
+fn agent_depth(state: &State, agent: &Agent) -> usize {
+    let mut depth = 0;
+    let mut parent = agent.parent_id.as_deref();
+    while let Some(pid) = parent {
+        depth += 1;
+        if depth > MAX_DEPTH + 1 {
+            break;
+        }
+        parent = state.agents.iter().find(|a| a.id == pid).and_then(|a| a.parent_id.as_deref());
+    }
+    depth
+}
+
+#[derive(Default)]
+struct QueueState {
+    pending: HashMap<String, VecDeque<String>>,
+    active: HashSet<String>,
+}
+
+/// Runs agent turns on background threads with a per-agent prompt queue.
+pub struct Engine {
+    pub rt: Arc<Runtime>,
+    tx: mpsc::Sender<(String, EngineEvent)>,
+    queue: Arc<Mutex<QueueState>>,
+}
+
+impl Engine {
+    pub fn new(config: Config, state: State, state_dir: PathBuf) -> (Self, mpsc::Receiver<(String, EngineEvent)>) {
+        let (tx, rx) = mpsc::channel();
+        let rt = Arc::new(Runtime { state: Mutex::new(state), config, state_dir, events: Some(tx.clone()) });
+        (Self { rt, tx, queue: Arc::new(Mutex::new(QueueState::default())) }, rx)
+    }
+
+    /// Deliver `prompt` now if idle, or queue it for the current turn's boundary.
+    /// Returns true when a turn was started immediately.
+    pub fn submit(&self, agent_id: &str, prompt: &str) -> Result<bool, String> {
+        if prompt.trim().is_empty() {
+            return Err("prompt must not be empty".into());
+        }
+        let agent = {
+            let state = self.rt.state.lock().unwrap();
+            state.agents.iter().find(|a| a.id == agent_id).cloned()
+                .ok_or_else(|| format!("unknown agent {}", agent_id))?
+        };
+        let started = {
+            let mut q = self.queue.lock().unwrap();
+            if q.active.contains(agent_id) {
+                q.pending.entry(agent_id.to_string()).or_default().push_back(prompt.to_string());
+                false
+            } else {
+                q.active.insert(agent_id.to_string());
+                true
+            }
+        };
+        if started {
+            let rt = Arc::clone(&self.rt);
+            let tx = self.tx.clone();
+            let queue = Arc::clone(&self.queue);
+            let mut next_prompt = prompt.to_string();
+            thread::spawn(move || loop {
+                let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
+                let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
+                let next = {
+                    let mut q = queue.lock().unwrap();
+                    let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());
+                    if next.is_none() {
+                        q.active.remove(&agent.id);
+                    }
+                    next
+                };
+                match next {
+                    Some(p) => next_prompt = p,
+                    None => break,
+                }
+            });
+        }
+        Ok(started)
+    }
+
+    pub fn is_active(&self, agent_id: &str) -> bool {
+        self.queue.lock().unwrap().active.contains(agent_id)
+    }
 }
 
 fn next_created(state: &State) -> u64 {
@@ -234,6 +407,7 @@ fn set_status(rt: &Runtime, id: &str, status: &str) {
 
 fn append_session(rt: &Runtime, agent_id: &str, history: &[Message]) {
     let path = rt.state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let _ = fs::create_dir_all(path.parent().unwrap());
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
         if let Ok(line) = serde_json::to_string(history) {
             let _ = writeln!(f, "{}", line);
@@ -242,23 +416,31 @@ fn append_session(rt: &Runtime, agent_id: &str, history: &[Message]) {
     }
 }
 
-fn run_agent<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, out: &mut W, err: &mut E) -> Result<String, String> {
-    let result = agent_loop(rt, ctx, brief, out, err);
-    set_status(rt, &ctx.id, if result.is_ok() { "done" } else { "error" });
+fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+    set_status(rt, &ctx.id, "working");
+    sink.emit(EngineEvent::Status("working".into()));
+    let result = agent_loop(rt, ctx, brief, sink);
+    let status = if result.is_ok() { "done" } else { "error" };
+    set_status(rt, &ctx.id, status);
+    sink.emit(EngineEvent::Status(status.into()));
+    match &result {
+        Ok(text) => sink.emit(EngineEvent::Done(text.clone())),
+        Err(e) => sink.emit(EngineEvent::Error(e.clone())),
+    }
     result
 }
 
-fn agent_loop<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, out: &mut W, err: &mut E) -> Result<String, String> {
+fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
     let config = &rt.config;
-    let mut history = Vec::new();
-    if !config.system_prompt.is_empty() {
+    let mut history = load_session_history(&rt.state_dir, &ctx.id);
+    if history.is_empty() && !config.system_prompt.is_empty() {
         history.push(Message::new("system", Some(config.system_prompt.clone())));
     }
     history.push(Message::new("user", Some(brief.to_string())));
 
     for _ in 0..config.max_turns {
         let messages = trim_history(&history, config.context_cap);
-        let response = request(config, &messages, out)?;
+        let response = request(config, &messages, sink)?;
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
@@ -266,7 +448,6 @@ fn agent_loop<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str
                 ..Message::new("assistant", text)
             });
             append_session(rt, &ctx.id, &history);
-            let _ = out.flush();
             return Ok(response.text);
         }
         let text = if response.text.is_empty() { None } else { Some(response.text) };
@@ -275,8 +456,9 @@ fn agent_loop<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str
             ..Message::new("assistant", text)
         });
         for call in &response.tool_calls {
+            sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
             let result = execute_tool(&call.function.name, &call.function.arguments, rt, ctx);
-            let _ = writeln!(err, "tool {}: {}", call.function.name, truncate(&call.function.arguments, 200));
+            sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
             history.push(Message {
                 tool_call_id: Some(call.id.clone()),
                 name: Some(call.function.name.clone()),
@@ -362,7 +544,7 @@ fn tool_schemas() -> Value {
     ])
 }
 
-fn request<W: Write>(config: &Config, messages: &[Message], out: &mut W) -> Result<StreamResult, String> {
+fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink) -> Result<StreamResult, String> {
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let body = json!({
         "model": config.model,
@@ -384,10 +566,10 @@ fn request<W: Write>(config: &Config, messages: &[Message], out: &mut W) -> Resu
             }
             ureq::Error::Transport(t) => format!("request failed: {}", t),
         })?;
-    parse_sse(response.into_reader(), out)
+    parse_sse(response.into_reader(), sink)
 }
 
-fn parse_sse<R: Read, W: Write>(reader: R, out: &mut W) -> Result<StreamResult, String> {
+fn parse_sse<R: Read>(reader: R, sink: &mut dyn EventSink) -> Result<StreamResult, String> {
     let mut reader = BufReader::new(reader);
     let mut line = String::new();
     let mut text = String::new();
@@ -417,8 +599,7 @@ fn parse_sse<R: Read, W: Write>(reader: R, out: &mut W) -> Result<StreamResult, 
         let delta = &choice["delta"];
         if let Some(chunk) = delta["content"].as_str() {
             text.push_str(chunk);
-            let _ = out.write_all(chunk.as_bytes());
-            let _ = out.flush();
+            sink.emit(EngineEvent::TextDelta(chunk.to_string()));
         }
         if let Some(tcs) = delta["tool_calls"].as_array() {
             for tc in tcs {
@@ -558,9 +739,18 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
     let rt2 = Arc::clone(rt);
     let prompt = prompt.to_string();
     let result = thread::spawn(move || {
-        let mut err = StderrWriter;
         let mut captured = Vec::new();
-        run_agent(&rt2, &child_ctx, &prompt, &mut captured, &mut err)
+        let mut err = StderrWriter;
+        match rt2.events.clone() {
+            Some(tx) => {
+                let mut sink = ChannelEventSink { agent_id: child_ctx.id.clone(), tx };
+                run_agent(&rt2, &child_ctx, &prompt, &mut sink)
+            }
+            None => {
+                let mut sink = IoEventSink { out: &mut captured, err: &mut err };
+                run_agent(&rt2, &child_ctx, &prompt, &mut sink)
+            }
+        }
     }).join();
     match result {
         Ok(Ok(text)) => text,

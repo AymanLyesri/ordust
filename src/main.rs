@@ -1,4 +1,4 @@
-use ordust::{default_state_dir, format_tree, load_state, run_root, Config, StderrWriter, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
+use ordust::{default_state_dir, format_tree, load_state, run_root, tui_main, Config, StderrWriter, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -28,7 +28,8 @@ fn try_main() -> Result<(), String> {
     match args.next().as_deref() {
         Some("run") => try_run(args),
         Some("tree") => try_tree(args),
-        _ => Err("usage: ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR]".into()),
+        Some("tui") => try_tui(args),
+        _ => Err("usage: ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR] | ordust tui [--state-dir DIR]".into()),
     }
 }
 
@@ -96,4 +97,19 @@ fn try_tree(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         println!("{}", text);
     }
     Ok(())
+}
+
+fn try_tui(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut state_dir = None;
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_string(), Some(v.to_string())),
+            None => (arg, None),
+        };
+        match flag.as_str() {
+            "--state-dir" => state_dir = Some(take_value(inline, &mut args, &flag)?),
+            _ => return Err(format!("unknown argument: {}", flag)),
+        }
+    }
+    tui_main(state_dir.map(std::path::PathBuf::from).unwrap_or_else(default_state_dir))
 }
