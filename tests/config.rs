@@ -137,22 +137,22 @@ fn missing_key_model_and_bad_config_report_clear_errors() {
     assert!(err.contains("context_cap") && err.contains(&cfg.display().to_string()), "{}", err);
 
     fs::write(&cfg, "{}").unwrap();
-    let out = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    let out = bin().env("ORDUST_CONFIG", &cfg).arg("gui").output().unwrap();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("OPENAI_API_KEY") && stderr.contains(&cfg.display().to_string()), "{}", stderr);
     assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"), "alt screen entered on error");
 
     fs::write(&cfg, "{bad").unwrap();
-    let out = bin().env("ORDUST_CONFIG", &cfg).env("OPENAI_API_KEY", "k").arg("tui").output().unwrap();
+    let out = bin().env("ORDUST_CONFIG", &cfg).env("OPENAI_API_KEY", "k").arg("gui").output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains(&cfg.display().to_string()));
     assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"), "alt screen entered on bad config");
 }
 
 #[test]
-fn tui_flags_parse_and_reach_config() {
-    let sb = sandbox("tui-flags");
+fn gui_flags_parse_and_reach_config() {
+    let sb = sandbox("gui-flags");
     let prompt = sb.0.join("sys.txt");
     fs::write(&prompt, "SYSTEM PROMPT").unwrap();
     let state_flag = sb.0.join("st").display().to_string();
@@ -174,21 +174,21 @@ fn tui_flags_parse_and_reach_config() {
     assert_eq!(r.config.max_turns, 8);
     assert_eq!(r.state_dir, sb.0.join("st"));
 
-    let bad = bin().args(["tui", "--context-cap", "0"]).env("OPENAI_API_KEY", "k").output().unwrap();
+    let bad = bin().args(["gui", "--context-cap", "0"]).env("OPENAI_API_KEY", "k").output().unwrap();
     assert!(!bad.status.success());
     assert!(!String::from_utf8_lossy(&bad.stdout).contains("\x1b[?1049h"));
 }
 
 #[test]
-fn bare_ordust_boots_tui_config_resolution() {
+fn bare_ordust_boots_gui_config_resolution() {
     let sb = sandbox("bare");
     let cfg = sb.0.join("config.json");
     fs::write(&cfg, "{}").unwrap();
     let bare = bin().env("ORDUST_CONFIG", &cfg).output().unwrap();
-    let tui = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    let gui = bin().env("ORDUST_CONFIG", &cfg).arg("gui").output().unwrap();
     assert!(!bare.status.success());
-    assert_eq!(bare.status.code(), tui.status.code());
-    assert_eq!(bare.stderr, tui.stderr);
+    assert_eq!(bare.status.code(), gui.status.code());
+    assert_eq!(bare.stderr, gui.stderr);
     let stderr = String::from_utf8_lossy(&bare.stderr);
     assert!(stderr.contains("OPENAI_API_KEY") && stderr.contains(&cfg.display().to_string()), "{}", stderr);
     assert!(!String::from_utf8_lossy(&bare.stdout).contains("\x1b[?1049h"));
@@ -204,7 +204,7 @@ fn bare_ordust_boots_tui_config_resolution() {
         let help = bin().arg(flag).output().unwrap();
         assert!(help.status.success());
         let out = String::from_utf8_lossy(&help.stdout);
-        assert!(out.contains("usage: ordust [") && out.contains("default: TUI"), "{}", out);
+        assert!(out.contains("usage: ordust [") && out.contains("default: GUI"), "{}", out);
         assert!(!out.contains("\x1b[?1049h"));
     }
 }
@@ -261,7 +261,7 @@ fn config_headers_parsed_and_validated() {
     }).to_string()).unwrap();
     let err = resolve(CliOverrides::default(), &env).unwrap_err();
     assert!(err.contains("headers") && err.contains(&cfg.display().to_string()), "{}", err);
-    let out = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    let out = bin().env("ORDUST_CONFIG", &cfg).arg("gui").output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("headers"));
     assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"));

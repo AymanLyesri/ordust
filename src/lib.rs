@@ -1,8 +1,8 @@
 pub mod config;
 pub mod engine;
+pub mod gui;
 pub mod state;
 pub mod tools;
-pub mod tui;
 pub mod types;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
@@ -15,6 +15,6 @@ const MAX_BASH_OUTPUT: usize = 16_384;
 const MAX_READ_OUTPUT: usize = 32_768;
 
 pub use engine::{create_workspace, load_session_history, run_agent_turn, run_loop, run_root, Engine};
+pub use gui::{gui_main, GuiState};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
-pub use tui::{tui_main, TuiState};
 pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, Runtime, State, StderrWriter, ToolCall, Workspace};

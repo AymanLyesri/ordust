@@ -1,16 +1,15 @@
 use ordust::{
     create_workspace, load_state, run_agent_turn, ChannelEventSink, Config, Engine, EngineEvent,
-    EventSink, IoEventSink, Message, Runtime, State, TuiState, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP,
+    EventSink, IoEventSink, Message, Runtime, State, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP,
     DEFAULT_MAX_TURNS,
 };
-use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,8 +48,6 @@ struct FakeServer {
     gate: Option<mpsc::Sender<()>>,
     handle: Option<thread::JoinHandle<()>>,
 }
-
-use std::sync::{Arc, Mutex};
 
 impl FakeServer {
     fn start(responses: Vec<String>, gate_first: bool) -> Self {
@@ -104,13 +101,7 @@ impl FakeServer {
                 let _ = stream.flush();
             }
         });
-        Self {
-            url,
-            requests,
-            received,
-            gate: if gate_first { Some(gate_tx) } else { None },
-            handle: Some(handle),
-        }
+        Self { url, requests, received, gate: if gate_first { Some(gate_tx) } else { None }, handle: Some(handle) }
     }
 
     fn requests(&self) -> Vec<Value> {
@@ -268,62 +259,8 @@ fn engine_emits_events_for_tool_turn() {
     assert!(String::from_utf8(stderr).unwrap().contains("tool write:"));
 }
 
-fn buffer_text(buf: &Buffer) -> String {
-    (0..buf.area.height).map(|y| {
-        (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>()
-    }).collect::<Vec<_>>().join("\n")
-}
-
 #[test]
-fn test_backend_renders_tree_transcript_and_input() {
-    let sb = sandbox("render");
-    fs::create_dir_all(sb.state.join("sessions")).unwrap();
-    let root = agent("a1", "root-name", None, "w1", &sb.root, &sb.state, "done");
-    let kid = agent("a2", "kid-name", Some("a1"), "w1", &sb.root, &sb.state, "working");
-    fs::write(sb.state.join("sessions/a1.jsonl"),
-        serde_json::to_string(&vec![
-            Message { role: "user".into(), content: Some("EARLIER_USER".into()), tool_calls: None, tool_call_id: None, name: None },
-            Message { role: "assistant".into(), content: Some("EARLIER_ANSWER".into()), tool_calls: None, tool_call_id: None, name: None },
-        ]).unwrap() + "\n").unwrap();
-    let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
-        agents: vec![root, kid],
-    };
-    let mut view = TuiState::new(state, &sb.state);
-    view.apply_event("a1", &EngineEvent::TextDelta("LIVE_DELTA".into()));
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| view.render(frame)).unwrap();
-    let buf = terminal.backend().buffer().clone();
-    let text = buffer_text(&buf);
-    assert!(text.contains("proj"), "{}", text);
-    assert!(text.contains("root-name"), "{}", text);
-    assert!(text.contains("kid-name"), "{}", text);
-    assert!(text.contains("  ✓ root-name"), "parent row missing: {}", text);
-    assert!(text.contains("    ⟳ kid-name"), "indented child row missing: {}", text);
-    assert!(text.contains("EARLIER_ANSWER"), "{}", text);
-    assert!(text.contains("LIVE_DELTA"), "{}", text);
-    assert!(text.contains("Tab") && text.contains("PgUp") && text.contains("w"), "help line missing: {}", text);
-    let rev_rows: Vec<u16> = (0..buf.area.height).filter(|&y| buf[(0, y)].modifier.contains(ratatui::style::Modifier::REVERSED)).collect();
-    assert!(rev_rows.contains(&(view.selected as u16)), "selected row {} not highlighted; reversed rows: {:?}", view.selected, rev_rows);
-
-    assert_eq!(view.selected_agent().unwrap().id, "a1");
-    view.move_selection(1);
-    assert_eq!(view.selected_agent().unwrap().id, "a2");
-    assert_eq!(view.selected, 2); // workspace row + root + kid
-    view.toggle_focus();
-    assert!(view.in_input());
-    view.toggle_focus();
-    assert!(!view.in_input());
-    view.scroll_transcript(1);
-    assert_eq!(view.scroll, 1);
-    view.start_new_workspace(&sb.root);
-    assert!(view.in_input());
-    assert_eq!(view.input, sb.root.display().to_string());
-    assert!(view.handle_input_enter().is_some());
-}
-
-#[test]
-fn continue_in_tui_loads_session_context() {
+fn continue_in_gui_loads_session_context() {
     let sb = sandbox("continue");
     let server = FakeServer::start(vec![sse_response(&[text_frame("FOLLOW_UP", Some("stop"))])], false);
     let prior = vec![
@@ -382,26 +319,6 @@ fn channel_sink_tags_events_with_agent_id() {
     assert_eq!(id, "a1");
     assert_eq!(ev, EngineEvent::Status("working".into()));
     let _ = env::var("ORDUST_STATE_DIR").unwrap_or_else(|_| DEFAULT_BASE_URL.into());
-}
-
-#[test]
-fn tui_feedback_shows_queued_count_error_and_model() {
-    let sb = sandbox("feedback");
-    fs::create_dir_all(sb.state.join("sessions")).unwrap();
-    let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
-        agents: vec![agent("a1", "root-name", None, "w1", &sb.root, &sb.state, "working")],
-    };
-    let mut view = TuiState::with_model(state, &sb.state, "fake-model");
-    view.sync_queued([("a1".into(), 2)].into_iter().collect());
-    view.apply_event("a1", &EngineEvent::Error("turn failed: bad stream".into()));
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| view.render(frame)).unwrap();
-    let text = buffer_text(terminal.backend().buffer());
-    assert!(text.contains("2 queued"), "{}", text);
-    assert!(text.contains("error: turn failed: bad stream"), "{}", text);
-    assert!(text.contains("model: fake-model"), "{}", text);
-    assert!(text.contains("Tab") && text.contains("PgUp") && text.contains("w"), "{}", text);
 }
 
 #[test]

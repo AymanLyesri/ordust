@@ -1,5 +1,5 @@
 use ordust::config::{parse_args, resolve, USAGE};
-use ordust::{run_root, tui_main, format_tree, load_state, StderrWriter};
+use ordust::{format_tree, gui_main, load_state, run_root, StderrWriter};
 use std::env;
 use std::io::{self, Read, Write};
 
@@ -21,8 +21,8 @@ fn try_main() -> Result<(), String> {
     match first.as_deref() {
         Some("run") => try_run(args),
         Some("tree") => try_tree(args),
-        Some("tui") => try_tui(args),
-        _ => try_tui(first.into_iter().chain(args)),
+        Some("gui") => try_gui(args),
+        _ => try_gui(first.into_iter().chain(args)),
     }
 }
 
@@ -61,8 +61,8 @@ fn try_tree(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
-fn try_tui(args: impl Iterator<Item = String>) -> Result<(), String> {
+fn try_gui(args: impl Iterator<Item = String>) -> Result<(), String> {
     let (overrides, _) = parse_args(args, false)?;
     let resolved = resolve(overrides, &env::vars().collect())?;
-    tui_main(resolved.config, resolved.state_dir)
+    gui_main(resolved.config, resolved.state_dir)
 }
