@@ -2,18 +2,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_CONTEXT_CAP: usize = 60_000;
 pub const DEFAULT_MAX_TURNS: usize = 25;
+pub const MAX_CHILDREN: usize = 5;
+pub const MAX_DEPTH: usize = 3;
 
 const MAX_BASH_OUTPUT: usize = 16_384;
 const MAX_READ_OUTPUT: usize = 32_768;
+static NEXT_AGENT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -58,18 +63,193 @@ pub struct FunctionCall {
     pub arguments: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub workspace: String,
+    pub cwd: String,
+    pub status: String,
+    pub session_file: String,
+    pub created: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+pub struct State {
+    #[serde(default)]
+    pub agents: Vec<Agent>,
+    #[serde(default)]
+    pub workspaces: Vec<Workspace>,
+}
+
+/// Stderr writer that locks only for each write, so nested child threads never deadlock.
+pub struct StderrWriter;
+impl Write for StderrWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        std::io::stderr().lock().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stderr().flush()
+    }
+}
+
+/// Shared mutable agent/workspace state; the config and state dir are immutable.
+pub struct Runtime {
+    pub state: Mutex<State>,
+    pub config: Config,
+    pub state_dir: PathBuf,
+}
+
+#[derive(Clone)]
+struct AgentCtx {
+    id: String,
+    name: String,
+    workspace: String,
+    cwd: PathBuf,
+    depth: usize,
+}
+
 struct StreamResult {
     text: String,
     tool_calls: Vec<ToolCall>,
 }
 
-/// One synchronous headless agent loop; later slices can wrap this.
+pub fn default_state_dir() -> PathBuf {
+    std::env::var_os("ORDUST_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+            .join(".local/state/ordust"))
+}
+
+pub fn load_state(state_dir: &Path) -> Result<State, String> {
+    let path = state_dir.join("state.json");
+    match fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("cannot parse {}: {}", path.display(), e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(e) => Err(format!("cannot read {}: {}", path.display(), e)),
+    }
+}
+
+pub fn save_state(state_dir: &Path, state: &State) -> Result<(), String> {
+    fs::create_dir_all(state_dir).map_err(|e| format!("cannot create state dir {}: {}", state_dir.display(), e))?;
+    let tmp = state_dir.join(format!("state.json.tmp.{}.{}", std::process::id(), NEXT_AGENT.fetch_add(1, Ordering::Relaxed)));
+    fs::write(&tmp, serde_json::to_string_pretty(state).map_err(|e| format!("serialize state: {}", e))?)
+        .map_err(|e| format!("write state: {}", e))?;
+    fs::rename(&tmp, state_dir.join("state.json")).map_err(|e| format!("rename state: {}", e))
+}
+
+pub fn ensure_workspace(state: &mut State, cwd: &Path) -> Workspace {
+    let path = cwd.to_string_lossy().into_owned();
+    if let Some(ws) = state.workspaces.iter().find(|w| w.path == path) {
+        return ws.clone();
+    }
+    let name = cwd.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+    let ws = Workspace { id: format!("w{}", state.workspaces.len() + 1), name, path };
+    state.workspaces.push(ws.clone());
+    ws
+}
+
+pub fn format_tree(state: &State) -> String {
+    let mut indexed: Vec<(usize, &Agent)> = state.agents.iter().enumerate().collect();
+    indexed.sort_by_key(|(i, a)| (a.created, *i));
+    fn visit(parent: Option<&str>, depth: usize, indexed: &[(usize, &Agent)], lines: &mut Vec<String>) {
+        for (_, a) in indexed.iter().filter(|(_, a)| a.parent_id.as_deref() == parent) {
+            lines.push(format!("{}{} [{}] {}", "  ".repeat(depth), a.name, a.status, a.cwd));
+            visit(Some(&a.id), depth + 1, indexed, lines);
+        }
+    }
+    let mut lines = Vec::new();
+    visit(None, 0, &indexed, &mut lines);
+    lines.join("\n")
+}
+
+/// One synchronous headless agent loop using the default state dir.
 pub fn run_loop<W: Write, E: Write>(
     config: &Config,
     brief: &str,
     out: &mut W,
     err: &mut E,
 ) -> Result<(), String> {
+    run_root(config, brief, "root", &default_state_dir(), out, err)
+}
+
+/// Run a root agent, registering its workspace and agent in `state_dir`.
+pub fn run_root<W: Write, E: Write>(
+    config: &Config,
+    brief: &str,
+    name: &str,
+    state_dir: &Path,
+    out: &mut W,
+    err: &mut E,
+) -> Result<(), String> {
+    fs::create_dir_all(state_dir.join("sessions"))
+        .map_err(|e| format!("cannot create sessions dir: {}", e))?;
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot get cwd: {}", e))?;
+    let mut state = load_state(state_dir)?;
+    let ws = ensure_workspace(&mut state, &cwd);
+    let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
+    state.agents.push(agent.clone());
+    save_state(state_dir, &state)?;
+    let runtime = Arc::new(Runtime { state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf() });
+    let ctx = AgentCtx {
+        id: agent.id, name: agent.name, workspace: agent.workspace, cwd, depth: 0,
+    };
+    run_agent(&runtime, &ctx, brief, out, err).map(|_| ())
+}
+
+fn next_created(state: &State) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    state.agents.iter().map(|a| a.created).max().unwrap_or(0).max(now).saturating_add(1)
+}
+
+fn new_agent(state: &mut State, parent_id: Option<String>, name: &str, workspace: &str, cwd: &Path, state_dir: &Path) -> Agent {
+    let id = format!("a{}-{}", std::process::id(), NEXT_AGENT.fetch_add(1, Ordering::Relaxed));
+    Agent {
+        id: id.clone(),
+        name: name.to_string(),
+        parent_id,
+        workspace: workspace.to_string(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        status: "working".into(),
+        session_file: state_dir.join("sessions").join(format!("{}.jsonl", id)).to_string_lossy().into_owned(),
+        created: next_created(state),
+    }
+}
+
+fn set_status(rt: &Runtime, id: &str, status: &str) {
+    let mut state = rt.state.lock().unwrap();
+    if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
+        a.status = status.to_string();
+    }
+    let _ = save_state(&rt.state_dir, &state);
+}
+
+fn append_session(rt: &Runtime, agent_id: &str, history: &[Message]) {
+    let path = rt.state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(line) = serde_json::to_string(history) {
+            let _ = writeln!(f, "{}", line);
+            let _ = f.flush();
+        }
+    }
+}
+
+fn run_agent<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, out: &mut W, err: &mut E) -> Result<String, String> {
+    let result = agent_loop(rt, ctx, brief, out, err);
+    set_status(rt, &ctx.id, if result.is_ok() { "done" } else { "error" });
+    result
+}
+
+fn agent_loop<W: Write, E: Write>(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, out: &mut W, err: &mut E) -> Result<String, String> {
+    let config = &rt.config;
     let mut history = Vec::new();
     if !config.system_prompt.is_empty() {
         history.push(Message::new("system", Some(config.system_prompt.clone())));
@@ -80,8 +260,14 @@ pub fn run_loop<W: Write, E: Write>(
         let messages = trim_history(&history, config.context_cap);
         let response = request(config, &messages, out)?;
         if response.tool_calls.is_empty() {
+            let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
+            history.push(Message {
+                tool_calls: Some(response.tool_calls.clone()),
+                ..Message::new("assistant", text)
+            });
+            append_session(rt, &ctx.id, &history);
             let _ = out.flush();
-            return Ok(());
+            return Ok(response.text);
         }
         let text = if response.text.is_empty() { None } else { Some(response.text) };
         history.push(Message {
@@ -89,7 +275,7 @@ pub fn run_loop<W: Write, E: Write>(
             ..Message::new("assistant", text)
         });
         for call in &response.tool_calls {
-            let result = execute_tool(&call.function.name, &call.function.arguments);
+            let result = execute_tool(&call.function.name, &call.function.arguments, rt, ctx);
             let _ = writeln!(err, "tool {}: {}", call.function.name, truncate(&call.function.arguments, 200));
             history.push(Message {
                 tool_call_id: Some(call.id.clone()),
@@ -97,6 +283,7 @@ pub fn run_loop<W: Write, E: Write>(
                 ..Message::new("tool", Some(result))
             });
         }
+        append_session(rt, &ctx.id, &history);
     }
     Err(format!("max turns exceeded ({})", config.max_turns))
 }
@@ -165,6 +352,12 @@ fn tool_schemas() -> Value {
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
             }, "required": ["path", "old", "new"]}
+        }},
+        {"type": "function", "function": {
+            "name": "spawn_agent", "description": "Spawn a child agent that runs its own loop and returns its final answer.",
+            "parameters": {"type": "object", "properties": {
+                "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"}
+            }, "required": ["prompt"]}
         }}
     ])
 }
@@ -263,17 +456,23 @@ fn parse_sse<R: Read, W: Write>(reader: R, out: &mut W) -> Result<StreamResult, 
     }
 }
 
-fn execute_tool(name: &str, arguments: &str) -> String {
+fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
+}
+
+fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
     let args: Value = match serde_json::from_str(arguments) {
         Ok(v) => v,
         Err(e) => return format!("error: invalid tool arguments: {}", e),
     };
     let field = |k: &str| args[k].as_str();
+    let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
-        "bash" => tool_bash(&args),
+        "bash" => tool_bash(&args, &ctx.cwd),
         "read" => {
-            let Some(path) = field("path") else { return "error: missing path".into() };
-            let content = match fs::read_to_string(path) {
+            let Some(path) = path_of("path") else { return "error: missing path".into() };
+            let content = match fs::read_to_string(&path) {
                 Ok(c) => c,
                 Err(e) => return format!("error: {}", e),
             };
@@ -286,26 +485,26 @@ fn execute_tool(name: &str, arguments: &str) -> String {
             truncate(&selected, MAX_READ_OUTPUT)
         }
         "write" => {
-            let (Some(path), Some(content)) = (field("path"), field("content")) else {
+            let (Some(path), Some(content)) = (path_of("path"), field("content")) else {
                 return "error: write requires path and content".into()
             };
-            if let Some(parent) = Path::new(path).parent() {
+            if let Some(parent) = path.parent() {
                 if !parent.as_os_str().is_empty() {
                     if let Err(e) = fs::create_dir_all(parent) {
                         return format!("error: {}", e);
                     }
                 }
             }
-            match fs::write(path, content) {
-                Ok(()) => format!("wrote {} bytes to {}", content.len(), path),
+            match fs::write(&path, content) {
+                Ok(()) => format!("wrote {} bytes to {}", content.len(), path.display()),
                 Err(e) => format!("error: {}", e),
             }
         }
         "edit" => {
-            let (Some(path), Some(old), Some(new)) = (field("path"), field("old"), field("new")) else {
+            let (Some(path), Some(old), Some(new)) = (path_of("path"), field("old"), field("new")) else {
                 return "error: edit requires path, old and new".into()
             };
-            let content = match fs::read_to_string(path) {
+            let content = match fs::read_to_string(&path) {
                 Ok(c) => c,
                 Err(e) => return format!("error: {}", e),
             };
@@ -313,19 +512,67 @@ fn execute_tool(name: &str, arguments: &str) -> String {
             if count != 1 {
                 return format!("error: expected exactly 1 match for old text, found {}", count);
             }
-            match fs::write(path, content.replacen(old, new, 1)) {
-                Ok(()) => format!("edited {}", path),
+            match fs::write(&path, content.replacen(old, new, 1)) {
+                Ok(()) => format!("edited {}", path.display()),
                 Err(e) => format!("error: {}", e),
             }
         }
+        "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
         _ => format!("error: unknown tool {}", name),
     }
 }
 
-fn tool_bash(args: &Value) -> String {
+fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+    let Some(prompt) = args["prompt"].as_str() else { return "error: spawn_agent requires prompt".into() };
+    if prompt.trim().is_empty() {
+        return "error: prompt must not be empty".into();
+    }
+    let name = args["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("child").to_string();
+    let child_cwd = match args["dir"].as_str() {
+        Some(d) if !d.trim().is_empty() => resolve_path(d, &ctx.cwd),
+        _ => ctx.cwd.clone(),
+    };
+    let child = {
+        let mut state = rt.state.lock().unwrap();
+        let children = state.agents.iter().filter(|a| a.parent_id.as_deref() == Some(&ctx.id)).count();
+        if children >= MAX_CHILDREN {
+            return format!("error: max children ({}) exceeded for agent {}", MAX_CHILDREN, ctx.name);
+        }
+        if ctx.depth >= MAX_DEPTH {
+            return format!("error: max depth ({}) exceeded", MAX_DEPTH);
+        }
+        if let Err(e) = fs::create_dir_all(&child_cwd) {
+            return format!("error: {}", e);
+        }
+        let child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
+        state.agents.push(child.clone());
+        if let Err(e) = save_state(&rt.state_dir, &state) {
+            return format!("error: saving state: {}", e);
+        }
+        child
+    };
+    let child_ctx = AgentCtx {
+        id: child.id, name: child.name, workspace: child.workspace, cwd: child_cwd, depth: ctx.depth + 1,
+    };
+    let child_name = child_ctx.name.clone();
+    let rt2 = Arc::clone(rt);
+    let prompt = prompt.to_string();
+    let result = thread::spawn(move || {
+        let mut err = StderrWriter;
+        let mut captured = Vec::new();
+        run_agent(&rt2, &child_ctx, &prompt, &mut captured, &mut err)
+    }).join();
+    match result {
+        Ok(Ok(text)) => text,
+        Ok(Err(e)) => format!("error: child agent {} failed: {}", child_name, e),
+        Err(_) => format!("error: child agent {} panicked", child_name),
+    }
+}
+
+fn tool_bash(args: &Value, cwd: &Path) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
     let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
-    let mut child = match Command::new("sh").arg("-c").arg(command)
+    let mut child = match Command::new("sh").arg("-c").arg(command).current_dir(cwd)
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => return format!("error: {}", e),

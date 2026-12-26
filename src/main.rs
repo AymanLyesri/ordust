@@ -1,4 +1,4 @@
-use ordust::{run_loop, Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
+use ordust::{default_state_dir, format_tree, load_state, run_root, Config, StderrWriter, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -25,11 +25,18 @@ fn parse_usize(inline: Option<String>, args: &mut impl Iterator<Item = String>, 
 
 fn try_main() -> Result<(), String> {
     let mut args = env::args().skip(1);
-    if args.next().as_deref() != Some("run") {
-        return Err("usage: ordust run [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N]".into());
+    match args.next().as_deref() {
+        Some("run") => try_run(args),
+        Some("tree") => try_tree(args),
+        _ => Err("usage: ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR]".into()),
     }
+}
+
+fn try_run(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut model = None;
     let mut system_prompt_file = None;
+    let mut name = None;
+    let mut state_dir = None;
     let mut context_cap = DEFAULT_CONTEXT_CAP;
     let mut max_turns = DEFAULT_MAX_TURNS;
     while let Some(arg) = args.next() {
@@ -38,6 +45,8 @@ fn try_main() -> Result<(), String> {
             None => (arg, None),
         };
         match flag.as_str() {
+            "--name" => name = Some(take_value(inline, &mut args, &flag)?),
+            "--state-dir" => state_dir = Some(take_value(inline, &mut args, &flag)?),
             "--model" => model = Some(take_value(inline, &mut args, &flag)?),
             "--system-prompt-file" => system_prompt_file = Some(take_value(inline, &mut args, &flag)?),
             "--context-cap" => context_cap = parse_usize(inline, &mut args, &flag)?,
@@ -59,11 +68,32 @@ fn try_main() -> Result<(), String> {
     let mut brief = String::new();
     io::stdin().read_to_string(&mut brief).map_err(|e| format!("cannot read brief from stdin: {}", e))?;
     let config = Config { base_url, api_key, model, system_prompt, context_cap, max_turns };
+    let state_dir = state_dir.map(std::path::PathBuf::from).unwrap_or_else(default_state_dir);
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    let stderr = io::stderr();
-    let mut err = stderr.lock();
-    run_loop(&config, &brief, &mut out, &mut err)?;
+    let mut err = StderrWriter;
+    run_root(&config, &brief, name.as_deref().unwrap_or("root"), &state_dir, &mut out, &mut err)?;
     let _ = out.flush();
+    Ok(())
+}
+
+fn try_tree(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut state_dir = None;
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_string(), Some(v.to_string())),
+            None => (arg, None),
+        };
+        match flag.as_str() {
+            "--state-dir" => state_dir = Some(take_value(inline, &mut args, &flag)?),
+            _ => return Err(format!("unknown argument: {}", flag)),
+        }
+    }
+    let state_dir = state_dir.map(std::path::PathBuf::from).unwrap_or_else(default_state_dir);
+    let state = load_state(&state_dir)?;
+    let text = format_tree(&state);
+    if !text.is_empty() {
+        println!("{}", text);
+    }
     Ok(())
 }

@@ -125,11 +125,13 @@ struct Output {
 }
 
 fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
+    let state = scratch_dir("loop-state");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
+        .env("ORDUST_STATE_DIR", &state)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -137,6 +139,7 @@ fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
     let mut child = cmd.spawn().unwrap();
     child.stdin.take().unwrap().write_all(stdin_data.as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
+    let _ = fs::remove_dir_all(&state);
     Output {
         ok: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -172,7 +175,7 @@ fn streamed_text_answer() {
     assert_eq!(req["messages"][0]["content"], "SYSTEM_MARKER");
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(req["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(req["tools"].as_array().unwrap().len(), 5);
 }
 
 #[test]
@@ -320,16 +323,19 @@ fn edit_tool_requires_exact_single_match() {
 
 #[test]
 fn error_missing_api_key() {
+    let state = scratch_dir("loop-state-missing-key");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env_remove("OPENAI_API_KEY")
         .env("ORDUST_MODEL", "fake-model")
+        .env("ORDUST_STATE_DIR", &state)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"hi\n").unwrap();
     let out = child.wait_with_output().unwrap();
+    let _ = fs::remove_dir_all(&state);
     assert!(!out.status.success(), "expected nonzero exit");
     assert!(String::from_utf8_lossy(&out.stderr).contains("OPENAI_API_KEY"));
 }
