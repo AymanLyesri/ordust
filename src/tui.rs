@@ -1,6 +1,6 @@
 use crate::{
-    create_workspace, load_session_history, load_state, Agent, Engine, EngineEvent, Message, State,
-    Workspace, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS,
+    create_workspace, load_session_history, reconcile_stale_status, Agent, Config, Engine, EngineEvent,
+    Message, State, Workspace,
 };
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -72,11 +72,17 @@ pub struct TuiState {
     pub prompt_dir: Option<String>,
     pub scroll: usize,
     pub status_line: String,
+    pub queued: HashMap<String, usize>,
+    pub model: String,
     state_dir: PathBuf,
 }
 
 impl TuiState {
     pub fn new(state: State, state_dir: &Path) -> Self {
+        Self::with_model(state, state_dir, "")
+    }
+
+    pub fn with_model(state: State, state_dir: &Path, model: &str) -> Self {
         let mut transcripts = HashMap::new();
         for agent in &state.agents {
             let history = load_session_history(state_dir, &agent.id);
@@ -94,8 +100,14 @@ impl TuiState {
             prompt_dir: None,
             scroll: 0,
             status_line: String::new(),
+            queued: HashMap::new(),
+            model: model.to_string(),
             state_dir: state_dir.to_path_buf(),
         }
+    }
+
+    pub fn sync_queued(&mut self, counts: HashMap<String, usize>) {
+        self.queued = counts;
     }
 
     pub fn refresh_state(&mut self, state: State) {
@@ -301,12 +313,19 @@ impl TuiState {
 
         let items: Vec<ListItem> = self.rows.iter().map(|row| match row {
             TreeRow::Workspace(ws) => ListItem::new(format!("▸ {} ({})", ws.name, ws.path)),
-            TreeRow::Agent { agent, depth } => ListItem::new(format!(
-                "{}{} {}",
-                "  ".repeat(depth + 1),
-                status_glyph(&agent.status),
-                agent.name
-            )),
+            TreeRow::Agent { agent, depth } => {
+                let queued = match self.queued.get(&agent.id).copied().filter(|&n| n > 0) {
+                    Some(n) => format!("  {} queued", n),
+                    None => String::new(),
+                };
+                ListItem::new(format!(
+                    "{}{} {}{}",
+                    "  ".repeat(depth + 1),
+                    status_glyph(&agent.status),
+                    agent.name,
+                    queued
+                ))
+            }
         }).collect();
         let list = List::new(items)
             .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
@@ -336,7 +355,8 @@ impl TuiState {
             Style::default()
         };
         frame.render_widget(Paragraph::new(prompt).style(input_style), layout[1]);
-        frame.render_widget(Paragraph::new(HELP).style(Style::default().fg(Color::DarkGray)), layout[2]);
+        let footer = format!("model: {} | {}", self.model, HELP);
+        frame.render_widget(Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)), layout[2]);
     }
 
     fn transcript_lines(&self) -> Vec<Line<'static>> {
@@ -429,20 +449,10 @@ fn shorten(s: &str, max: usize) -> String {
     format!("{}…", head)
 }
 
-pub fn tui_main(state_dir: PathBuf) -> Result<(), String> {
-    let api_key = env::var("OPENAI_API_KEY")
-        .map_err(|_| "missing OPENAI_API_KEY environment variable".to_string())?;
-    let model = env::var("ORDUST_MODEL").ok()
-        .filter(|m| !m.trim().is_empty())
-        .ok_or_else(|| "missing model: set ORDUST_MODEL".to_string())?;
-    let base_url = env::var("OPENAI_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
-    let config = crate::Config {
-        base_url, api_key, model, system_prompt: String::new(),
-        context_cap: DEFAULT_CONTEXT_CAP, max_turns: DEFAULT_MAX_TURNS,
-    };
-    let state = load_state(&state_dir)?;
-    let (engine, rx) = Engine::new(config, state.clone(), state_dir.clone());
-    let mut view = TuiState::new(state, &state_dir);
+pub fn tui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
+    let state = reconcile_stale_status(&state_dir)?;
+    let (engine, rx) = Engine::new(config.clone(), state.clone(), state_dir.clone());
+    let mut view = TuiState::with_model(state, &state_dir, &config.model);
 
     enable_raw_mode().map_err(|e| format!("cannot enable raw mode: {}", e))?;
     let mut stdout = io::stdout();
@@ -505,6 +515,7 @@ fn tui_loop<B: Backend>(
             view.refresh_state(engine.rt.state.lock().unwrap().clone());
             dirty = true;
         }
+        view.sync_queued(engine.queued_counts());
         if dirty {
             terminal.draw(|f| view.render(f)).map_err(|e| format!("cannot draw: {}", e))?;
         }

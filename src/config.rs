@@ -1,0 +1,120 @@
+use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+pub const USAGE: &str = concat!(
+    "usage: ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR] | ordust tui [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, state_dir)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR) > config file > default"
+);
+
+#[derive(Clone, Debug, Default)]
+pub struct CliOverrides {
+    pub model: Option<String>,
+    pub system_prompt_file: Option<String>,
+    pub context_cap: Option<usize>,
+    pub max_turns: Option<usize>,
+    pub state_dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub config: Config,
+    pub state_dir: PathBuf,
+}
+
+#[derive(Deserialize, Default)]
+struct ConfigFile {
+    base_url: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    system_prompt_file: Option<String>,
+    context_cap: Option<usize>,
+    max_turns: Option<usize>,
+    state_dir: Option<String>,
+}
+
+fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
+    inline.or_else(|| args.next()).ok_or_else(|| format!("missing value for {}", flag))
+}
+
+fn parse_usize(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<usize, String> {
+    let raw = take_value(inline, args, flag)?;
+    let n: usize = raw.parse().map_err(|_| format!("invalid value for {}: expected a positive integer", flag))?;
+    if n == 0 {
+        return Err(format!("invalid value for {}: expected a positive integer", flag));
+    }
+    Ok(n)
+}
+
+pub fn parse_args(
+    args: impl IntoIterator<Item = String>,
+    allow_name: bool,
+) -> Result<(CliOverrides, Option<String>), String> {
+    let mut overrides = CliOverrides::default();
+    let mut name = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_string(), Some(v.to_string())),
+            None => (arg, None),
+        };
+        match flag.as_str() {
+            "--name" if allow_name => name = Some(take_value(inline, &mut args, &flag)?),
+            "--state-dir" => overrides.state_dir = Some(PathBuf::from(take_value(inline, &mut args, &flag)?)),
+            "--model" => overrides.model = Some(take_value(inline, &mut args, &flag)?),
+            "--system-prompt-file" => overrides.system_prompt_file = Some(take_value(inline, &mut args, &flag)?),
+            "--context-cap" => overrides.context_cap = Some(parse_usize(inline, &mut args, &flag)?),
+            "--max-turns" => overrides.max_turns = Some(parse_usize(inline, &mut args, &flag)?),
+            _ => return Err(format!("unknown argument: {}\n{}", flag, USAGE)),
+        }
+    }
+    Ok((overrides, name))
+}
+
+pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result<Resolved, String> {
+    let home = PathBuf::from(env.get("HOME").map(String::as_str).unwrap_or("."));
+    let config_path = env.get("ORDUST_CONFIG")
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config/ordust/config.json"));
+    let file: ConfigFile = match fs::read_to_string(&config_path) {
+        Ok(raw) => serde_json::from_str(&raw)
+            .map_err(|e| format!("cannot parse config file {}: {}", config_path.display(), e))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => ConfigFile::default(),
+        Err(e) => return Err(format!("cannot read config file {}: {}", config_path.display(), e)),
+    };
+    let path = config_path.display();
+    let positive = |v: Option<usize>, key: &str| match v {
+        Some(0) => Err(format!("invalid \"{}\" in config file {}: expected a positive integer", key, path)),
+        other => Ok(other),
+    };
+    let non_empty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    let env_val = |key: &str| env.get(key).and_then(|v| if v.trim().is_empty() { None } else { Some(v.clone()) });
+    let context_cap = overrides.context_cap.or(positive(file.context_cap, "context_cap")?).unwrap_or(DEFAULT_CONTEXT_CAP);
+    let max_turns = overrides.max_turns.or(positive(file.max_turns, "max_turns")?).unwrap_or(DEFAULT_MAX_TURNS);
+    let api_key = env_val("OPENAI_API_KEY").or_else(|| non_empty(file.api_key))
+        .ok_or_else(|| format!("missing API key: set OPENAI_API_KEY or \"api_key\" in {}", path))?;
+    let model = non_empty(overrides.model)
+        .or_else(|| env_val("ORDUST_MODEL"))
+        .or_else(|| non_empty(file.model))
+        .ok_or_else(|| format!("missing model: pass --model, set ORDUST_MODEL, or set \"model\" in {}", path))?;
+    let base_url = env_val("OPENAI_BASE_URL")
+        .or_else(|| non_empty(file.base_url))
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+    let state_dir = overrides.state_dir
+        .or_else(|| env_val("ORDUST_STATE_DIR").map(PathBuf::from))
+        .or_else(|| non_empty(file.state_dir).map(PathBuf::from))
+        .unwrap_or_else(|| home.join(".local/state/ordust"));
+    let system_prompt = match overrides.system_prompt_file.or_else(|| non_empty(file.system_prompt_file)) {
+        Some(p) => fs::read_to_string(&p).map_err(|e| format!("cannot read system prompt file {}: {}", p, e))?,
+        None => String::new(),
+    };
+    Ok(Resolved {
+        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns },
+        state_dir,
+    })
+}

@@ -1,0 +1,207 @@
+use ordust::config::{parse_args, resolve, CliOverrides, USAGE};
+use ordust::{reconcile_stale_status, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+struct Sandbox(PathBuf);
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sandbox(name: &str) -> Sandbox {
+    let root = PathBuf::from("/tmp/ordust-scratch").join(format!("{}-{}", name, std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    Sandbox(root)
+}
+
+fn env_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect()
+}
+
+fn bin() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
+    for k in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "ORDUST_MODEL", "ORDUST_STATE_DIR", "ORDUST_CONFIG"] {
+        cmd.env_remove(k);
+    }
+    cmd
+}
+
+#[test]
+fn config_resolution_precedence_flags_env_file_defaults() {
+    let sb = sandbox("config-precedence");
+    let cfg = sb.0.join("config.json");
+    let prompt = sb.0.join("prompt.txt");
+    let file_state = sb.0.join("file-state");
+    let env_state = sb.0.join("env-state");
+    let flag_state = sb.0.join("flag-state");
+    fs::write(&prompt, "FROM FILE PROMPT").unwrap();
+    fs::write(&cfg, serde_json::json!({
+        "base_url": "http://file-base",
+        "api_key": "file-key",
+        "model": "file-model",
+        "system_prompt_file": prompt.display().to_string(),
+        "context_cap": 111,
+        "max_turns": 4,
+        "state_dir": file_state.display().to_string()
+    }).to_string()).unwrap();
+
+    let base_env = env_map(&[("ORDUST_CONFIG", cfg.display().to_string().as_str()), ("HOME", sb.0.display().to_string().as_str())]);
+    let r = resolve(CliOverrides::default(), &base_env).unwrap();
+    assert_eq!(r.config.base_url, "http://file-base");
+    assert_eq!(r.config.api_key, "file-key");
+    assert_eq!(r.config.model, "file-model");
+    assert_eq!(r.config.system_prompt, "FROM FILE PROMPT");
+    assert_eq!(r.config.context_cap, 111);
+    assert_eq!(r.config.max_turns, 4);
+    assert_eq!(r.state_dir, file_state);
+
+    let env = env_map(&[
+        ("ORDUST_CONFIG", cfg.display().to_string().as_str()),
+        ("HOME", sb.0.display().to_string().as_str()),
+        ("OPENAI_BASE_URL", "http://env-base"),
+        ("OPENAI_API_KEY", "env-key"),
+        ("ORDUST_MODEL", "env-model"),
+        ("ORDUST_STATE_DIR", env_state.display().to_string().as_str()),
+    ]);
+    let r = resolve(CliOverrides::default(), &env).unwrap();
+    assert_eq!(r.config.base_url, "http://env-base");
+    assert_eq!(r.config.api_key, "env-key");
+    assert_eq!(r.config.model, "env-model");
+    assert_eq!(r.state_dir, env_state);
+    assert_eq!(r.config.system_prompt, "FROM FILE PROMPT");
+    assert_eq!(r.config.context_cap, 111);
+    assert_eq!(r.config.max_turns, 4);
+
+    let flag_prompt = sb.0.join("flag-prompt.txt");
+    fs::write(&flag_prompt, "FROM FLAG PROMPT").unwrap();
+    let (overrides, name) = parse_args([
+        "--model", "flag-model",
+        "--system-prompt-file", flag_prompt.display().to_string().as_str(),
+        "--context-cap", "222",
+        "--max-turns", "9",
+        "--state-dir", flag_state.display().to_string().as_str(),
+    ].map(str::to_string), true).unwrap();
+    assert_eq!(name, None);
+    let r = resolve(overrides, &env).unwrap();
+    assert_eq!(r.config.model, "flag-model");
+    assert_eq!(r.config.system_prompt, "FROM FLAG PROMPT");
+    assert_eq!(r.config.context_cap, 222);
+    assert_eq!(r.config.max_turns, 9);
+    assert_eq!(r.state_dir, flag_state);
+    assert_eq!(r.config.api_key, "env-key");
+    assert_eq!(r.config.base_url, "http://env-base");
+
+    let defaults_env = env_map(&[("HOME", sb.0.display().to_string().as_str())]);
+    let err = resolve(CliOverrides::default(), &defaults_env).unwrap_err();
+    assert!(err.contains("OPENAI_API_KEY") && err.contains("config.json"), "{}", err);
+    let (overrides, _) = parse_args(["--model", "m", "--context-cap=333", "--max-turns=7"].into_iter().map(str::to_string), false).unwrap();
+    let missing_key = resolve(overrides.clone(), &defaults_env).unwrap_err();
+    assert!(missing_key.contains("OPENAI_API_KEY") && missing_key.contains("config.json"), "{}", missing_key);
+    let mut with_key = defaults_env.clone();
+    with_key.insert("OPENAI_API_KEY".into(), "k".into());
+    let r = resolve(overrides, &with_key).unwrap();
+    assert_eq!(r.config.base_url, DEFAULT_BASE_URL);
+    assert_eq!(r.config.context_cap, 333);
+    assert_eq!(r.config.max_turns, 7);
+    assert_eq!(r.config.system_prompt, "");
+    assert_eq!(r.state_dir, sb.0.join(".local/state/ordust"));
+    assert_eq!(DEFAULT_CONTEXT_CAP, 60_000);
+    assert_eq!(DEFAULT_MAX_TURNS, 25);
+    assert!(USAGE.contains("ORDUST_CONFIG") && USAGE.contains("OPENAI_API_KEY"));
+}
+
+#[test]
+fn missing_key_model_and_bad_config_report_clear_errors() {
+    let sb = sandbox("config-errors");
+    let cfg = sb.0.join("config.json");
+    let env = env_map(&[("ORDUST_CONFIG", cfg.display().to_string().as_str())]);
+    let err = resolve(CliOverrides::default(), &env).unwrap_err();
+    assert!(err.contains("OPENAI_API_KEY") && err.contains(&cfg.display().to_string()), "{}", err);
+    let mut with_key = env.clone();
+    with_key.insert("OPENAI_API_KEY".into(), "k".into());
+    let err = resolve(CliOverrides::default(), &with_key).unwrap_err();
+    assert!(err.contains("ORDUST_MODEL") && err.contains(&cfg.display().to_string()), "{}", err);
+
+    fs::write(&cfg, "{not json").unwrap();
+    let err = resolve(CliOverrides::default(), &with_key).unwrap_err();
+    assert!(err.contains(&cfg.display().to_string()) && err.contains("config"), "{}", err);
+
+    fs::write(&cfg, serde_json::json!({"context_cap": 0, "api_key": "k", "model": "m"}).to_string()).unwrap();
+    let err = resolve(CliOverrides::default(), &env).unwrap_err();
+    assert!(err.contains("context_cap") && err.contains(&cfg.display().to_string()), "{}", err);
+
+    // Pre-TUI failure must happen before entering the alternate screen.
+    fs::write(&cfg, "{}").unwrap();
+    let out = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("OPENAI_API_KEY") && stderr.contains(&cfg.display().to_string()), "{}", stderr);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"), "alt screen entered on error");
+
+    fs::write(&cfg, "{bad").unwrap();
+    let out = bin().env("ORDUST_CONFIG", &cfg).env("OPENAI_API_KEY", "k").arg("tui").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&cfg.display().to_string()));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"), "alt screen entered on bad config");
+}
+
+#[test]
+fn tui_flags_parse_and_reach_config() {
+    let sb = sandbox("tui-flags");
+    let prompt = sb.0.join("sys.txt");
+    fs::write(&prompt, "SYSTEM PROMPT").unwrap();
+    let state_flag = sb.0.join("st").display().to_string();
+    let prompt_flag = prompt.display().to_string();
+    let args = [
+        "--state-dir", state_flag.as_str(),
+        "--model", "my-model",
+        "--system-prompt-file", prompt_flag.as_str(),
+        "--context-cap", "1234",
+        "--max-turns", "8",
+    ];
+    let (overrides, name) = parse_args(args.into_iter().map(str::to_string), false).unwrap();
+    assert_eq!(name, None);
+    let env = env_map(&[("OPENAI_API_KEY", "k")]);
+    let r = resolve(overrides, &env).unwrap();
+    assert_eq!(r.config.model, "my-model");
+    assert_eq!(r.config.system_prompt, "SYSTEM PROMPT");
+    assert_eq!(r.config.context_cap, 1234);
+    assert_eq!(r.config.max_turns, 8);
+    assert_eq!(r.state_dir, sb.0.join("st"));
+
+    let bad = bin().args(["tui", "--context-cap", "0"]).env("OPENAI_API_KEY", "k").output().unwrap();
+    assert!(!bad.status.success());
+    assert!(!String::from_utf8_lossy(&bad.stdout).contains("\x1b[?1049h"));
+}
+
+#[test]
+fn stale_working_status_reconciled_and_tree_readonly() {
+    let sb = sandbox("stale");
+    let path = sb.0.join("state.json");
+    let state = serde_json::json!({
+        "agents": [{
+            "id": "a1", "name": "root", "parent_id": null,
+            "workspace": "w1", "cwd": sb.0.display().to_string(),
+            "status": "working", "session_file": "", "created": 1
+        }],
+        "workspaces": [{"id": "w1", "name": "proj", "path": sb.0.display().to_string()}]
+    });
+    let raw = serde_json::to_string_pretty(&state).unwrap();
+    fs::write(&path, &raw).unwrap();
+
+    let out = bin().args(["tree", "--state-dir", sb.0.display().to_string().as_str()]).output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("[working]"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw, "tree rewrote state.json");
+
+    let reconciled = reconcile_stale_status(&sb.0).unwrap();
+    assert_eq!(reconciled.agents[0].status, "idle");
+    let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["agents"][0]["status"], "idle");
+}

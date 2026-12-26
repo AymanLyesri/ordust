@@ -384,3 +384,42 @@ fn channel_sink_tags_events_with_agent_id() {
     // keep env usage explicit for parity with run
     let _ = env::var("ORDUST_STATE_DIR").unwrap_or_else(|_| DEFAULT_BASE_URL.into());
 }
+
+#[test]
+fn tui_feedback_shows_queued_count_error_and_model() {
+    let sb = sandbox("feedback");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let state = State {
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        agents: vec![agent("a1", "root-name", None, "w1", &sb.root, &sb.state, "working")],
+    };
+    let mut view = TuiState::with_model(state, &sb.state, "fake-model");
+    view.sync_queued([("a1".into(), 2)].into_iter().collect());
+    view.apply_event("a1", &EngineEvent::Error("turn failed: bad stream".into()));
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| view.render(frame)).unwrap();
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("2 queued"), "{}", text);
+    assert!(text.contains("error: turn failed: bad stream"), "{}", text);
+    assert!(text.contains("model: fake-model"), "{}", text);
+    assert!(text.contains("Tab") && text.contains("PgUp") && text.contains("w"), "{}", text);
+}
+
+#[test]
+fn run_root_reconciles_stale_working_agents() {
+    let sb = sandbox("reconcile-run");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let server = FakeServer::start(vec![sse_response(&[text_frame("OK", Some("stop"))])], false);
+    let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
+    let state = State {
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        agents: vec![stale],
+    };
+    ordust::save_state(&sb.state, &state).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    ordust::run_root(&config(&server.url), "hello", "root", &sb.state, &mut out, &mut err).unwrap();
+    let saved = load_state(&sb.state).unwrap();
+    assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "idle");
+    assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
+}

@@ -11,6 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod config;
 pub mod tui;
 pub use tui::{tui_main, TuiState};
 
@@ -190,6 +191,22 @@ pub fn load_state(state_dir: &Path) -> Result<State, String> {
     }
 }
 
+/// Reset agents left "working" by a previous process; returns the reconciled state.
+pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
+    let mut state = load_state(state_dir)?;
+    let mut dirty = false;
+    for agent in &mut state.agents {
+        if agent.status == "working" {
+            agent.status = "idle".into();
+            dirty = true;
+        }
+    }
+    if dirty {
+        save_state(state_dir, &state)?;
+    }
+    Ok(state)
+}
+
 pub fn save_state(state_dir: &Path, state: &State) -> Result<(), String> {
     fs::create_dir_all(state_dir).map_err(|e| format!("cannot create state dir {}: {}", state_dir.display(), e))?;
     let tmp = state_dir.join(format!("state.json.tmp.{}.{}", std::process::id(), NEXT_AGENT.fetch_add(1, Ordering::Relaxed)));
@@ -245,7 +262,7 @@ pub fn run_root<W: Write, E: Write>(
     fs::create_dir_all(state_dir.join("sessions"))
         .map_err(|e| format!("cannot create sessions dir: {}", e))?;
     let cwd = std::env::current_dir().map_err(|e| format!("cannot get cwd: {}", e))?;
-    let mut state = load_state(state_dir)?;
+    let mut state = reconcile_stale_status(state_dir)?;
     let ws = ensure_workspace(&mut state, &cwd);
     let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
     state.agents.push(agent.clone());
@@ -375,6 +392,12 @@ impl Engine {
 
     pub fn is_active(&self, agent_id: &str) -> bool {
         self.queue.lock().unwrap().active.contains(agent_id)
+    }
+
+    pub fn queued_counts(&self) -> HashMap<String, usize> {
+        self.queue.lock().unwrap().pending.iter()
+            .filter_map(|(id, q)| (!q.is_empty()).then_some((id.clone(), q.len())))
+            .collect()
     }
 }
 
