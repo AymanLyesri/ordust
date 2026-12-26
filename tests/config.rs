@@ -136,7 +136,6 @@ fn missing_key_model_and_bad_config_report_clear_errors() {
     let err = resolve(CliOverrides::default(), &env).unwrap_err();
     assert!(err.contains("context_cap") && err.contains(&cfg.display().to_string()), "{}", err);
 
-    // Pre-TUI failure must happen before entering the alternate screen.
     fs::write(&cfg, "{}").unwrap();
     let out = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
     assert!(!out.status.success());
@@ -194,7 +193,6 @@ fn bare_ordust_boots_tui_config_resolution() {
     assert!(stderr.contains("OPENAI_API_KEY") && stderr.contains(&cfg.display().to_string()), "{}", stderr);
     assert!(!String::from_utf8_lossy(&bare.stdout).contains("\x1b[?1049h"));
 
-    // Flags directly after bare `ordust` are parsed as TUI flags.
     let state = sb.0.join("state").display().to_string();
     let bad = bin().args(["--state-dir", state.as_str(), "--model", "m", "--context-cap", "0"])
         .env("OPENAI_API_KEY", "k").output().unwrap();

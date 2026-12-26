@@ -1,0 +1,179 @@
+use serde_json::Value;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
+use crate::state::{new_agent, save_state};
+use crate::types::{AgentCtx, ChannelEventSink, IoEventSink, Runtime, StderrWriter};
+use crate::{MAX_BASH_OUTPUT, MAX_CHILDREN, MAX_DEPTH, MAX_READ_OUTPUT};
+use crate::engine::run_agent;
+
+fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
+}
+
+pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+    let args: Value = match serde_json::from_str(arguments) {
+        Ok(v) => v,
+        Err(e) => return format!("error: invalid tool arguments: {}", e),
+    };
+    let field = |k: &str| args[k].as_str();
+    let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
+    match name {
+        "bash" => tool_bash(&args, &ctx.cwd),
+        "read" => {
+            let Some(path) = path_of("path") else { return "error: missing path".into() };
+            let content = match fs::read_to_string(&path) {
+                Ok(c) => c,
+                Err(e) => return format!("error: {}", e),
+            };
+            let offset = args["offset"].as_u64().unwrap_or(1) as usize;
+            if offset == 0 {
+                return "error: offset must be >= 1".into();
+            }
+            let limit = args["limit"].as_u64().map(|n| n as usize).unwrap_or(usize::MAX);
+            let selected: String = content.lines().skip(offset - 1).take(limit).collect::<Vec<_>>().join("\n");
+            truncate(&selected, MAX_READ_OUTPUT)
+        }
+        "write" => {
+            let (Some(path), Some(content)) = (path_of("path"), field("content")) else {
+                return "error: write requires path and content".into()
+            };
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        return format!("error: {}", e);
+                    }
+                }
+            }
+            match fs::write(&path, content) {
+                Ok(()) => format!("wrote {} bytes to {}", content.len(), path.display()),
+                Err(e) => format!("error: {}", e),
+            }
+        }
+        "edit" => {
+            let (Some(path), Some(old), Some(new)) = (path_of("path"), field("old"), field("new")) else {
+                return "error: edit requires path, old and new".into()
+            };
+            let content = match fs::read_to_string(&path) {
+                Ok(c) => c,
+                Err(e) => return format!("error: {}", e),
+            };
+            let count = content.matches(old).count();
+            if count != 1 {
+                return format!("error: expected exactly 1 match for old text, found {}", count);
+            }
+            match fs::write(&path, content.replacen(old, new, 1)) {
+                Ok(()) => format!("edited {}", path.display()),
+                Err(e) => format!("error: {}", e),
+            }
+        }
+        "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
+        _ => format!("error: unknown tool {}", name),
+    }
+}
+
+fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+    let Some(prompt) = args["prompt"].as_str() else { return "error: spawn_agent requires prompt".into() };
+    if prompt.trim().is_empty() {
+        return "error: prompt must not be empty".into();
+    }
+    let name = args["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("child").to_string();
+    let child_cwd = match args["dir"].as_str() {
+        Some(d) if !d.trim().is_empty() => resolve_path(d, &ctx.cwd),
+        _ => ctx.cwd.clone(),
+    };
+    let child = {
+        let mut state = rt.state.lock().unwrap();
+        let children = state.agents.iter().filter(|a| a.parent_id.as_deref() == Some(&ctx.id)).count();
+        if children >= MAX_CHILDREN {
+            return format!("error: max children ({}) exceeded for agent {}", MAX_CHILDREN, ctx.name);
+        }
+        if ctx.depth >= MAX_DEPTH {
+            return format!("error: max depth ({}) exceeded", MAX_DEPTH);
+        }
+        if let Err(e) = fs::create_dir_all(&child_cwd) {
+            return format!("error: {}", e);
+        }
+        let child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
+        state.agents.push(child.clone());
+        if let Err(e) = save_state(&rt.state_dir, &state) {
+            return format!("error: saving state: {}", e);
+        }
+        child
+    };
+    let child_ctx = AgentCtx {
+        id: child.id, name: child.name, workspace: child.workspace, cwd: child_cwd, depth: ctx.depth + 1,
+    };
+    let child_name = child_ctx.name.clone();
+    let rt2 = Arc::clone(rt);
+    let prompt = prompt.to_string();
+    let result = thread::spawn(move || {
+        let mut captured = Vec::new();
+        let mut err = StderrWriter;
+        match rt2.events.clone() {
+            Some(tx) => {
+                let mut sink = ChannelEventSink { agent_id: child_ctx.id.clone(), tx };
+                run_agent(&rt2, &child_ctx, &prompt, &mut sink)
+            }
+            None => {
+                let mut sink = IoEventSink { out: &mut captured, err: &mut err };
+                run_agent(&rt2, &child_ctx, &prompt, &mut sink)
+            }
+        }
+    }).join();
+    match result {
+        Ok(Ok(text)) => text,
+        Ok(Err(e)) => format!("error: child agent {} failed: {}", child_name, e),
+        Err(_) => format!("error: child agent {} panicked", child_name),
+    }
+}
+
+fn tool_bash(args: &Value, cwd: &Path) -> String {
+    let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
+    let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
+    let mut child = match Command::new("sh").arg("-c").arg(command).current_dir(cwd)
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => return format!("error: {}", e),
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx_o, rx_o) = mpsc::channel();
+    let (tx_e, rx_e) = mpsc::channel();
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); let _ = tx_o.send(b); });
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); let _ = tx_e.send(b); });
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s);
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap_or(None) {
+            break Some(st);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let mut output = String::from_utf8_lossy(&rx_o.recv().unwrap_or_default()).into_owned();
+    output.push_str(&String::from_utf8_lossy(&rx_e.recv().unwrap_or_default()));
+    let header = match status {
+        Some(st) => format!("exit code: {}", st.code().unwrap_or(-1)),
+        None => format!("timed out after {}s", timeout_s),
+    };
+    format!("{}\n{}", header, truncate(&output, MAX_BASH_OUTPUT))
+}
+
+pub(crate) fn truncate(s: &str, max: usize) -> String {
+    let len = s.chars().count();
+    if len <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max * 3 / 4).collect();
+    let tail: String = s.chars().skip(len - max / 4).collect();
+    format!("{}\n... [truncated] ...\n{}", head, tail)
+}

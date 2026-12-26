@@ -255,7 +255,6 @@ fn engine_emits_events_for_tool_turn() {
     assert!(events.iter().any(|e| matches!(e, EngineEvent::ToolResult { name, result } if name == "write" && result.contains("wrote 10 bytes"))), "{:?}", events);
     assert!(events.contains(&EngineEvent::Status("done".into())), "{:?}", events);
     assert!(events.contains(&EngineEvent::Done("ALL DONE".into())), "{:?}", events);
-    // Headless sink keeps exact stdout/stderr contract.
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     {
@@ -381,7 +380,6 @@ fn channel_sink_tags_events_with_agent_id() {
     let (id, ev) = rx.try_recv().unwrap();
     assert_eq!(id, "a1");
     assert_eq!(ev, EngineEvent::Status("working".into()));
-    // keep env usage explicit for parity with run
     let _ = env::var("ORDUST_STATE_DIR").unwrap_or_else(|_| DEFAULT_BASE_URL.into());
 }
 
