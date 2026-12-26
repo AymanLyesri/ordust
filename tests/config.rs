@@ -181,6 +181,37 @@ fn tui_flags_parse_and_reach_config() {
 }
 
 #[test]
+fn bare_ordust_boots_tui_config_resolution() {
+    let sb = sandbox("bare");
+    let cfg = sb.0.join("config.json");
+    fs::write(&cfg, "{}").unwrap();
+    let bare = bin().env("ORDUST_CONFIG", &cfg).output().unwrap();
+    let tui = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    assert!(!bare.status.success());
+    assert_eq!(bare.status.code(), tui.status.code());
+    assert_eq!(bare.stderr, tui.stderr);
+    let stderr = String::from_utf8_lossy(&bare.stderr);
+    assert!(stderr.contains("OPENAI_API_KEY") && stderr.contains(&cfg.display().to_string()), "{}", stderr);
+    assert!(!String::from_utf8_lossy(&bare.stdout).contains("\x1b[?1049h"));
+
+    // Flags directly after bare `ordust` are parsed as TUI flags.
+    let state = sb.0.join("state").display().to_string();
+    let bad = bin().args(["--state-dir", state.as_str(), "--model", "m", "--context-cap", "0"])
+        .env("OPENAI_API_KEY", "k").output().unwrap();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--context-cap"), "{}", String::from_utf8_lossy(&bad.stderr));
+    assert!(!String::from_utf8_lossy(&bad.stdout).contains("\x1b[?1049h"));
+
+    for flag in ["--help", "-h"] {
+        let help = bin().arg(flag).output().unwrap();
+        assert!(help.status.success());
+        let out = String::from_utf8_lossy(&help.stdout);
+        assert!(out.contains("usage: ordust [") && out.contains("default: TUI"), "{}", out);
+        assert!(!out.contains("\x1b[?1049h"));
+    }
+}
+
+#[test]
 fn stale_working_status_reconciled_and_tree_readonly() {
     let sb = sandbox("stale");
     let path = sb.0.join("state.json");

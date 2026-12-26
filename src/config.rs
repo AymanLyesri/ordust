@@ -6,7 +6,7 @@ use std::io;
 use std::path::PathBuf;
 
 pub const USAGE: &str = concat!(
-    "usage: ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR] | ordust tui [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N]\n",
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] (default: TUI) | ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR] | ordust tui [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N]\n",
     "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, state_dir)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR) > config file > default"
 );

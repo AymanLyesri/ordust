@@ -11,12 +11,18 @@ fn main() {
 }
 
 fn try_main() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{}", USAGE);
+        return Ok(());
+    }
+    let mut args = args.into_iter();
+    let first = args.next();
+    match first.as_deref() {
         Some("run") => try_run(args),
         Some("tree") => try_tree(args),
         Some("tui") => try_tui(args),
-        _ => Err(USAGE.into()),
+        _ => try_tui(first.into_iter().chain(args)),
     }
 }
 
