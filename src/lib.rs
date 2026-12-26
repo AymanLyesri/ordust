@@ -1,0 +1,368 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_CONTEXT_CAP: usize = 60_000;
+pub const DEFAULT_MAX_TURNS: usize = 25;
+
+const MAX_BASH_OUTPUT: usize = 16_384;
+const MAX_READ_OUTPUT: usize = 32_768;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub system_prompt: String,
+    pub context_cap: usize,
+    pub max_turns: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Message {
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Message {
+    fn new(role: &str, content: Option<String>) -> Self {
+        Self { role: role.into(), content, tool_calls: None, tool_call_id: None, name: None }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub function: FunctionCall,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FunctionCall {
+    pub name: String,
+    pub arguments: String,
+}
+
+struct StreamResult {
+    text: String,
+    tool_calls: Vec<ToolCall>,
+}
+
+/// One synchronous headless agent loop; later slices can wrap this.
+pub fn run_loop<W: Write, E: Write>(
+    config: &Config,
+    brief: &str,
+    out: &mut W,
+    err: &mut E,
+) -> Result<(), String> {
+    let mut history = Vec::new();
+    if !config.system_prompt.is_empty() {
+        history.push(Message::new("system", Some(config.system_prompt.clone())));
+    }
+    history.push(Message::new("user", Some(brief.to_string())));
+
+    for _ in 0..config.max_turns {
+        let messages = trim_history(&history, config.context_cap);
+        let response = request(config, &messages, out)?;
+        if response.tool_calls.is_empty() {
+            let _ = out.flush();
+            return Ok(());
+        }
+        let text = if response.text.is_empty() { None } else { Some(response.text) };
+        history.push(Message {
+            tool_calls: Some(response.tool_calls.clone()),
+            ..Message::new("assistant", text)
+        });
+        for call in &response.tool_calls {
+            let result = execute_tool(&call.function.name, &call.function.arguments);
+            let _ = writeln!(err, "tool {}: {}", call.function.name, truncate(&call.function.arguments, 200));
+            history.push(Message {
+                tool_call_id: Some(call.id.clone()),
+                name: Some(call.function.name.clone()),
+                ..Message::new("tool", Some(result))
+            });
+        }
+    }
+    Err(format!("max turns exceeded ({})", config.max_turns))
+}
+
+fn message_tokens(m: &Message) -> usize {
+    let mut chars = m.content.as_deref().unwrap_or("").len()
+        + m.tool_call_id.as_deref().unwrap_or("").len()
+        + m.name.as_deref().unwrap_or("").len();
+    if let Some(calls) = &m.tool_calls {
+        for c in calls {
+            chars += c.id.len() + c.function.name.len() + c.function.arguments.len();
+        }
+    }
+    (chars + 3) / 4 + 1
+}
+
+/// Group assistant tool calls with their tool results so neither can be dropped alone.
+fn trim_history(history: &[Message], cap: usize) -> Vec<Message> {
+    let system: Vec<Message> = history.iter().take_while(|m| m.role == "system").cloned().collect();
+    let mut groups: Vec<Vec<Message>> = Vec::new();
+    let mut i = system.len();
+    while i < history.len() {
+        let mut group = vec![history[i].clone()];
+        if history[i].tool_calls.as_ref().is_some_and(|c| !c.is_empty()) {
+            i += 1;
+            while i < history.len() && history[i].role == "tool" {
+                group.push(history[i].clone());
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+        groups.push(group);
+    }
+    let total = |groups: &[Vec<Message>]| -> usize {
+        system.iter().chain(groups.iter().flatten()).map(message_tokens).sum()
+    };
+    while total(&groups) > cap && groups.len() > 1 {
+        groups.remove(0);
+    }
+    system.into_iter().chain(groups.into_iter().flatten()).collect()
+}
+
+fn tool_schemas() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "bash", "description": "Run a shell command in the current directory.",
+            "parameters": {"type": "object", "properties": {
+                "command": {"type": "string"}, "timeout_s": {"type": "number"}
+            }, "required": ["command"]}
+        }},
+        {"type": "function", "function": {
+            "name": "read", "description": "Read a file, optionally starting at line offset (1-based) and taking limit lines.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
+            }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
+            "name": "write", "description": "Write content to a file, creating parent directories.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "content": {"type": "string"}
+            }, "required": ["path", "content"]}
+        }},
+        {"type": "function", "function": {
+            "name": "edit", "description": "Replace exact old text with new text in a file; old must occur exactly once.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
+            }, "required": ["path", "old", "new"]}
+        }}
+    ])
+}
+
+fn request<W: Write>(config: &Config, messages: &[Message], out: &mut W) -> Result<StreamResult, String> {
+    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+    let body = json!({
+        "model": config.model,
+        "stream": true,
+        "messages": messages,
+        "tools": tool_schemas()
+    });
+    let response = ureq::post(&url)
+        .set("Authorization", &format!("Bearer {}", config.api_key))
+        .set("Content-Type", "application/json")
+        .set("Accept", "text/event-stream")
+        .timeout(Duration::from_secs(600))
+        .send_string(&serde_json::to_string(&body).map_err(|e| format!("serialize request: {}", e))?)
+        .map_err(|e| match e {
+            ureq::Error::Status(code, r) => {
+                let mut s = String::new();
+                let _ = r.into_reader().take(4096).read_to_string(&mut s);
+                format!("HTTP {}: {}", code, s.trim())
+            }
+            ureq::Error::Transport(t) => format!("request failed: {}", t),
+        })?;
+    parse_sse(response.into_reader(), out)
+}
+
+fn parse_sse<R: Read, W: Write>(reader: R, out: &mut W) -> Result<StreamResult, String> {
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    let mut text = String::new();
+    let mut calls: Vec<Option<ToolCall>> = Vec::new();
+    let mut saw_done = false;
+    let mut finish: Option<String> = None;
+
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => return Err(format!("stream read failed: {}", e)),
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let Some(data) = trimmed.strip_prefix("data:") else { continue };
+        let data = data.trim_start();
+        if data == "[DONE]" {
+            saw_done = true;
+            break;
+        }
+        let value: Value = serde_json::from_str(data).map_err(|e| format!("invalid SSE JSON: {}", e))?;
+        let Some(choice) = value["choices"].as_array().and_then(|a| a.first()) else { continue };
+        if let Some(fr) = choice["finish_reason"].as_str() {
+            finish = Some(fr.to_string());
+        }
+        let delta = &choice["delta"];
+        if let Some(chunk) = delta["content"].as_str() {
+            text.push_str(chunk);
+            let _ = out.write_all(chunk.as_bytes());
+            let _ = out.flush();
+        }
+        if let Some(tcs) = delta["tool_calls"].as_array() {
+            for tc in tcs {
+                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                while calls.len() <= idx {
+                    calls.push(None);
+                }
+                let slot = calls[idx].get_or_insert_with(|| ToolCall {
+                    id: String::new(),
+                    kind: "function".into(),
+                    function: FunctionCall { name: String::new(), arguments: String::new() },
+                });
+                if let Some(id) = tc["id"].as_str() {
+                    if !id.is_empty() {
+                        slot.id = id.to_string();
+                    }
+                }
+                if let Some(name) = tc["function"]["name"].as_str() {
+                    slot.function.name.push_str(name);
+                }
+                if let Some(args) = tc["function"]["arguments"].as_str() {
+                    slot.function.arguments.push_str(args);
+                }
+            }
+        }
+    }
+    if !saw_done {
+        return Err("truncated SSE: stream ended before [DONE]".into());
+    }
+    match finish.as_deref() {
+        Some("stop") | Some("tool_calls") => Ok(StreamResult { text, tool_calls: calls.into_iter().flatten().collect() }),
+        Some("length") => Err("truncated SSE: finish_reason=length".into()),
+        Some(other) => Err(format!("request stopped: finish_reason={}", other)),
+        None => Err("truncated SSE: missing finish_reason".into()),
+    }
+}
+
+fn execute_tool(name: &str, arguments: &str) -> String {
+    let args: Value = match serde_json::from_str(arguments) {
+        Ok(v) => v,
+        Err(e) => return format!("error: invalid tool arguments: {}", e),
+    };
+    let field = |k: &str| args[k].as_str();
+    match name {
+        "bash" => tool_bash(&args),
+        "read" => {
+            let Some(path) = field("path") else { return "error: missing path".into() };
+            let content = match fs::read_to_string(path) {
+                Ok(c) => c,
+                Err(e) => return format!("error: {}", e),
+            };
+            let offset = args["offset"].as_u64().unwrap_or(1) as usize;
+            if offset == 0 {
+                return "error: offset must be >= 1".into();
+            }
+            let limit = args["limit"].as_u64().map(|n| n as usize).unwrap_or(usize::MAX);
+            let selected: String = content.lines().skip(offset - 1).take(limit).collect::<Vec<_>>().join("\n");
+            truncate(&selected, MAX_READ_OUTPUT)
+        }
+        "write" => {
+            let (Some(path), Some(content)) = (field("path"), field("content")) else {
+                return "error: write requires path and content".into()
+            };
+            if let Some(parent) = Path::new(path).parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        return format!("error: {}", e);
+                    }
+                }
+            }
+            match fs::write(path, content) {
+                Ok(()) => format!("wrote {} bytes to {}", content.len(), path),
+                Err(e) => format!("error: {}", e),
+            }
+        }
+        "edit" => {
+            let (Some(path), Some(old), Some(new)) = (field("path"), field("old"), field("new")) else {
+                return "error: edit requires path, old and new".into()
+            };
+            let content = match fs::read_to_string(path) {
+                Ok(c) => c,
+                Err(e) => return format!("error: {}", e),
+            };
+            let count = content.matches(old).count();
+            if count != 1 {
+                return format!("error: expected exactly 1 match for old text, found {}", count);
+            }
+            match fs::write(path, content.replacen(old, new, 1)) {
+                Ok(()) => format!("edited {}", path),
+                Err(e) => format!("error: {}", e),
+            }
+        }
+        _ => format!("error: unknown tool {}", name),
+    }
+}
+
+fn tool_bash(args: &Value) -> String {
+    let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
+    let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
+    let mut child = match Command::new("sh").arg("-c").arg(command)
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => return format!("error: {}", e),
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx_o, rx_o) = mpsc::channel();
+    let (tx_e, rx_e) = mpsc::channel();
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); let _ = tx_o.send(b); });
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); let _ = tx_e.send(b); });
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s);
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap_or(None) {
+            break Some(st);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let mut output = String::from_utf8_lossy(&rx_o.recv().unwrap_or_default()).into_owned();
+    output.push_str(&String::from_utf8_lossy(&rx_e.recv().unwrap_or_default()));
+    let header = match status {
+        Some(st) => format!("exit code: {}", st.code().unwrap_or(-1)),
+        None => format!("timed out after {}s", timeout_s),
+    };
+    format!("{}\n{}", header, truncate(&output, MAX_BASH_OUTPUT))
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    let len = s.chars().count();
+    if len <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max * 3 / 4).collect();
+    let tail: String = s.chars().skip(len - max / 4).collect();
+    format!("{}\n... [truncated] ...\n{}", head, tail)
+}
