@@ -156,6 +156,7 @@ fn config(url: &str) -> Config {
         system_prompt: String::new(),
         context_cap: DEFAULT_CONTEXT_CAP,
         max_turns: DEFAULT_MAX_TURNS,
+        headers: std::collections::HashMap::new(),
     }
 }
 

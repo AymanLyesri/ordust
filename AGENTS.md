@@ -6,7 +6,7 @@ ordust is a Rust CLI + TUI agent harness that talks directly to an OpenAI-compat
 
 Module map (`src/`):
 - `main.rs`: subcommand dispatch. Bare `ordust` and `ordust tui [...]` both boot the TUI; `ordust run [...]` runs one headless root turn reading its brief from stdin; `ordust tree [--state-dir DIR]` prints the agent tree read-only. `-h`/`--help` prints usage without terminal init.
-- `config.rs`: `parse_args` (CLI flag overrides) and `resolve` (config precedence, validation, system prompt file read); `USAGE` text. Called before `tui_main`, so config errors never enter the alternate screen.
+- `config.rs`: `parse_args` (CLI flag overrides) and `resolve` (config precedence, validation including custom request `headers`, system prompt file read); `USAGE` text. Called before `tui_main`, so config errors never enter the alternate screen.
 - `lib.rs`: constants (`DEFAULT_BASE_URL`, `DEFAULT_CONTEXT_CAP`, `DEFAULT_MAX_TURNS`, `MAX_CHILDREN`, `MAX_DEPTH`), module declarations, and crate-root re-exports of the public API from `types`, `state`, `engine`, `tools`, `tui`.
 - `types.rs`: `Config`, `Message`, `ToolCall`, `FunctionCall`, `Agent`, `Workspace`, `State`, `Runtime`, `EngineEvent`, `EventSink`, `IoEventSink`, `ChannelEventSink`, `StderrWriter`, internal `AgentCtx`/`StreamResult`.
 - `state.rs`: state persistence (`state.json`, atomic temp-file rename), `default_state_dir`, `load_state`, `save_state`, `reconcile_stale_status`, `ensure_workspace`, `format_tree`, `new_agent`, `set_status`, `append_session`. Session history is JSONL snapshots under `sessions/<agent_id>.jsonl` (last valid line wins).
@@ -19,7 +19,7 @@ Data flow:
 
 TUI loop (`tui_loop`): 50 ms `event::poll`; `handle_key` produces `Action` (Quit / Redraw / Submit / NewWorkspace); `engine.submit` starts or queues a turn per agent; channel events update `transcripts` and `status_line`; `view.sync_queued(engine.queued_counts())` feeds sidebar "N queued"; `view.render` draws sidebar tree, selected agent transcript, input line, and footer (`model: <model> | HELP`). Keybindings: `Tab` focus, `Up`/`Down`/`j`/`k` move, `PgUp`/`PgDn` scroll, `w` new workspace, `Enter` submit, `Esc` cancel, `q`/`Ctrl-C` quit.
 
-Config precedence (every field): CLI flag > environment (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ORDUST_MODEL`, `ORDUST_STATE_DIR`) > JSON config at `${ORDUST_CONFIG:-~/.config/ordust/config.json}` > built-in default. JSON keys: `base_url`, `api_key`, `model`, `system_prompt_file`, `context_cap`, `max_turns`, `state_dir`. Missing key/model errors name both the env var and the config file path; bad config JSON or non-positive `context_cap`/`max_turns` exits nonzero.
+Config precedence (every field): CLI flag > environment (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ORDUST_MODEL`, `ORDUST_STATE_DIR`) > JSON config at `${ORDUST_CONFIG:-~/.config/ordust/config.json}` > built-in default. JSON keys: `base_url`, `api_key`, `model`, `system_prompt_file`, `context_cap`, `max_turns`, `state_dir`, `headers` (object of string -> string, sent on every model request; configured headers win on conflict). Missing key/model errors name both the env var and the config file path; bad config JSON or non-positive `context_cap`/`max_turns` exits nonzero.
 
 Testing (`tests/`):
 - `config.rs`: precedence, error messages, pre-TUI no-alt-screen, bare `ordust`, stale reconciliation + read-only `tree`. Resolves with explicit env maps and invokes `CARGO_BIN_EXE_ordust`.

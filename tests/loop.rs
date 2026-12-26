@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -53,6 +54,7 @@ fn raw_response(status: &str, body: &str) -> String {
 struct FakeServer {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    headers: Arc<Mutex<Vec<HashMap<String, String>>>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -62,7 +64,9 @@ impl FakeServer {
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let headers = Arc::new(Mutex::new(Vec::new()));
         let reqs = requests.clone();
+        let hdrs = headers.clone();
         let handle = thread::spawn(move || {
             for resp in responses {
                 let deadline = Instant::now() + Duration::from_secs(20);
@@ -81,6 +85,7 @@ impl FakeServer {
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut content_length = 0usize;
+                let mut seen = HashMap::new();
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -89,10 +94,14 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if let Some((k, v)) = line.split_once(':') {
+                        seen.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
+                hdrs.lock().unwrap().push(seen);
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
                 if let Ok(v) = serde_json::from_slice::<Value>(&body) {
@@ -102,11 +111,15 @@ impl FakeServer {
                 let _ = stream.flush();
             }
         });
-        Self { url, requests, handle: Some(handle) }
+        Self { url, requests, headers, handle: Some(handle) }
     }
 
     fn requests(&self) -> Vec<Value> {
         self.requests.lock().unwrap().clone()
+    }
+
+    fn headers(&self) -> Vec<HashMap<String, String>> {
+        self.headers.lock().unwrap().clone()
     }
 }
 
@@ -128,6 +141,7 @@ fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
     let state = scratch_dir("loop-state");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
+        .env_remove("ORDUST_CONFIG")
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
@@ -176,6 +190,10 @@ fn streamed_text_answer() {
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(req["tools"].as_array().unwrap().len(), 5);
+    let hdrs = server.headers();
+    assert_eq!(hdrs.len(), 1);
+    assert_eq!(hdrs[0].get("authorization").map(String::as_str), Some("Bearer test-key"));
+    assert_eq!(hdrs[0].get("content-type").map(String::as_str), Some("application/json"));
 }
 
 #[test]
@@ -323,19 +341,67 @@ fn edit_tool_requires_exact_single_match() {
 
 #[test]
 fn error_missing_api_key() {
-    let state = scratch_dir("loop-state-missing-key");
+    let dir = scratch_dir("loop-state-missing-key");
+    let cfg = dir.join("config.json");
+    fs::write(&cfg, "{}").unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
+        .env("ORDUST_CONFIG", &cfg)
         .env_remove("OPENAI_API_KEY")
         .env("ORDUST_MODEL", "fake-model")
-        .env("ORDUST_STATE_DIR", &state)
+        .env("ORDUST_STATE_DIR", &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"hi\n").unwrap();
     let out = child.wait_with_output().unwrap();
-    let _ = fs::remove_dir_all(&state);
+    let _ = fs::remove_dir_all(&dir);
     assert!(!out.status.success(), "expected nonzero exit");
     assert!(String::from_utf8_lossy(&out.stderr).contains("OPENAI_API_KEY"));
+}
+
+#[test]
+fn configured_headers_sent_on_every_request() {
+    let dir = scratch_dir("loop-headers");
+    let cfg = dir.join("config.json");
+    fs::write(&cfg, serde_json::json!({
+        "api_key": "test-key",
+        "model": "fake-model",
+        "headers": {
+            "x-org-id": "org-42",
+            "x-opencode-session": "sess-7",
+            "Authorization": "Bearer override"
+        }
+    }).to_string()).unwrap();
+    let args = json!({"command": "echo hdr"}).to_string();
+    let server = FakeServer::start(vec![
+        sse_response(&[tool_frame(0, Some("call_1"), Some("bash"), Some(&args), Some("tool_calls"))]),
+        sse_response(&[text_frame("ok", Some("stop"))]),
+    ]);
+    let state = dir.join("state");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
+    cmd.arg("run")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("ORDUST_MODEL")
+        .env("ORDUST_CONFIG", &cfg)
+        .env("OPENAI_BASE_URL", &server.url)
+        .env("ORDUST_STATE_DIR", &state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ok");
+    let hdrs = server.headers();
+    assert_eq!(hdrs.len(), 2);
+    for h in &hdrs {
+        assert_eq!(h.get("authorization").map(String::as_str), Some("Bearer override"));
+        assert_eq!(h.get("content-type").map(String::as_str), Some("application/json"));
+        assert_eq!(h.get("x-org-id").map(String::as_str), Some("org-42"));
+        assert_eq!(h.get("x-opencode-session").map(String::as_str), Some("sess-7"));
+    }
+    let _ = fs::remove_dir_all(&dir);
 }

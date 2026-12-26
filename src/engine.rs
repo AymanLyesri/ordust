@@ -300,10 +300,14 @@ fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink) -> R
         "messages": messages,
         "tools": tool_schemas()
     });
-    let response = ureq::post(&url)
+    let mut req = ureq::post(&url)
         .set("Authorization", &format!("Bearer {}", config.api_key))
         .set("Content-Type", "application/json")
-        .set("Accept", "text/event-stream")
+        .set("Accept", "text/event-stream");
+    for (k, v) in &config.headers {
+        req = req.set(k.as_str(), v.as_str());
+    }
+    let response = req
         .timeout(Duration::from_secs(600))
         .send_string(&serde_json::to_string(&body).map_err(|e| format!("serialize request: {}", e))?)
         .map_err(|e| match e {

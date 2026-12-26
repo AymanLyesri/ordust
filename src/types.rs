@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{mpsc, Mutex};
@@ -12,6 +13,7 @@ pub struct Config {
     pub system_prompt: String,
     pub context_cap: usize,
     pub max_turns: usize,
+    pub headers: HashMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

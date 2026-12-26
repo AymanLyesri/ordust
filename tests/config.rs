@@ -234,3 +234,35 @@ fn stale_working_status_reconciled_and_tree_readonly() {
     let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["agents"][0]["status"], "idle");
 }
+
+#[test]
+fn config_headers_parsed_and_validated() {
+    let sb = sandbox("config-headers");
+    let cfg = sb.0.join("config.json");
+    let env = env_map(&[("ORDUST_CONFIG", cfg.display().to_string().as_str())]);
+    fs::write(&cfg, serde_json::json!({
+        "api_key": "k",
+        "model": "m",
+        "headers": {"x-org-id": "org-1", "x-opencode-session": "sess-1"}
+    }).to_string()).unwrap();
+    let r = resolve(CliOverrides::default(), &env).unwrap();
+    assert_eq!(r.config.headers.get("x-org-id").map(String::as_str), Some("org-1"));
+    assert_eq!(r.config.headers.get("x-opencode-session").map(String::as_str), Some("sess-1"));
+    assert!(USAGE.contains("headers"));
+
+    fs::write(&cfg, serde_json::json!({
+        "api_key": "k", "model": "m", "headers": ["x-org-id"]
+    }).to_string()).unwrap();
+    let err = resolve(CliOverrides::default(), &env).unwrap_err();
+    assert!(err.contains("headers") && err.contains(&cfg.display().to_string()), "{}", err);
+
+    fs::write(&cfg, serde_json::json!({
+        "api_key": "k", "model": "m", "headers": {"x-org-id": 42}
+    }).to_string()).unwrap();
+    let err = resolve(CliOverrides::default(), &env).unwrap_err();
+    assert!(err.contains("headers") && err.contains(&cfg.display().to_string()), "{}", err);
+    let out = bin().env("ORDUST_CONFIG", &cfg).arg("tui").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("headers"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b[?1049h"));
+}

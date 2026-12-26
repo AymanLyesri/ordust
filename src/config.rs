@@ -1,5 +1,6 @@
 use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -7,7 +8,7 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = concat!(
     "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] (default: TUI) | ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR] | ordust tui [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, state_dir)\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, state_dir, headers)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR) > config file > default"
 );
 
@@ -35,6 +36,7 @@ struct ConfigFile {
     context_cap: Option<usize>,
     max_turns: Option<usize>,
     state_dir: Option<String>,
+    headers: Option<Value>,
 }
 
 fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -88,6 +90,14 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         Err(e) => return Err(format!("cannot read config file {}: {}", config_path.display(), e)),
     };
     let path = config_path.display();
+    let headers = match file.headers.unwrap_or(Value::Null) {
+        Value::Null => HashMap::new(),
+        Value::Object(map) => map.into_iter().map(|(k, v)| match v {
+            Value::String(s) => Ok((k, s)),
+            _ => Err(format!("invalid \"headers\" in config file {}: values must be strings", path)),
+        }).collect::<Result<HashMap<String, String>, String>>()?,
+        _ => return Err(format!("invalid \"headers\" in config file {}: expected an object of strings", path)),
+    };
     let positive = |v: Option<usize>, key: &str| match v {
         Some(0) => Err(format!("invalid \"{}\" in config file {}: expected a positive integer", key, path)),
         other => Ok(other),
@@ -114,7 +124,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         None => String::new(),
     };
     Ok(Resolved {
-        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns },
+        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, headers },
         state_dir,
     })
 }
