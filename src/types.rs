@@ -125,6 +125,14 @@ pub struct Agent {
     pub token_ratio: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub file: String,
+    pub name: String,
+    pub messages: usize,
+    pub preview: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Workspace {
     pub id: String,

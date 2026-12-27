@@ -3,6 +3,7 @@ mod approval;
 mod compact;
 mod http;
 mod prompt;
+mod sessions;
 
 pub use api::Engine;
 pub use compact::{calibrate_ratio, compact_history, estimate_tokens, message_tokens_with_ratio};
@@ -71,7 +72,7 @@ pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Resu
 }
 
 pub fn load_session_history(state_dir: &Path, agent_id: &str) -> Vec<Message> {
-    let path = state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let path = crate::state::session_path(state_dir, agent_id);
     let Ok(raw) = fs::read_to_string(path) else { return Vec::new() };
     raw.lines().rev()
         .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok())

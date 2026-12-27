@@ -7,8 +7,8 @@ use crate::gui::model::{
     compact_path, format_tree_row, shorten, status_bar_parts, status_glyph, tree_detail_line,
     AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
 };
-use gpui::{div, prelude::*, px, Context, Render, Window};
-use gpui_component::{input::Input, scroll::Scrollbar, ActiveTheme, StyledExt as _};
+use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
+use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
 
 impl super::GuiView {
     fn workspace_dot_color(&self, ws_id: &str) -> gpui::Hsla {
@@ -113,7 +113,7 @@ impl super::GuiView {
         col.id("sidebar-rows").overflow_y_scroll()
     }
 
-    fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_transcript(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mono = cx.theme().mono_font_family.clone();
         let lines = self.model.transcript_lines();
         let mut body = div().flex().flex_col().px_4().py_3().gap_2();
@@ -140,7 +140,10 @@ impl super::GuiView {
                     .child("No messages yet. Press w or + to add a workspace, then Enter to send a prompt."),
             );
         }
-        for line in lines {
+        let selection = self.model.selection_range();
+        let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
+        let current_match = self.model.current_match();
+        for (i, line) in lines.iter().enumerate() {
             let (prefix, text_color, block_bg) = match line.kind {
                 TranscriptKind::User => ("you  ", color(FG), Some(color(USER_BG))),
                 TranscriptKind::Assistant => ("", color(FG), None),
@@ -151,7 +154,15 @@ impl super::GuiView {
             };
             let mut item = div().text_sm().whitespace_normal().font_family(mono.clone())
                 .text_color(text_color).child(format!("{}{}", prefix, line.text));
-            if let Some(bg) = block_bg {
+            let selected = selection.is_some_and(|(a, b)| i >= a && i <= b);
+            let matched = matches.contains(&i);
+            if selected {
+                item = item.px_3().py_1().rounded_md().bg(color(0x2c3c52));
+            } else if current_match == Some(i) {
+                item = item.px_3().py_1().rounded_md().bg(color(0x554321));
+            } else if matched {
+                item = item.px_3().py_1().rounded_md().bg(color(0x3c301c));
+            } else if let Some(bg) = block_bg {
                 item = item.px_3().py_1().rounded_md().bg(bg);
             }
             body = body.child(item);
@@ -161,6 +172,9 @@ impl super::GuiView {
             .min_h(px(0.0))
             .relative()
             .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, cx.listener(super::GuiView::on_transcript_mouse_down))
+            .on_mouse_move(cx.listener(super::GuiView::on_transcript_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(super::GuiView::on_transcript_mouse_up))
             .child(
                 div()
                     .size_full()
@@ -171,6 +185,44 @@ impl super::GuiView {
                     .child(body),
             )
             .child(Scrollbar::vertical(&self.transcript_scroll))
+    }
+
+    fn render_search_bar(&self) -> gpui::Div {
+        div()
+            .h(px(28.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .border_t_1()
+            .border_color(color(BORDER))
+            .bg(color(TOOL_BG))
+            .text_xs()
+            .text_color(color(WORKING))
+            .child(format!("search: {}", self.model.search_query))
+            .child(format!("[{}]", self.model.search_status()))
+            .child("Enter/n next · Shift+Enter/p prev · Esc close")
+    }
+
+    fn render_history_overlay(&self) -> impl IntoElement {
+        let mut col = div().flex().flex_col().px_4().py_3().gap_2();
+        let name = self.model.selected_agent().map(|a| a.name.clone()).unwrap_or_default();
+        col = col.child(
+            div().text_xs().text_color(color(WORKING))
+                .child(format!("Sessions — {}   (Up/Down select, Enter load, Esc close)", name)),
+        );
+        for (i, session) in self.model.history_sessions.iter().enumerate() {
+            let bg = if i == self.model.history_selected { color(SELECTED) } else { color(TOOL_BG) };
+            col = col.child(
+                div().px_3().py_2().rounded_md().bg(bg)
+                    .text_sm().text_color(color(FG))
+                    .child(format!("{}{}  {} msgs  {}",
+                        if i == self.model.history_selected { "▸ " } else { "  " },
+                        session.name, session.messages, session.preview)),
+            );
+        }
+        div().flex_1().min_h(px(0.0)).overflow_y_scrollbar().child(col)
     }
 }
 
@@ -258,7 +310,16 @@ impl Render for super::GuiView {
                                 }
                                 header_row.child(header)
                             })
-                            .child(self.render_transcript(cx))
+                            .child(if self.model.history_open {
+                                self.render_history_overlay().into_any_element()
+                            } else {
+                                self.render_transcript(cx).into_any_element()
+                            })
+                            .child(if self.model.search_open && !self.model.history_open {
+                                self.render_search_bar()
+                            } else {
+                                div().h(px(0.0))
+                            })
                             .child(
                                 div()
                                     .h(px(INPUT_HEIGHT))

@@ -41,8 +41,20 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
     Ok(state)
 }
 
+pub fn session_path(state_dir: &Path, agent_id: &str) -> PathBuf {
+    if let Ok(state) = load_state(state_dir) {
+        if let Some(a) = state.agents.iter().find(|a| a.id == agent_id) {
+            let p = PathBuf::from(&a.session_file);
+            if !a.session_file.is_empty() && (p.is_absolute() || p.starts_with(state_dir)) {
+                return p;
+            }
+        }
+    }
+    state_dir.join("sessions").join(format!("{}.jsonl", agent_id))
+}
+
 fn repair_orphan_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
-    let path = state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let path = session_path(state_dir, agent_id);
     let Ok(raw) = fs::read_to_string(&path) else { return Ok(()) };
     let Some(mut history) = raw.lines().rev()
         .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok()) else { return Ok(()) };
@@ -173,7 +185,7 @@ pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
 }
 
 pub(crate) fn append_session(rt: &Runtime, agent_id: &str, history: &[Message]) {
-    let path = rt.state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let path = session_path(&rt.state_dir, agent_id);
     let _ = fs::create_dir_all(path.parent().unwrap());
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
         if let Ok(line) = serde_json::to_string(history) {

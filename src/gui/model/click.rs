@@ -2,6 +2,9 @@ use super::{Action, ClickTarget, Focus, GuiState, TreeRow};
 use std::env;
 
 pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
+    if target != ClickTarget::None {
+        view.clear_selection();
+    }
     match target {
         ClickTarget::ToggleCollapse(index) => {
             if let Some(TreeRow::Workspace { workspace, .. }) = view.rows.get(index).cloned() {

@@ -6,8 +6,9 @@ use super::model::{
 };
 use crate::{create_workspace, Config, Engine, EngineEvent, State};
 use gpui::{
-    point, prelude::*, px, rgb, App, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
+    point, prelude::*, px, rgb, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
+    ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use std::path::PathBuf;
@@ -52,6 +53,8 @@ pub struct GuiView {
     transcript_scroll: ScrollHandle,
     geometry: LayoutGeometry,
     state_dir: PathBuf,
+    dragging: bool,
+    transcript_click: bool,
     _input_subscription: Subscription,
 }
 
@@ -103,6 +106,8 @@ impl GuiView {
                 footer_top: 0.0,
             },
             state_dir: state_dir.clone(),
+            dragging: false,
+            transcript_click: false,
             _input_subscription: input_subscription,
         };
         let rx = Arc::clone(&view.rx);
@@ -148,6 +153,10 @@ impl GuiView {
             "workspace system prompt (empty clears)…".into()
         } else if self.model.prompt_dir.is_some() {
             "Directory path…".into()
+        } else if self.model.prompt_rename.is_some() {
+            "Rename agent…".into()
+        } else if self.model.search_open {
+            "Search…".into()
         } else if self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some()) {
             "y / n to approve…".into()
         } else if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.as_deref()) {
@@ -253,6 +262,71 @@ impl GuiView {
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                 self.model.reload_tokens(&agent_id);
             }
+            Action::Copy => {
+                let text = self.model.copied_text();
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.model.status_line = if self.model.selection.is_some() {
+                    "copied selected lines".into()
+                } else {
+                    "copied last assistant message".into()
+                };
+            }
+            Action::NewSession { agent_id } => {
+                let result = self.engine.new_session(&agent_id);
+                self.model.status_line = match result {
+                    Ok(archive) => {
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        self.model.reload_transcript(&agent_id);
+                        if archive.is_empty() {
+                            "started new session".into()
+                        } else {
+                            format!("started new session (archived {})", archive)
+                        }
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::OpenHistory { agent_id } => {
+                self.model.status_line = match self.engine.list_sessions(&agent_id) {
+                    Ok(sessions) => {
+                        if self.model.open_history(sessions) {
+                            "sessions: Up/Down select, Enter load, Esc close".into()
+                        } else {
+                            "no sessions found".into()
+                        }
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::UseSession { agent_id, file } => {
+                self.model.status_line = match self.engine.use_session(&agent_id, &file) {
+                    Ok(()) => {
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        self.model.reload_transcript(&agent_id);
+                        format!("loaded session {}", file)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::Rename { agent_id, name } => {
+                self.model.status_line = match self.engine.rename(&agent_id, &name) {
+                    Ok(()) => {
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        format!("renamed agent to {}", name)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::Export { agent_id } => {
+                self.model.status_line = match self.engine.export_markdown(&agent_id) {
+                    Ok(path) => {
+                        let notice = format!("exported {}", path.display());
+                        self.model.apply_event(&agent_id, &crate::EngineEvent::Notice(notice.clone()));
+                        notice
+                    }
+                    Err(e) => e,
+                };
+            }
             Action::Cancel { agent_id } => {
                 self.model.status_line = match self.engine.cancel(&agent_id) {
                     Ok(true) => "cancelled turn".into(),
@@ -287,7 +361,12 @@ impl GuiView {
             alt: k.modifiers.alt,
             shift: k.modifiers.shift,
         };
-        if input.control && (input.key == "c" || input.key == "d") {
+        if input.control && !input.alt && input.key == "c" {
+            window.prevent_default();
+            self.perform(Action::Copy, window, cx);
+            return;
+        }
+        if input.control && !input.alt && input.key == "d" {
             window.prevent_default();
             self.perform(Action::Quit, window, cx);
             return;
@@ -303,9 +382,12 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
-        let special = matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
-        let sidebar_key = !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c");
+        let modal = self.model.search_open || self.model.history_open || self.model.prompt_rename.is_some();
+        let special = modal
+            || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d"))
+            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
+        let sidebar_key = !modal && !self.model.in_input()
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -326,7 +408,41 @@ impl GuiView {
         self.perform(action, window, cx);
     }
 
+    fn transcript_y(&self, y: f32) -> f32 {
+        y - (CARD_MARGIN + CARD_HEADER_HEIGHT + 12.0)
+    }
+
+    fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.dragging = true;
+            self.transcript_click = true;
+            if let Some(line) = self.model.line_at_y(self.transcript_y(event.position.y.as_f32()), 22.0) {
+                self.model.start_selection(line);
+                cx.notify();
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    fn on_transcript_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.dragging && event.dragging() {
+            if let Some(line) = self.model.line_at_y(self.transcript_y(event.position.y.as_f32()), 22.0) {
+                self.model.extend_selection(line);
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_transcript_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.dragging = false;
+        cx.stop_propagation();
+    }
+
     fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.transcript_click {
+            self.transcript_click = false;
+            return;
+        }
         let pos = event.position();
         let target = hit_test(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows);
         let action = self.model.click_target(target);

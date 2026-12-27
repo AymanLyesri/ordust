@@ -1,18 +1,22 @@
 mod click;
 mod keys;
 mod remove;
+mod search;
+mod selection;
+mod sessions;
 mod tree;
 mod transcript;
 
+pub use search::matching_lines;
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, TreeRow, MAX_TREE_TEXT};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
-pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, State, Workspace};
+pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, SessionInfo, State, Workspace};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc cancel turn | Ctrl-C";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -73,6 +77,12 @@ pub enum Action {
     Approve { agent_id: String, allow: bool },
     SetWorkspacePrompt { workspace_id: String, prompt: String },
     Compact { agent_id: String },
+    Copy,
+    NewSession { agent_id: String },
+    OpenHistory { agent_id: String },
+    UseSession { agent_id: String, file: String },
+    Rename { agent_id: String, name: String },
+    Export { agent_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +110,14 @@ pub struct GuiState {
     pub queued: HashMap<String, usize>,
     pub model: String,
     pub context_cap: usize,
+    pub selection: Option<(usize, usize)>,
+    pub search_open: bool,
+    pub search_query: String,
+    pub search_index: usize,
+    pub history_open: bool,
+    pub history_sessions: Vec<SessionInfo>,
+    pub history_selected: usize,
+    pub prompt_rename: Option<String>,
     state_dir: PathBuf,
 }
 
@@ -132,6 +150,14 @@ impl GuiState {
             queued: HashMap::new(),
             model: model.to_string(),
             context_cap,
+            selection: None,
+            search_open: false,
+            search_query: String::new(),
+            search_index: 0,
+            history_open: false,
+            history_sessions: Vec::new(),
+            history_selected: 0,
+            prompt_rename: None,
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -280,6 +306,7 @@ impl GuiState {
     pub fn cancel_input(&mut self) {
         self.prompt_dir = None;
         self.prompt_workspace = None;
+        self.prompt_rename = None;
         self.input.clear();
         self.status_line.clear();
         self.focus = Focus::Sidebar;

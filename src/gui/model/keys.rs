@@ -3,9 +3,60 @@ use std::env;
 use std::path::PathBuf;
 
 pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
-    let KeyInput { key, control, alt, .. } = input;
-    if control && (key == "c" || key == "d") {
-        return Action::Quit;
+    let KeyInput { key, control, alt, shift, .. } = input;
+    if control && !alt {
+        match key.as_str() {
+            "c" => return Action::Copy,
+            "d" => return Action::Quit,
+            "f" => {
+                view.open_search();
+                return Action::Redraw;
+            }
+            "n" if view.focus == Focus::Sidebar && !view.history_open && !view.search_open => {
+                return view.selected_agent()
+                    .map(|a| Action::NewSession { agent_id: a.id.clone() })
+                    .unwrap_or(Action::None);
+            }
+            _ => {}
+        }
+    }
+    if view.history_open {
+        return match key.as_str() {
+            "escape" => { view.close_history(); Action::Redraw }
+            "up" | "k" => { view.move_history(-1); Action::Redraw }
+            "down" | "j" => { view.move_history(1); Action::Redraw }
+            "enter" => match view.history_selected_file() {
+                Some(file) => {
+                    let id = view.selected_agent().map(|a| a.id.clone());
+                    view.close_history();
+                    id.map(|agent_id| Action::UseSession { agent_id, file })
+                        .unwrap_or(Action::Redraw)
+                }
+                None => Action::Redraw,
+            },
+            _ => Action::None,
+        };
+    }
+    if view.search_open {
+        return match key.as_str() {
+            "escape" => { view.close_search(); Action::Redraw }
+            "enter" => { view.next_search_match(if shift { -1 } else { 1 }); Action::Redraw }
+            "n" => { view.next_search_match(1); Action::Redraw }
+            "p" => { view.next_search_match(-1); Action::Redraw }
+            "backspace" => {
+                let mut q = view.search_query.clone();
+                q.pop();
+                view.set_search_query(q);
+                Action::Redraw
+            }
+            _ if !control && !alt && key.chars().count() == 1 => {
+                let mut q = view.search_query.clone();
+                q.push_str(&key);
+                view.set_search_query(q);
+                Action::Redraw
+            }
+            _ => Action::None,
+        };
     }
     if !control && !alt && view.prompt_dir.is_none() && view.prompt_workspace.is_none() {
         if let Some(a) = view.selected_agent().filter(|a| a.pending_approval.is_some()) {
@@ -30,7 +81,8 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             return Action::Redraw;
         }
         "escape" => {
-            if view.focus == Focus::Input || view.prompt_dir.is_some() || view.prompt_workspace.is_some() {
+            if view.focus == Focus::Input || view.prompt_dir.is_some()
+                || view.prompt_workspace.is_some() || view.prompt_rename.is_some() {
                 view.cancel_input();
                 return Action::Redraw;
             }
@@ -40,6 +92,9 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 .unwrap_or(Action::Redraw);
         }
         "enter" => {
+            if view.prompt_rename.is_some() {
+                return view.handle_rename_enter().unwrap_or(Action::Redraw);
+            }
             if let Some(ws_id) = view.prompt_workspace.take() {
                 let prompt = view.input.trim().to_string();
                 view.input.clear();
@@ -93,6 +148,14 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 .filter(|a| a.status == "idle" || a.status == "done")
                 .map(|a| Action::Compact { agent_id: a.id.clone() })
                 .unwrap_or(Action::None),
+            "/" => { view.open_search(); Action::Redraw }
+            "h" => view.selected_agent()
+                .map(|a| Action::OpenHistory { agent_id: a.id.clone() })
+                .unwrap_or(Action::Redraw),
+            "e" => view.selected_agent()
+                .map(|a| Action::Export { agent_id: a.id.clone() })
+                .unwrap_or(Action::Redraw),
+            "r" => view.start_rename(),
             _ => Action::None,
         }
     } else if view.focus == Focus::Input && !control && !alt {

@@ -332,6 +332,8 @@ fn keyboard_navigation_focus_and_bounded_scroll() {
     assert!(!view.in_input());
     assert_eq!(view.handle_key(key("q")), ordust::gui::model::Action::Quit);
     assert_eq!(view.handle_key(KeyInput { key: "c".into(), control: true, alt: false, shift: false }),
+        ordust::gui::model::Action::Copy);
+    assert_eq!(view.handle_key(KeyInput { key: "d".into(), control: true, alt: false, shift: false }),
         ordust::gui::model::Action::Quit);
 
     for i in 0..10 {

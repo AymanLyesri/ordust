@@ -18,7 +18,7 @@ struct QueueState {
 
 pub struct Engine {
     pub rt: Arc<Runtime>,
-    tx: mpsc::Sender<(String, EngineEvent)>,
+    pub(super) tx: mpsc::Sender<(String, EngineEvent)>,
     queue: Arc<Mutex<QueueState>>,
 }
 
