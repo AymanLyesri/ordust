@@ -4,6 +4,15 @@ use std::path::PathBuf;
 
 pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
     view.disarm_workspace_remove();
+    if view.context_menu.is_open() {
+        return match input.key.as_str() {
+            "up" => { view.context_menu.move_selection(-1); Action::Redraw }
+            "down" | "tab" => { view.context_menu.move_selection(1); Action::Redraw }
+            "enter" => view.context_menu.enter().unwrap_or(Action::Redraw),
+            "escape" => { view.context_menu.close(); Action::Redraw }
+            _ => Action::None,
+        };
+    }
     let KeyInput { key, control, alt, shift, .. } = input;
     if control && !alt && key == "k" {
         if view.palette_open {

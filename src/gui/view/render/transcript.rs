@@ -6,7 +6,7 @@ use crate::gui::model::{
     SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
 use crate::gui::theme::{RADIUS_MD, SPACE_MD, SPACE_SM, SPACE_XS};
-use gpui::{div, prelude::*, px, Context, MouseButton, MouseMoveEvent, Window};
+use gpui::{div, prelude::*, px, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Window};
 use gpui_component::{
     scroll::{ScrollableElement, Scrollbar},
     text::TextView,
@@ -161,6 +161,10 @@ impl GuiView {
                         }
                     }));
             }
+            item = item.on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                cx.stop_propagation();
+                this.open_message_context_menu(index, ev.position.x.as_f32(), ev.position.y.as_f32(), cx);
+            }));
             if is_tool {
                 let mut actions = div().flex().items_center().gap_2().px(px(SPACE_XS));
                 if toggle_needed {

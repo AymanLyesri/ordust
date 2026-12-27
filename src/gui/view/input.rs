@@ -58,6 +58,17 @@ impl GuiView {
     }
 
     pub(super) fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let size = window.bounds().size;
+        if self.handle_context_menu_click(
+            event.position().x.as_f32(),
+            event.position().y.as_f32(),
+            size.width.as_f32(),
+            size.height.as_f32(),
+            window,
+            cx,
+        ) {
+            return;
+        }
         if self.transcript_click {
             self.transcript_click = false;
             return;

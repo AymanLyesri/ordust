@@ -1,5 +1,6 @@
 mod click;
 pub mod command_palette;
+pub(crate) mod context_menu;
 mod controls;
 mod display;
 mod events;
@@ -25,23 +26,20 @@ mod tree;
 mod transcript;
 mod virtual_window;
 mod workspaces;
-
 pub use super::notify::{notification_target, send_notification, Notification, NotificationTracker};
 pub use queue::format_queue_detail;
 pub use title::window_title;
 pub use click::{ClickTarget, Focus};
 pub use command_palette::{PaletteCommand, PALETTE_COMMANDS, PALETTE_ROW_HEIGHT, PALETTE_WIDTH, HELP_WIDTH, HELP_ROW_HEIGHT};
 pub use keymap::{bindings_for, help_text, sidebar_keys, KeyBinding, HELP, KEYMAP, SECTIONS};
+pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
-pub use message_layout::{
-    at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta,
-    scroll_by_pixels, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH,
-};
+pub use message_layout::{at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_by_pixels, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
@@ -54,7 +52,6 @@ use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DE
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     None,
@@ -83,6 +80,8 @@ pub enum Action {
     PickFolder,
     RenameWorkspace { workspace_id: String, name: String },
     RemoveWorkspace { workspace_id: String },
+    WorkspaceDelete { workspace_id: String },
+    RevertBefore { agent_id: String, message_index: usize },
     WorktreeWorkspace { repo: String, branch: String },
     OpenEditor { workspace_id: String },
     SetAcceptanceCmd { workspace_id: String, cmd: String },
@@ -158,6 +157,7 @@ pub struct GuiState {
     pub palette_selected: usize,
     pub help_open: bool,
     pub help_scroll: usize,
+    pub context_menu: ContextMenu,
     state_dir: PathBuf,
 }
 
@@ -245,6 +245,7 @@ impl GuiState {
             palette_selected: 0,
             help_open: false,
             help_scroll: 0,
+            context_menu: ContextMenu::default(),
             state_dir: state_dir.to_path_buf(),
         }
     }

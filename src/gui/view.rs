@@ -1,4 +1,5 @@
 mod actions;
+mod context_menu;
 mod input;
 mod render;
 mod transcript_interaction;
@@ -271,6 +272,9 @@ impl GuiView {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.handle_context_menu_key(k.key.as_str(), window, cx) {
+            return;
+        }
         let input = KeyInput {
             key: k.key.clone(),
             control: k.modifiers.control,

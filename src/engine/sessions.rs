@@ -1,5 +1,6 @@
 use super::Engine;
-use crate::state::save_state;
+use crate::gui::model::context_menu::message_label;
+use crate::state::{append_session, save_state};
 use crate::types::{EngineEvent, Message, SessionInfo};
 use crate::load_session_history;
 use std::fs;
@@ -136,6 +137,26 @@ impl Engine {
         }
         let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("loaded session {}", file))));
         Ok(())
+    }
+
+    pub fn revert_before(&self, agent_id: &str, message_index: usize) -> Result<String, String> {
+        let history = load_session_history(&self.rt.state_dir, agent_id);
+        let agent = {
+            let state = self.rt.state.lock().unwrap();
+            state.agents.iter().find(|a| a.id == agent_id).cloned()
+                .ok_or_else(|| format!("unknown agent {}", agent_id))?
+        };
+        if agent.status == "working" || agent.status == "blocked" || self.is_active(agent_id) {
+            return Err(format!("agent {} is still active", agent.name));
+        }
+        let target = history.get(message_index)
+            .ok_or_else(|| format!("message {} out of range", message_index))?;
+        let label = message_label(target);
+        let truncated = history[..message_index].to_vec();
+        append_session(&self.rt, agent_id, &truncated);
+        let notice = format!("reverted to before {}", label);
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(notice.clone())));
+        Ok(notice)
     }
 
     pub fn rename(&self, agent_id: &str, name: &str) -> Result<(), String> {

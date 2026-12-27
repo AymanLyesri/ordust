@@ -95,6 +95,23 @@ impl super::GuiView {
                 self.model.status_line = status;
                 self.sync_input_state("", window, cx);
             }
+            Action::WorkspaceDelete { workspace_id } => {
+                let next = self.model.start_workspace_remove_for(&workspace_id);
+                self.perform(next, window, cx);
+                return;
+            }
+            Action::RevertBefore { agent_id, message_index } => {
+                let status = match self.engine.revert_before(&agent_id, message_index) {
+                    Ok(notice) => notice,
+                    Err(e) => {
+                        self.model.apply_event(&agent_id, &EngineEvent::Notice(format!("cannot revert: {}", e)));
+                        e
+                    }
+                };
+                self.model.status_line = status;
+                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                self.model.reload_transcript(&agent_id);
+            }
             Action::WorktreeWorkspace { repo, branch } => {
                 let status = match self.engine.create_worktree_workspace(&repo, &branch) {
                     Ok(agent) => {
@@ -358,7 +375,7 @@ impl super::GuiView {
                     self.model.status_line = "nothing to copy".into();
                 } else {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    self.model.status_line = "copied tool result".into();
+                    self.model.status_line = "copied".into();
                 }
             }
         }
