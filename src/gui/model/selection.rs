@@ -16,6 +16,11 @@ impl GuiState {
         self.selection = None;
     }
 
+    pub fn copy_line(&mut self, line: usize) -> String {
+        self.selection = Some((line, line));
+        self.copied_text()
+    }
+
     pub fn selection_range(&self) -> Option<(usize, usize)> {
         self.selection.map(|(a, b)| (a.min(b), a.max(b)))
     }

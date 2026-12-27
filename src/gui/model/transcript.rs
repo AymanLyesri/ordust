@@ -154,5 +154,10 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
 
 pub fn status_bar_text(view: &GuiState) -> String {
     let (left, bar, right, _) = status_bar_parts(view);
-    format!("{}{}{}", left, bar, right)
+    let hint = view.status_line.replace(['\r', '\n'], " ");
+    if hint.is_empty() {
+        format!("{}{}{}", left, bar, right)
+    } else {
+        format!("{}{}{}  |  {}", left, bar, right, shorten(&hint, 40))
+    }
 }

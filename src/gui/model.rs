@@ -5,6 +5,7 @@ mod input;
 mod input_history;
 mod keys;
 mod mention;
+mod message_layout;
 mod model_picker;
 mod prefs;
 mod remove;
@@ -22,6 +23,10 @@ mod workspaces;
 pub use super::notify::{send_notification, Notification, NotificationTracker};
 pub use click::{ClickTarget, Focus};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
+pub use message_layout::{
+    at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta,
+    scroll_by_pixels, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH,
+};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
