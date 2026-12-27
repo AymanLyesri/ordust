@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::gui::model::{
     context_bar, status_bar_text, Action, GuiState, KeyInput, TranscriptKind,

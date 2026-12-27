@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{config, sandbox};
 use ordust::config::{parse_args, resolve, CliOverrides};

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{sandbox, FakeServer, Reply};
 use ordust::gui::model::{

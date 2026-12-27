@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{sandbox, sse_frame, text_frame, tool_frame, FakeServer, Reply};
 use ordust::config::{parse_args, resolve, CliOverrides};

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::config::{is_world_readable, validate_base_url, CliOverrides};
 use ordust::{load_session_history_report, reconcile_stale_status, run_root_json};

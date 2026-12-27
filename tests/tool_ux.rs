@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::gui::model::{
     is_destructive_command, status_bar_text, tool_needs_toggle, tool_preview, Action, Focus,

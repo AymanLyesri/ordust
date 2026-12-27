@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{config, sandbox, sse_response, FakeServer, Reply};
 use ordust::gui::model::{format_tree_row, Action, ClickTarget, Focus, GuiState, InputAction, KeyInput, TreeRow};
