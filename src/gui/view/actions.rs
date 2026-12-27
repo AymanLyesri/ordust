@@ -276,6 +276,28 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::CancelSubtree { agent_id } => {
+                self.model.status_line = match self.engine.cancel_subtree(&agent_id) {
+                    Ok(0) => "no active turns in subtree".into(),
+                    Ok(n) => format!("cancelled {} active turns in subtree", n),
+                    Err(e) => e,
+                };
+            }
+            Action::SpawnChild { parent_id, name } => {
+                self.model.status_line = match self.engine.spawn_child(&parent_id, &name, None) {
+                    Ok(child) => {
+                        let id = child.id.clone();
+                        let child_name = child.name.clone();
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        self.model.rebuild_rows();
+                        self.model.select_agent(&id);
+                        self.model.sync_queued(self.engine.queued_counts());
+                        self.model.sync_queued_prompts(self.engine.queued_prompts());
+                        format!("spawned child agent {}", child_name)
+                    }
+                    Err(e) => e,
+                };
+            }
             Action::Remove { agent_id } => {
                 let name = self.model.state.agents.iter().find(|a| a.id == agent_id)
                     .map(|a| a.name.clone()).unwrap_or_else(|| agent_id.clone());

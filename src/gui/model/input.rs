@@ -4,6 +4,14 @@ use std::path::PathBuf;
 
 impl GuiState {
     pub fn handle_input_enter(&mut self) -> Option<InputAction> {
+        if let Some(parent_id) = self.prompt_spawn_child.take() {
+            let name = if self.input.trim().is_empty() { "child".into() } else { self.input.trim().to_string() };
+            self.input.clear();
+            self.close_slash();
+            self.focus = Focus::Sidebar;
+            self.status_line.clear();
+            return Some(InputAction::SpawnChild { parent_id, name });
+        }
         if self.prompt_dir.take().is_some() {
             let raw = self.input.trim();
             let path = if raw.is_empty() {

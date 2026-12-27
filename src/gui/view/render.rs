@@ -4,8 +4,9 @@ mod transcript;
 use super::GuiView;
 use crate::gui::components::{button, pill, ButtonKind};
 use crate::gui::model::{
-    compact_path, shorten, status_bar_parts, status_glyph_at, Action, LayoutGeometry, ROW_HEIGHT,
-    ARROW_WIDTH, HEADER_HEIGHT, STATUS_HEIGHT,
+    compact_path, shorten, status_bar_parts, status_glyph_at, window_title, Action, LayoutGeometry,
+    ROW_HEIGHT, ARROW_WIDTH, HEADER_BUTTON_GAP, HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH,
+    HEADER_HEIGHT, HEADER_STOP_TREE_WIDTH, STATUS_HEIGHT,
 };
 use crate::gui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD};
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
@@ -16,7 +17,11 @@ use super::{CARD_HEADER_HEIGHT, CARD_MARGIN};
 
 impl Render for GuiView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window.set_window_title("ordust");
+        window.set_window_title(&window_title(&self.model.state));
+        if let Some(id) = self.pending_focus.take() {
+            self.model.select_agent(&id);
+            window.activate_window();
+        }
         window.set_rem_size(px(self.theme.font_size));
         if !self.pending_picks.is_empty() {
             let picks = std::mem::take(&mut self.pending_picks);
@@ -117,7 +122,8 @@ impl Render for GuiView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .px(px(SPACE_LG))
+                                    .pl(px(HEADER_BUTTON_LEFT - CARD_MARGIN - 5.0))
+                                    .pr(px(SPACE_LG))
                                     .border_b_1()
                                     .border_color(c.border)
                                     .font_family(mono.clone())
@@ -125,7 +131,26 @@ impl Render for GuiView {
                                     .text_color(header_color);
                                 if cancellable {
                                     header_row = header_row.child(
-                                        button("stop-turn", "■ Stop", ButtonKind::Danger, &c),
+                                        div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0()
+                                            .child(button("stop-turn", "■ Stop", ButtonKind::Danger, &c)),
+                                    );
+                                } else {
+                                    header_row = header_row.child(div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0());
+                                }
+                                header_row = header_row.child(
+                                    div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0()
+                                        .ml(px(HEADER_BUTTON_GAP))
+                                        .child(button("spawn-child", "+ child", ButtonKind::Secondary, &c)),
+                                );
+                                if self.model.subtree_active() {
+                                    header_row = header_row.child(
+                                        div().w(px(HEADER_STOP_TREE_WIDTH)).flex_shrink_0()
+                                            .ml(px(HEADER_BUTTON_GAP))
+                                            .child(button("stop-subtree", "■ Stop tree", ButtonKind::Danger, &c)),
+                                    );
+                                } else {
+                                    header_row = header_row.child(
+                                        div().w(px(HEADER_STOP_TREE_WIDTH)).flex_shrink_0().ml(px(HEADER_BUTTON_GAP)),
                                     );
                                 }
                                 header_row = header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)));
@@ -152,6 +177,26 @@ impl Render for GuiView {
                                 self.render_slash_popover(cx).into_any_element()
                             } else if self.model.mention_popover_visible() {
                                 self.render_mention_popover(cx).into_any_element()
+                            } else {
+                                div().h(px(0.0)).into_any_element()
+                            })
+                            .child(if let Some(detail) = self.model.queue_detail() {
+                                div()
+                                    .h(px(22.0))
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .px(px(SPACE_LG))
+                                    .border_t_1()
+                                    .border_color(c.border)
+                                    .bg(c.tool_bg)
+                                    .text_xs()
+                                    .text_color(c.warn)
+                                    .child(div().flex_1().min_w(px(0.0)).overflow_hidden().text_ellipsis().child(detail))
+                                    .into_any_element()
                             } else {
                                 div().h(px(0.0)).into_any_element()
                             })
