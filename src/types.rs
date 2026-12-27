@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{mpsc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::Instant;
 use crate::tools::truncate;
 
 #[derive(Clone, Debug)]
@@ -102,6 +104,48 @@ pub struct Runtime {
     pub events: Option<mpsc::Sender<(String, EngineEvent)>>,
     pub asks: Mutex<HashMap<String, Option<String>>>,
     pub ask_condvar: Condvar,
+    pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub active: Mutex<HashSet<String>>,
+    pub active_condvar: Condvar,
+}
+
+impl Runtime {
+    pub fn cancel_token(&self, agent_id: &str) -> Arc<AtomicBool> {
+        self.cancels.lock().unwrap()
+            .entry(agent_id.to_string())
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+            .clone()
+    }
+
+    pub(crate) fn is_active(&self, agent_id: &str) -> bool {
+        self.active.lock().unwrap().contains(agent_id)
+    }
+
+    pub(crate) fn wait_inactive(&self, ids: &[String], deadline: Instant) -> bool {
+        let mut active = self.active.lock().unwrap();
+        loop {
+            if !ids.iter().any(|id| active.contains(id)) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (guard, result) = self.active_condvar.wait_timeout(active, deadline - now).unwrap();
+            active = guard;
+            if result.timed_out() {
+                return !ids.iter().any(|id| active.contains(id));
+            }
+        }
+    }
+}
+
+pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        Err(crate::CANCELLED.into())
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

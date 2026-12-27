@@ -210,6 +210,25 @@ impl GuiView {
                 self.model.status_line = status;
                 self.sync_input_state("", window, cx);
             }
+            Action::Cancel { agent_id } => {
+                self.model.status_line = match self.engine.cancel(&agent_id) {
+                    Ok(true) => "cancelled turn".into(),
+                    Ok(false) => "no active turn to cancel".into(),
+                    Err(e) => e,
+                };
+            }
+            Action::Remove { agent_id } => {
+                let name = self.model.state.agents.iter().find(|a| a.id == agent_id)
+                    .map(|a| a.name.clone()).unwrap_or_else(|| agent_id.clone());
+                self.model.status_line = match self.engine.remove(&agent_id) {
+                    Ok(()) => {
+                        self.model.remove_from_view(&agent_id);
+                        self.model.sync_queued(self.engine.queued_counts());
+                        format!("removed agent {}", name)
+                    }
+                    Err(e) => e,
+                };
+            }
         }
         self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();
@@ -232,14 +251,15 @@ impl GuiView {
         }
         let special = matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x");
         if !special && !sidebar_key {
             return;
         }
         window.prevent_default();
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
-        if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }) || action == Action::Quit {
+        if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
+            | Action::Cancel { .. } | Action::Remove { .. }) || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }

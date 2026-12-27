@@ -1,0 +1,59 @@
+use super::{Action, ClickTarget, Focus, GuiState, TreeRow};
+use std::env;
+
+pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
+    match target {
+        ClickTarget::ToggleCollapse(index) => {
+            if let Some(TreeRow::Workspace { workspace, .. }) = view.rows.get(index).cloned() {
+                view.toggle_collapse(&workspace.id);
+                return Action::Redraw;
+            }
+            Action::None
+        }
+        ClickTarget::SidebarRow(index) => {
+            if let Some(row) = view.rows.get(index).cloned() {
+                match row {
+                    TreeRow::Gap => return Action::None,
+                    TreeRow::Workspace { workspace, collapsed, .. } => {
+                        if !collapsed {
+                            if let Some(i) = view.rows.iter().position(|r| matches!(r,
+                                TreeRow::Agent { agent, .. } if agent.workspace == workspace.id)) {
+                                view.selected = i;
+                            } else {
+                                view.selected = index;
+                            }
+                        } else {
+                            view.selected = index;
+                        }
+                    }
+                    TreeRow::Agent { .. } => view.selected = index,
+                }
+                view.follow_output();
+                view.focus = Focus::Sidebar;
+                return Action::Redraw;
+            }
+            Action::None
+        }
+        ClickTarget::CancelButton => {
+            if let Some(agent) = view.selected_agent().filter(|a| a.status == "working" || a.status == "blocked") {
+                Action::Cancel { agent_id: agent.id.clone() }
+            } else {
+                Action::Redraw
+            }
+        }
+        ClickTarget::NewWorkspaceButton => {
+            let cwd = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            view.start_new_workspace(&cwd);
+            Action::Redraw
+        }
+        ClickTarget::Input => {
+            view.focus = Focus::Input;
+            Action::Redraw
+        }
+        ClickTarget::Content => {
+            view.focus = Focus::Sidebar;
+            Action::Redraw
+        }
+        ClickTarget::None => Action::None,
+    }
+}

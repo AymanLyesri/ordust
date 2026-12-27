@@ -1,6 +1,7 @@
 use crate::tools::truncate;
-use crate::types::{Config, Message, Usage};
+use crate::types::{check_cancelled, Config, Message, Usage};
 use super::http;
+use std::sync::atomic::AtomicBool;
 
 pub(crate) const SUMMARY_PREFIX: &str = "[Conversation summary]\n";
 
@@ -65,7 +66,8 @@ fn deterministic_summary(oldest: &[Message], prior: Option<&str>) -> String {
     truncate(&notes.join(" | "), 1500)
 }
 
-pub(crate) fn compact_history(config: &Config, history: &[Message]) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+pub(crate) fn compact_history(config: &Config, history: &[Message], cancel: &AtomicBool) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+    check_cancelled(cancel)?;
     let (system, prior_idx, groups) = group_history(history);
     let sys_tokens: usize = system.iter().map(message_tokens).sum();
     let prior = if prior_idx < history.len() {
@@ -89,7 +91,7 @@ pub(crate) fn compact_history(config: &Config, history: &[Message]) -> Result<(V
         }
     }
     let oldest: Vec<Message> = groups[..split].iter().flatten().cloned().collect();
-    let (summary_text, usage) = match http::summary(config, &oldest, prior) {
+    let (summary_text, usage) = match http::summary(config, &oldest, prior, cancel) {
         Ok(v) => v,
         Err(_) => (deterministic_summary(&oldest, prior), None),
     };

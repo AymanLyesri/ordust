@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +19,10 @@ fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
     if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
 }
 
-pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool) -> String {
+    if cancel.load(Ordering::SeqCst) {
+        return crate::CANCELLED.into();
+    }
     let args: Value = match serde_json::from_str(arguments) {
         Ok(v) => v,
         Err(e) => return format!("error: invalid tool arguments: {}", e),
@@ -29,7 +33,7 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
-        "bash" => tool_bash(&args, &ctx.cwd),
+        "bash" => tool_bash(&args, &ctx.cwd, cancel),
         "read" => {
             let Some(path) = path_of("path") else { return "error: missing path".into() };
             let content = match fs::read_to_string(&path) {
@@ -80,12 +84,12 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
         "grep" => search::tool_grep(&args, &ctx.cwd),
         "glob" => search::tool_glob(&args, &ctx.cwd),
         "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
-        "ask_user" => tool_ask_user(&args, rt, ctx),
+        "ask_user" => tool_ask_user(&args, rt, ctx, cancel),
         _ => format!("error: unknown tool {}", name),
     }
 }
 
-fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool) -> String {
     let Some(question) = args["question"].as_str().map(str::trim).filter(|q| !q.is_empty()) else {
         return "error: ask_user requires a non-empty question".into();
     };
@@ -102,6 +106,10 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
     }
     loop {
+        if cancel.load(Ordering::SeqCst) {
+            asks.remove(&ctx.id);
+            return crate::CANCELLED.into();
+        }
         if let Some(reply) = asks.get_mut(&ctx.id).and_then(|r| r.take()) {
             asks.remove(&ctx.id);
             return reply;
@@ -166,11 +174,33 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
     }
 }
 
-fn tool_bash(args: &Value, cwd: &Path) -> String {
+fn terminate_child(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn killpg(pgrp: i32, sig: i32) -> i32;
+        }
+        let pgid = child.id() as i32;
+        unsafe { killpg(pgid, 15); }
+        thread::sleep(Duration::from_millis(30));
+        unsafe { killpg(pgid, 9); }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
     let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
-    let mut child = match Command::new("sh").arg("-c").arg(command).current_dir(cwd)
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(command).current_dir(cwd)
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return format!("error: {}", e),
     };
@@ -182,12 +212,15 @@ fn tool_bash(args: &Value, cwd: &Path) -> String {
     thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); let _ = tx_e.send(b); });
     let deadline = Instant::now() + Duration::from_secs_f64(timeout_s);
     let status = loop {
+        if cancel.load(Ordering::SeqCst) {
+            terminate_child(&mut child);
+            break None;
+        }
         if let Some(st) = child.try_wait().unwrap_or(None) {
             break Some(st);
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate_child(&mut child);
             break None;
         }
         thread::sleep(Duration::from_millis(20));
@@ -196,6 +229,7 @@ fn tool_bash(args: &Value, cwd: &Path) -> String {
     output.push_str(&String::from_utf8_lossy(&rx_e.recv().unwrap_or_default()));
     let header = match status {
         Some(st) => format!("exit code: {}", st.code().unwrap_or(-1)),
+        None if cancel.load(Ordering::SeqCst) => "cancelled".into(),
         None => format!("timed out after {}s", timeout_s),
     };
     format!("{}\n{}", header, truncate(&output, MAX_BASH_OUTPUT))

@@ -13,6 +13,7 @@ pub const DEFAULT_RETRY_BASE_MS: u64 = 250;
 pub const DEFAULT_REQUEST_TIMEOUT_S: u64 = 120;
 pub const MAX_CHILDREN: usize = 5;
 pub const MAX_DEPTH: usize = 3;
+pub const CANCELLED: &str = "cancelled by user";
 
 const MAX_BASH_OUTPUT: usize = 16_384;
 const MAX_READ_OUTPUT: usize = 32_768;

@@ -143,6 +143,15 @@ pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str) {
     let _ = save_state(&rt.state_dir, &state);
 }
 
+pub(crate) fn set_idle(rt: &Runtime, id: &str) {
+    let mut state = rt.state.lock().unwrap();
+    if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
+        a.status = "idle".into();
+        a.pending_question = None;
+    }
+    let _ = save_state(&rt.state_dir, &state);
+}
+
 pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
     let mut state = rt.state.lock().unwrap();
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {

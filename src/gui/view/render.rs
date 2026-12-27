@@ -184,6 +184,7 @@ impl Render for super::GuiView {
             None => format!("ordust  ·  {}", self.model.model),
         };
         let header_color = agent.as_ref().map(|a| status_color(&a.status)).unwrap_or_else(|| color(MUTED));
+        let cancellable = agent.as_ref().is_some_and(|a| a.status == "working" || a.status == "blocked");
         let prompt_prefix = if self.model.prompt_dir.is_some() { "dir> " } else { "❯  " };
         let status = status_bar_text(&self.model);
         div()
@@ -216,8 +217,8 @@ impl Render for super::GuiView {
                             .bg(color(CARD_BG))
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
+                            .child({
+                                let mut header_row = div()
                                     .h(px(CARD_HEADER_HEIGHT))
                                     .flex_shrink_0()
                                     .flex()
@@ -227,9 +228,15 @@ impl Render for super::GuiView {
                                     .border_color(color(BORDER))
                                     .font_family(mono.clone())
                                     .text_xs()
-                                    .text_color(header_color)
-                                    .child(header),
-                            )
+                                    .text_color(header_color);
+                                if cancellable {
+                                    header_row = header_row.child(
+                                        div().px_2().py_0p5().rounded_md().bg(color(ERROR))
+                                            .text_color(color(BG)).mr_2().child("■ Stop"),
+                                    );
+                                }
+                                header_row.child(header)
+                            })
                             .child(self.render_transcript(cx))
                             .child(
                                 div()

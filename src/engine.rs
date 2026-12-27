@@ -7,12 +7,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use crate::default_state_dir;
-use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_status};
+use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
-use crate::types::{Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, Usage};
+use crate::types::{check_cancelled, Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage};
 use crate::MAX_DEPTH;
 
 pub fn run_loop<W: Write, E: Write>(
@@ -43,6 +45,7 @@ pub fn run_root<W: Write, E: Write>(
     let runtime = Arc::new(Runtime {
         state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(),
         events: None, asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
+        cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
     });
     let ctx = AgentCtx {
         id: agent.id, name: agent.name, workspace: agent.workspace, cwd, depth: 0,
@@ -101,6 +104,8 @@ fn agent_depth(state: &State, agent: &Agent) -> usize {
 struct QueueState {
     pending: HashMap<String, VecDeque<String>>,
     active: HashSet<String>,
+    removed: HashSet<String>,
+    done: Arc<Condvar>,
 }
 
 pub struct Engine {
@@ -115,6 +120,7 @@ impl Engine {
         let rt = Arc::new(Runtime {
             state: Mutex::new(state), config, state_dir, events: Some(tx.clone()),
             asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
+            cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
         });
         (Self { rt, tx, queue: Arc::new(Mutex::new(QueueState::default())) }, rx)
     }
@@ -146,21 +152,32 @@ impl Engine {
             let tx = self.tx.clone();
             let queue = Arc::clone(&self.queue);
             let mut next_prompt = prompt.to_string();
-            thread::spawn(move || loop {
-                let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
-                let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
-                let next = {
-                    let mut q = queue.lock().unwrap();
-                    let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());
-                    if next.is_none() {
-                        q.active.remove(&agent.id);
+            rt.active.lock().unwrap().insert(agent.id.clone());
+            thread::spawn(move || {
+                loop {
+                    rt.active.lock().unwrap().insert(agent.id.clone());
+                    rt.cancels.lock().unwrap().insert(agent.id.clone(), Arc::new(AtomicBool::new(false)));
+                    let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
+                    let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
+                    let next = {
+                        let mut q = queue.lock().unwrap();
+                        let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());
+                        if next.is_none() || q.removed.contains(&agent.id) {
+                            q.active.remove(&agent.id);
+                            q.done.notify_all();
+                            None
+                        } else {
+                            next
+                        }
+                    };
+                    match next {
+                        Some(p) => next_prompt = p,
+                        None => break,
                     }
-                    next
-                };
-                match next {
-                    Some(p) => next_prompt = p,
-                    None => break,
                 }
+                let mut active = rt.active.lock().unwrap();
+                active.remove(&agent.id);
+                rt.active_condvar.notify_all();
             });
         }
         Ok(started)
@@ -191,8 +208,68 @@ impl Engine {
         Ok(true)
     }
 
+    pub fn cancel(&self, agent_id: &str) -> Result<bool, String> {
+        let exists = self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id);
+        if !exists {
+            return Err(format!("unknown agent {}", agent_id));
+        }
+        let asked = self.rt.asks.lock().unwrap().contains_key(agent_id);
+        let active = self.rt.is_active(agent_id);
+        self.rt.cancel_token(agent_id).store(true, Ordering::SeqCst);
+        self.rt.ask_condvar.notify_all();
+        Ok(active || asked)
+    }
+
+    pub fn remove(&self, agent_id: &str) -> Result<(), String> {
+        if !self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id) {
+            return Err(format!("unknown agent {}", agent_id));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let ids = loop {
+            let ids = descendants(&self.rt.state.lock().unwrap(), agent_id);
+            for id in &ids {
+                let _ = self.cancel(id);
+            }
+            {
+                let mut q = self.queue.lock().unwrap();
+                for id in &ids {
+                    q.pending.remove(id);
+                    q.removed.insert(id.clone());
+                }
+            }
+            if self.rt.wait_inactive(&ids, deadline) {
+                let current = descendants(&self.rt.state.lock().unwrap(), agent_id);
+                if current == ids {
+                    break ids;
+                }
+            } else {
+                break descendants(&self.rt.state.lock().unwrap(), agent_id);
+            }
+        };
+        for id in &ids {
+            self.rt.cancels.lock().unwrap().remove(id);
+            self.rt.asks.lock().unwrap().remove(id);
+        }
+        self.rt.ask_condvar.notify_all();
+        {
+            let mut q = self.queue.lock().unwrap();
+            for id in &ids {
+                q.active.remove(id);
+                q.removed.insert(id.clone());
+            }
+            while ids.iter().any(|id| q.active.contains(id)) {
+                let done = Arc::clone(&q.done);
+                let (guard, _) = done.wait_timeout(q, Duration::from_millis(50)).unwrap();
+                q = guard;
+            }
+        }
+        let mut state = self.rt.state.lock().unwrap();
+        state.agents.retain(|a| !ids.contains(&a.id));
+        save_state(&self.rt.state_dir, &state)
+    }
+
     pub fn is_active(&self, agent_id: &str) -> bool {
-        self.queue.lock().unwrap().active.contains(agent_id)
+        self.queue.lock().unwrap().active.contains(agent_id) || self.rt.is_active(agent_id)
     }
 
     pub fn queued_counts(&self) -> HashMap<String, usize> {
@@ -202,10 +279,42 @@ impl Engine {
     }
 }
 
+struct ActiveGuard<'a>(&'a Runtime, &'a str);
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap();
+        active.remove(self.1);
+        self.0.active_condvar.notify_all();
+    }
+}
+
+fn descendants(state: &State, root: &str) -> Vec<String> {
+    let mut ids = vec![root.to_string()];
+    let mut i = 0;
+    while i < ids.len() {
+        let parent = ids[i].clone();
+        for a in &state.agents {
+            if a.parent_id.as_deref() == Some(&parent) && !ids.contains(&a.id) {
+                ids.push(a.id.clone());
+            }
+        }
+        i += 1;
+    }
+    ids
+}
+
 pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+    rt.active.lock().unwrap().insert(ctx.id.clone());
+    let _guard = ActiveGuard(rt, &ctx.id);
     set_status(rt, &ctx.id, "working");
     sink.emit(EngineEvent::Status("working".into()));
     let result = agent_loop(rt, ctx, brief, sink);
+    if matches!(&result, Err(e) if e == crate::CANCELLED) {
+        set_idle(rt, &ctx.id);
+        sink.emit(EngineEvent::Status("idle".into()));
+        sink.emit(EngineEvent::Error(crate::CANCELLED.into()));
+        return result;
+    }
     let status = if result.is_ok() { "done" } else { "error" };
     set_status(rt, &ctx.id, status);
     sink.emit(EngineEvent::Status(status.into()));
@@ -218,6 +327,7 @@ pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &m
 
 fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
     let config = &rt.config;
+    let cancel = rt.cancel_token(&ctx.id);
     let mut history = load_session_history(&rt.state_dir, &ctx.id);
     if history.is_empty() && !config.system_prompt.is_empty() {
         history.push(Message::new("system", Some(config.system_prompt.clone())));
@@ -225,7 +335,8 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
     history.push(Message::new("user", Some(brief.to_string())));
 
     for _ in 0..config.max_turns {
-        let (messages, comp_usage, compacted) = compact_history(config, &history)?;
+        check_cancelled(&cancel)?;
+        let (messages, comp_usage, compacted) = compact_history(config, &history, &cancel)?;
         if compacted {
             history = messages.clone();
             append_session(rt, &ctx.id, &history);
@@ -233,7 +344,7 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
                 record_usage(rt, &ctx.id, &[], "", Some(u));
             }
         }
-        let response = request(config, &messages, sink)?;
+        let response = request(config, &messages, sink, &cancel)?;
         record_usage(rt, &ctx.id, &messages, &response.text, response.usage);
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
@@ -249,21 +360,56 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
             tool_calls: Some(response.tool_calls.clone()),
             ..Message::new("assistant", text)
         });
-        for call in &response.tool_calls {
-            sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute_tool(&call.function.name, &call.function.arguments, rt, ctx)
-            })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name));
-            sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
-            history.push(Message {
-                tool_call_id: Some(call.id.clone()),
-                name: Some(call.function.name.clone()),
-                ..Message::new("tool", Some(result))
-            });
+        let calls = response.tool_calls;
+        if let Err(e) = execute_calls(rt, ctx, &mut history, &calls, &cancel, sink) {
+            append_session(rt, &ctx.id, &history);
+            return Err(e);
         }
         append_session(rt, &ctx.id, &history);
     }
     Err(format!("max turns exceeded ({})", config.max_turns))
+}
+
+fn cancel_tail(calls: &[ToolCall], history: &mut Vec<Message>, sink: &mut dyn EventSink) {
+    for call in calls {
+        sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: "cancelled".into() });
+        history.push(Message {
+            tool_call_id: Some(call.id.clone()),
+            name: Some(call.function.name.clone()),
+            ..Message::new("tool", Some("cancelled".into()))
+        });
+    }
+}
+
+fn execute_calls(
+    rt: &Arc<Runtime>,
+    ctx: &AgentCtx,
+    history: &mut Vec<Message>,
+    calls: &[ToolCall],
+    cancel: &AtomicBool,
+    sink: &mut dyn EventSink,
+) -> Result<(), String> {
+    for (idx, call) in calls.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            cancel_tail(&calls[idx..], history, sink);
+            return Err(crate::CANCELLED.into());
+        }
+        sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute_tool(&call.function.name, &call.function.arguments, rt, ctx, cancel)
+        })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name));
+        sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
+        history.push(Message {
+            tool_call_id: Some(call.id.clone()),
+            name: Some(call.function.name.clone()),
+            ..Message::new("tool", Some(result))
+        });
+        if cancel.load(Ordering::SeqCst) {
+            cancel_tail(&calls[idx + 1..], history, sink);
+            return Err(crate::CANCELLED.into());
+        }
+    }
+    Ok(())
 }
 
 fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &str, usage: Option<Usage>) {

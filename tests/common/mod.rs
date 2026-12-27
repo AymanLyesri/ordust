@@ -71,6 +71,7 @@ pub fn json_response(body: &str) -> String {
 pub enum Reply {
     Raw(String),
     Delay(Duration, String),
+    Trickle(Duration, Vec<String>),
 }
 
 impl Reply {
@@ -83,6 +84,21 @@ impl Reply {
     pub fn json(body: &str) -> Self {
         Reply::Raw(json_response(body))
     }
+}
+
+fn trickle_wait(stream: &std::net::TcpStream, wait: Duration) -> bool {
+    stream.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+    let deadline = Instant::now() + wait;
+    let mut buf = [0u8; 1];
+    while Instant::now() < deadline {
+        match stream.peek(&mut buf) {
+            Ok(0) => return false,
+            Ok(_) => return true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {}
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 pub struct FakeServer {
@@ -137,20 +153,44 @@ impl FakeServer {
                 let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let is_summary = parsed["stream"] == false;
                 reqs.lock().unwrap().push(parsed);
-                let resp = if is_summary {
-                    json_response(BASE_REPLY)
+                let reply = if is_summary {
+                    Reply::Raw(json_response(BASE_REPLY))
                 } else {
-                    match iter.next() {
-                        Some(Reply::Raw(s)) => s,
-                        Some(Reply::Delay(wait, s)) => {
-                            thread::sleep(wait);
-                            s
-                        }
-                        None => http_response("500 Internal Server Error", "no more replies"),
-                    }
+                    iter.next().unwrap_or_else(|| Reply::Raw(http_response("500 Internal Server Error", "no more replies")))
                 };
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
+                match reply {
+                    Reply::Raw(resp) => {
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Reply::Delay(wait, resp) => {
+                        thread::sleep(wait);
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Reply::Trickle(wait, frames) => {
+                        let body = format!("{}data: [DONE]\n\n", frames.join(""));
+                        let headers = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
+                            continue;
+                        }
+                        for (i, frame) in frames.iter().enumerate() {
+                            if i > 0 && !trickle_wait(&stream, wait) {
+                                break;
+                            }
+                            if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                                break;
+                            }
+                        }
+                        if trickle_wait(&stream, Duration::from_millis(50)) {
+                            let _ = stream.write_all(b"data: [DONE]\n\n");
+                            let _ = stream.flush();
+                        }
+                    }
+                }
             }
         });
         Self { url, requests, stop, handle: Some(handle) }
@@ -249,6 +289,8 @@ pub fn runtime(url: &str, s: State, state_dir: &Path, cap: usize) -> Arc<Runtime
     Arc::new(Runtime {
         state: Mutex::new(s), config: config(url, cap), state_dir: state_dir.to_path_buf(),
         events: None, asks: Mutex::new(HashMap::new()), ask_condvar: std::sync::Condvar::new(),
+        cancels: Mutex::new(HashMap::new()), active: Mutex::new(std::collections::HashSet::new()),
+        active_condvar: std::sync::Condvar::new(),
     })
 }
 

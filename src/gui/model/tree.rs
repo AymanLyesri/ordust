@@ -261,6 +261,11 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
         }
         return ClickTarget::None;
     }
+    if y >= super::CARD_MARGIN && y < super::CARD_MARGIN + super::CARD_HEADER_HEIGHT
+        && x >= g.sidebar_width + 24.0 && x < g.sidebar_width + 96.0
+    {
+        return ClickTarget::CancelButton;
+    }
     if y >= g.input_top && y < g.footer_top {
         ClickTarget::Input
     } else {

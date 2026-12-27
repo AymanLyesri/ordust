@@ -1,3 +1,5 @@
+mod click;
+mod remove;
 mod tree;
 mod transcript;
 
@@ -9,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | Enter | Esc | Ctrl-C";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | x remove | Enter | Esc cancel turn | Ctrl-C";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -32,6 +34,7 @@ pub enum ClickTarget {
     SidebarRow(usize),
     ToggleCollapse(usize),
     NewWorkspaceButton,
+    CancelButton,
     Input,
     Content,
     None,
@@ -63,6 +66,8 @@ pub enum Action {
     Submit { agent_id: String, prompt: String },
     Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },
+    Cancel { agent_id: String },
+    Remove { agent_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +205,10 @@ impl GuiState {
         found.is_some()
     }
 
+    pub fn remove_from_view(&mut self, agent_id: &str) {
+        remove::remove_from_view(self, agent_id);
+    }
+
     pub fn selected_agent(&self) -> Option<&Agent> {
         match self.rows.get(self.selected) {
             Some(TreeRow::Agent { agent, .. }) => Some(agent),
@@ -262,10 +271,9 @@ impl GuiState {
     }
 
     pub fn cancel_input(&mut self) {
-        if self.prompt_dir.take().is_some() {
-            self.input.clear();
-            self.status_line.clear();
-        }
+        self.prompt_dir = None;
+        self.input.clear();
+        self.status_line.clear();
         self.focus = Focus::Sidebar;
     }
 
@@ -352,53 +360,7 @@ impl GuiState {
     }
 
     pub fn click_target(&mut self, target: ClickTarget) -> Action {
-        match target {
-            ClickTarget::ToggleCollapse(index) => {
-                if let Some(TreeRow::Workspace { workspace, .. }) = self.rows.get(index).cloned() {
-                    self.toggle_collapse(&workspace.id);
-                    return Action::Redraw;
-                }
-                Action::None
-            }
-            ClickTarget::SidebarRow(index) => {
-                if let Some(row) = self.rows.get(index).cloned() {
-                    match row {
-                        TreeRow::Gap => return Action::None,
-                        TreeRow::Workspace { workspace, collapsed, .. } => {
-                            if !collapsed {
-                                if let Some(i) = self.rows.iter().position(|r| matches!(r,
-                                    TreeRow::Agent { agent, .. } if agent.workspace == workspace.id)) {
-                                    self.selected = i;
-                                } else {
-                                    self.selected = index;
-                                }
-                            } else {
-                                self.selected = index;
-                            }
-                        }
-                        TreeRow::Agent { .. } => self.selected = index,
-                    }
-                    self.follow_output();
-                    self.focus = Focus::Sidebar;
-                    return Action::Redraw;
-                }
-                Action::None
-            }
-            ClickTarget::NewWorkspaceButton => {
-                let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                self.start_new_workspace(&cwd);
-                Action::Redraw
-            }
-            ClickTarget::Input => {
-                self.focus = Focus::Input;
-                Action::Redraw
-            }
-            ClickTarget::Content => {
-                self.focus = Focus::Sidebar;
-                Action::Redraw
-            }
-            ClickTarget::None => Action::None,
-        }
+        click::click_target(self, target)
     }
 
     pub fn handle_key(&mut self, input: KeyInput) -> Action {
@@ -420,8 +382,14 @@ impl GuiState {
                 return Action::Redraw;
             }
             "escape" => {
-                self.cancel_input();
-                return Action::Redraw;
+                if self.focus == Focus::Input || self.prompt_dir.is_some() {
+                    self.cancel_input();
+                    return Action::Redraw;
+                }
+                return self.selected_agent()
+                    .filter(|a| a.status == "working" || a.status == "blocked")
+                    .map(|a| Action::Cancel { agent_id: a.id.clone() })
+                    .unwrap_or(Action::Redraw);
             }
             "enter" => {
                 return match self.handle_input_enter() {
@@ -456,6 +424,9 @@ impl GuiState {
                     Action::Redraw
                 }
                 "q" => Action::Quit,
+                "x" => self.selected_agent()
+                    .map(|a| Action::Remove { agent_id: a.id.clone() })
+                    .unwrap_or(Action::Redraw),
                 "w" => {
                     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                     self.start_new_workspace(&cwd);

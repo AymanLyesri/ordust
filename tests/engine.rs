@@ -242,6 +242,9 @@ fn engine_emits_events_for_tool_turn() {
         events: None,
         asks: Mutex::new(std::collections::HashMap::new()),
         ask_condvar: std::sync::Condvar::new(),
+        cancels: Mutex::new(std::collections::HashMap::new()),
+        active: Mutex::new(std::collections::HashSet::new()),
+        active_condvar: std::sync::Condvar::new(),
     });
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();
@@ -288,6 +291,9 @@ fn continue_in_gui_loads_session_context() {
         events: None,
         asks: Mutex::new(std::collections::HashMap::new()),
         ask_condvar: std::sync::Condvar::new(),
+        cancels: Mutex::new(std::collections::HashMap::new()),
+        active: Mutex::new(std::collections::HashSet::new()),
+        active_condvar: std::sync::Condvar::new(),
     });
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();

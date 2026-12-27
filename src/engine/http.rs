@@ -1,8 +1,10 @@
-use crate::types::{Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
+use crate::types::{check_cancelled, Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) fn tool_schemas() -> Value {
     json!([
@@ -57,11 +59,18 @@ pub(crate) fn tool_schemas() -> Value {
     ])
 }
 
-fn post_with_retries(config: &Config, body: &Value, accept: &str) -> Result<String, String> {
+fn post_with_retries<T>(
+    config: &Config,
+    body: &Value,
+    accept: &str,
+    cancel: &AtomicBool,
+    mut handle: impl FnMut(Box<dyn Read + Send>) -> Result<T, String>,
+) -> Result<T, String> {
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let payload = serde_json::to_string(body).map_err(|e| format!("serialize request: {}", e))?;
     let mut last_error = String::new();
     for attempt in 0..=config.max_retries {
+        check_cancelled(cancel)?;
         let mut req = ureq::post(&url)
             .set("Authorization", &format!("Bearer {}", config.api_key))
             .set("Content-Type", "application/json")
@@ -69,15 +78,8 @@ fn post_with_retries(config: &Config, body: &Value, accept: &str) -> Result<Stri
         for (k, v) in &config.headers {
             req = req.set(k.as_str(), v.as_str());
         }
-        let result = req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload);
-        match result {
-            Ok(response) => {
-                let mut text = String::new();
-                match response.into_reader().read_to_string(&mut text) {
-                    Ok(_) => return Ok(text),
-                    Err(e) => last_error = format!("request failed: {}", e),
-                }
-            }
+        match req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload) {
+            Ok(response) => return handle(Box::new(response.into_reader())),
             Err(ureq::Error::Status(code, r)) => {
                 let mut detail = String::new();
                 let _ = r.into_reader().take(4096).read_to_string(&mut detail);
@@ -92,7 +94,11 @@ fn post_with_retries(config: &Config, body: &Value, accept: &str) -> Result<Stri
             break;
         }
         let wait = config.retry_base_ms.saturating_mul(1u64 << attempt.min(20));
-        thread::sleep(Duration::from_millis(wait));
+        let deadline = Instant::now() + Duration::from_millis(wait);
+        while Instant::now() < deadline {
+            check_cancelled(cancel)?;
+            thread::sleep(Duration::from_millis(25).min(deadline - Instant::now()));
+        }
     }
     Err(format!("{} (after {} retries)", last_error, config.max_retries))
 }
@@ -105,7 +111,7 @@ fn parse_usage(value: &Value) -> Option<Usage> {
     })
 }
 
-pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink) -> Result<StreamResult, String> {
+pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink, cancel: &AtomicBool) -> Result<StreamResult, String> {
     let body = json!({
         "model": config.model,
         "stream": true,
@@ -113,14 +119,14 @@ pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn Even
         "messages": messages,
         "tools": tool_schemas()
     });
-    let raw = post_with_retries(config, &body, "text/event-stream")?;
-    parse_sse(&raw, sink)
+    post_with_retries(config, &body, "text/event-stream", cancel, |reader| parse_sse(reader, sink, cancel))
 }
 
 pub(crate) fn summary(
     config: &Config,
     oldest: &[Message],
     prior: Option<&str>,
+    cancel: &AtomicBool,
 ) -> Result<(String, Option<Usage>), String> {
     let mut messages = vec![json!({
         "role": "system",
@@ -136,7 +142,11 @@ pub(crate) fn summary(
         messages.push(serde_json::to_value(m).map_err(|e| format!("serialize summary message: {}", e))?);
     }
     let body = json!({"model": config.model, "stream": false, "messages": messages});
-    let raw = post_with_retries(config, &body, "application/json")?;
+    let raw = post_with_retries(config, &body, "application/json", cancel, |mut reader| {
+        let mut text = String::new();
+        reader.read_to_string(&mut text).map_err(|e| format!("request failed: {}", e))?;
+        Ok(text)
+    })?;
     let value: Value = serde_json::from_str(&raw).map_err(|e| format!("invalid summary JSON: {}", e))?;
     let text = value["choices"][0]["message"]["content"].as_str()
         .or_else(|| value["choices"][0]["text"].as_str())
@@ -147,9 +157,24 @@ pub(crate) fn summary(
     Ok((text.to_string(), parse_usage(&value)))
 }
 
-fn parse_sse(raw: &str, sink: &mut dyn EventSink) -> Result<StreamResult, String> {
-    let mut reader = BufReader::new(raw.as_bytes());
-    let mut line = String::new();
+fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &AtomicBool) -> Result<StreamResult, String> {
+    let (tx, rx) = mpsc::channel::<Result<String, String>>();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(raw);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let result = match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => Ok(line.clone()),
+                Err(e) => Err(format!("stream read failed: {}", e)),
+            };
+            let failed = result.is_err();
+            if tx.send(result).is_err() || failed {
+                break;
+            }
+        }
+    });
     let mut text = String::new();
     let mut calls: Vec<Option<ToolCall>> = Vec::new();
     let mut saw_done = false;
@@ -157,12 +182,13 @@ fn parse_sse(raw: &str, sink: &mut dyn EventSink) -> Result<StreamResult, String
     let mut usage: Option<Usage> = None;
 
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) => return Err(format!("stream read failed: {}", e)),
-        }
+        check_cancelled(cancel)?;
+        let line = match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(Ok(line)) => line,
+            Ok(Err(e)) => return Err(e),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         let Some(data) = trimmed.strip_prefix("data:") else { continue };
         let data = data.trim_start();
