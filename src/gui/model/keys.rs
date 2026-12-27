@@ -89,6 +89,28 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             }
         }
     }
+    if view.slash_popover_visible() && !control && !alt {
+        match key.as_str() {
+            "up" => {
+                view.move_slash_selection(-1);
+                return Action::Redraw;
+            }
+            "down" => {
+                view.move_slash_selection(1);
+                return Action::Redraw;
+            }
+            "tab" => {
+                view.accept_slash();
+                return Action::Redraw;
+            }
+            "escape" => {
+                view.close_slash();
+                return Action::Redraw;
+            }
+            "enter" => return view.slash_enter(),
+            _ => {}
+        }
+    }
     match key.as_str() {
         "tab" => {
             view.toggle_focus();
@@ -105,6 +127,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         "escape" => {
             if view.focus == Focus::Input || any_prompt {
                 view.cancel_input();
+                view.close_slash();
                 return Action::Redraw;
             }
             return view.selected_agent()
@@ -207,10 +230,12 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         match key.as_str() {
             "backspace" => {
                 view.input.pop();
+                view.refresh_slash();
                 Action::Redraw
             }
             _ if key.chars().count() == 1 => {
                 view.input.push_str(&key);
+                view.refresh_slash();
                 Action::Redraw
             }
             _ => Action::None,

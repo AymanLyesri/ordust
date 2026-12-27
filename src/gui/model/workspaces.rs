@@ -3,7 +3,7 @@ use crate::Workspace;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn today() -> String {
+pub(super) fn today() -> String {
     Command::new("date").args(["+%Y-%m-%d"]).output().ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())

@@ -12,14 +12,17 @@ impl GuiState {
                 PathBuf::from(raw)
             };
             self.input.clear();
+            self.close_slash();
             self.focus = Focus::Sidebar;
             return Some(InputAction::NewWorkspace { path });
         }
         let prompt = self.input.trim().to_string();
         if prompt.is_empty() {
+            self.close_slash();
             return None;
         }
         if prompt.starts_with('/') {
+            self.close_slash();
             return Some(InputAction::Slash(self.slash_command(&prompt)));
         }
         if let Some(id) = self.selected_agent().filter(|a| a.pending_approval.is_some()).map(|a| a.id.clone()) {
@@ -30,11 +33,13 @@ impl GuiState {
             };
             if let Some(allow) = decision {
                 self.input.clear();
+                self.close_slash();
                 return Some(InputAction::Approve { agent_id: id, allow });
             }
             return None;
         }
         self.input.clear();
+        self.close_slash();
         self.selected_agent().map(|a| {
             if a.status == "blocked" {
                 InputAction::Reply { agent_id: a.id.clone(), text: prompt }
@@ -44,30 +49,80 @@ impl GuiState {
         })
     }
 
-    fn slash_command(&mut self, raw: &str) -> Action {
-        let Some(agent_id) = self.selected_agent().map(|a| a.id.clone()) else {
-            self.input.clear();
-            self.status_line = "no agent selected".into();
-            return Action::Redraw;
-        };
+    pub(super) fn slash_command(&mut self, raw: &str) -> Action {
         let (cmd, arg) = match raw.split_once(char::is_whitespace) {
             Some((c, a)) => (c, a.trim()),
             None => (raw, ""),
         };
         self.input.clear();
+        self.close_slash();
+        let agent_id = self.selected_agent().map(|a| a.id.clone());
         match cmd {
-            "/new" | "/clear" => Action::NewSession { agent_id },
-            "/compact" => Action::Compact { agent_id },
-            "/model" => match arg {
-                "" => {
-                    self.status_line = format!("model: {} (use /model <name>, /model default clears)", self.effective_model());
+            "/new" | "/clear" => match agent_id {
+                Some(agent_id) => Action::NewSession { agent_id },
+                None => {
+                    self.status_line = "no agent selected".into();
                     Action::Redraw
                 }
-                "default" | "reset" => Action::SetModel { agent_id, model: None },
-                name => Action::SetModel { agent_id, model: Some(name.to_string()) },
             },
+            "/compact" => match agent_id {
+                Some(agent_id) => Action::Compact { agent_id },
+                None => {
+                    self.status_line = "no agent selected".into();
+                    Action::Redraw
+                }
+            },
+            "/model" => match agent_id {
+                None => {
+                    self.status_line = "no agent selected".into();
+                    Action::Redraw
+                }
+                Some(agent_id) => match arg {
+                    "" => {
+                        self.status_line = format!("model: {} (use /model <name>, /model default clears)", self.effective_model());
+                        Action::Redraw
+                    }
+                    "default" | "reset" => Action::SetModel { agent_id, model: None },
+                    name => Action::SetModel { agent_id, model: Some(name.to_string()) },
+                },
+            },
+            "/export" => match agent_id {
+                Some(agent_id) => Action::Export { agent_id },
+                None => {
+                    self.status_line = "no agent selected".into();
+                    Action::Redraw
+                }
+            },
+            "/verify" => match self.selected_workspace() {
+                Some(workspace_id) => Action::VerifyWorkspace { workspace_id },
+                None => {
+                    self.status_line = "no workspace selected".into();
+                    Action::Redraw
+                }
+            },
+            "/land" => {
+                let workspace = self.selected_workspace();
+                match workspace {
+                    Some(workspace_id) => {
+                        let message = if arg.is_empty() {
+                            format!("ordust: land {}", super::workspaces::today())
+                        } else {
+                            arg.to_string()
+                        };
+                        Action::LandWorkspace { workspace_id, message }
+                    }
+                    None => {
+                        self.status_line = "no workspace selected".into();
+                        Action::Redraw
+                    }
+                }
+            }
+            "/help" => {
+                self.status_line = "commands: /new /clear /compact /model <name> /export /verify /land [message] /help".into();
+                Action::Redraw
+            }
             other => {
-                self.status_line = format!("unknown command {} (try /new, /compact, /model <name>)", other);
+                self.status_line = format!("unknown command {} (try /new, /compact, /model <name>, /help)", other);
                 Action::Redraw
             }
         }

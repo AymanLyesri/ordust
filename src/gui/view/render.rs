@@ -7,7 +7,7 @@ use crate::gui::model::{
     compact_path, format_tree_row_at, is_markdown_line, shorten, soft_break_long_tokens,
     status_bar_parts, status_glyph_at, tree_detail_line, verify_badge, Action, AGENT_ROW_HEIGHT,
     LayoutGeometry, TranscriptKind, TreeRow, TRANSCRIPT_LINE_HEIGHT, SOFT_BREAK_CAP,
-    WORKSPACE_REMOVE_WIDTH,
+    WORKSPACE_REMOVE_WIDTH, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::{
@@ -277,6 +277,28 @@ impl super::GuiView {
             .child(div().flex_shrink_0().child("Enter/n next · Shift+Enter/p prev · Esc close"))
     }
 
+    fn render_slash_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mono = cx.theme().mono_font_family.clone();
+        let items = self.model.slash_items();
+        let selected = self.model.slash_selected;
+        let mut col = div().w(px(SLASH_WIDTH)).min_w(px(0.0)).rounded_md().border_1()
+            .border_color(color(BORDER)).bg(color(TOOL_BG)).overflow_hidden().flex().flex_col()
+            .py(px(SLASH_PAD));
+        for (i, cmd) in items.iter().enumerate() {
+            let active = i == selected;
+            col = col.child(
+                div().h(px(SLASH_ROW_HEIGHT)).flex_shrink_0().w_full().min_w(px(0.0)).flex()
+                    .items_center().gap_3().px_3().overflow_hidden()
+                    .bg(if active { color(SELECTED) } else { color(TOOL_BG) })
+                    .child(div().w(px(82.0)).flex_shrink_0().font_family(mono.clone()).text_sm()
+                        .text_color(if active { color(ACCENT) } else { color(FG) }).child(cmd.name))
+                    .child(div().flex_1().min_w(px(0.0)).truncate().text_xs()
+                        .text_color(color(MUTED)).child(cmd.description)),
+            );
+        }
+        div().w_full().min_w(px(0.0)).flex_shrink_0().flex().pl(px(SLASH_LEFT)).child(col)
+    }
+
     fn render_history_overlay(&self) -> impl IntoElement {
         let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().px_4().py_3().gap_2();
         let name = self.model.selected_agent().map(|a| a.name.clone()).unwrap_or_default();
@@ -406,6 +428,11 @@ impl Render for super::GuiView {
                                 self.render_search_bar()
                             } else {
                                 div().h(px(0.0))
+                            })
+                            .child(if self.model.slash_popover_visible() {
+                                self.render_slash_popover(cx).into_any_element()
+                            } else {
+                                div().h(px(0.0)).into_any_element()
                             })
                             .child(
                                 div()

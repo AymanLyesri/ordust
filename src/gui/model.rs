@@ -7,6 +7,7 @@ mod remove;
 mod search;
 mod selection;
 mod sessions;
+mod slash;
 mod spinner;
 mod tree;
 mod transcript;
@@ -20,13 +21,14 @@ pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FR
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | /new /compact /model | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -51,6 +53,7 @@ pub enum ClickTarget {
     WorkspaceRemoveButton(usize),
     NewWorkspaceButton,
     CancelButton,
+    SlashItem(usize),
     Input,
     Content,
     None,
@@ -136,6 +139,8 @@ pub struct GuiState {
     pub search_open: bool,
     pub search_query: String,
     pub search_index: usize,
+    pub slash_open: bool,
+    pub slash_selected: usize,
     pub history_open: bool,
     pub history_sessions: Vec<SessionInfo>,
     pub history_selected: usize,
@@ -185,6 +190,8 @@ impl GuiState {
             search_open: false,
             search_query: String::new(),
             search_index: 0,
+            slash_open: false,
+            slash_selected: 0,
             history_open: false,
             history_sessions: Vec::new(),
             history_selected: 0,
@@ -357,6 +364,7 @@ impl GuiState {
             Focus::Sidebar => Focus::Input,
             Focus::Input => Focus::Sidebar,
         };
+        self.refresh_slash();
     }
 
     pub fn start_new_workspace(&mut self, default_dir: &Path) {
@@ -367,6 +375,7 @@ impl GuiState {
     }
 
     pub fn cancel_input(&mut self) {
+        self.close_slash();
         self.prompt_dir = None;
         self.prompt_workspace = None;
         self.prompt_rename = None;
@@ -411,6 +420,7 @@ impl GuiState {
 
     pub fn set_input(&mut self, text: String) {
         self.input = text;
+        self.refresh_slash();
     }
 
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {

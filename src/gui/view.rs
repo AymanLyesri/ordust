@@ -2,7 +2,7 @@ mod actions;
 mod render;
 
 use super::model::{
-    hit_test, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
+    hit_test_slash, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
     LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
@@ -290,7 +290,9 @@ impl GuiView {
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
             || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
+        let slash = self.model.slash_popover_visible();
         let special = modal
+            || (slash && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d"))
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
@@ -370,7 +372,12 @@ impl GuiView {
             return;
         }
         let pos = event.position();
-        let target = hit_test(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows);
+        let slash_count = if self.model.slash_popover_visible() {
+            self.model.slash_items().len()
+        } else {
+            0
+        };
+        let target = hit_test_slash(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows, slash_count);
         let action = self.model.click_target(target);
         self.perform(action, window, cx);
     }

@@ -48,6 +48,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
             }
         }
         ClickTarget::NewWorkspaceButton => Action::PickFolder,
+        ClickTarget::SlashItem(index) => view.click_slash_item(index),
         ClickTarget::Input => {
             view.focus = Focus::Input;
             Action::Redraw
