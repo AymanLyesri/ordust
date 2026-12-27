@@ -25,10 +25,47 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         }
     }
     if view.history_open {
+        if view.history_rename.is_some() {
+            return match key.as_str() {
+                "escape" => { view.cancel_history_rename(); Action::Redraw }
+                "enter" => view.handle_history_rename_enter(),
+                "backspace" => { view.history_rename_backspace(); Action::Redraw }
+                _ if !control && !alt && key.chars().count() == 1 => {
+                    view.history_rename_push(&key);
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
+        if view.history_search {
+            return match key.as_str() {
+                "escape" | "enter" => { view.close_history_search(); Action::Redraw }
+                "backspace" => { view.history_query_backspace(); Action::Redraw }
+                _ if !control && !alt && key.chars().count() == 1 => {
+                    view.history_query_push(&key);
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
         return match key.as_str() {
             "escape" => { view.close_history(); Action::Redraw }
             "up" | "k" => { view.move_history(-1); Action::Redraw }
             "down" | "j" => { view.move_history(1); Action::Redraw }
+            "/" => { view.start_history_search(); Action::Redraw }
+            "d" => match view.history_selected_file() {
+                Some(file) => view.selected_agent().map(|a| a.id.clone())
+                    .map(|agent_id| Action::DeleteSession { agent_id, file })
+                    .unwrap_or(Action::Redraw),
+                None => Action::Redraw,
+            },
+            "r" => view.start_history_rename(),
+            "e" => match view.history_selected_file() {
+                Some(file) => view.selected_agent().map(|a| a.id.clone())
+                    .map(|agent_id| Action::ExportSession { agent_id, file })
+                    .unwrap_or(Action::Redraw),
+                None => Action::Redraw,
+            },
             "enter" => match view.history_selected_file() {
                 Some(file) => {
                     let id = view.selected_agent().map(|a| a.id.clone());

@@ -60,6 +60,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
                 }
                 view.switch_selected_agent(old_agent);
                 view.follow_output();
+                view.sync_ui_prefs();
                 view.focus = Focus::Sidebar;
                 return Action::Redraw;
             }

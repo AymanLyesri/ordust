@@ -218,6 +218,34 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::DeleteSession { agent_id, file } => {
+                self.model.status_line = match self.engine.delete_session(&agent_id, &file) {
+                    Ok(()) => {
+                        self.refresh_history_sessions(&agent_id);
+                        format!("deleted session {}", file)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::RenameSession { agent_id, file, name } => {
+                self.model.status_line = match self.engine.rename_session(&agent_id, &file, &name) {
+                    Ok(saved) => {
+                        self.refresh_history_sessions(&agent_id);
+                        format!("renamed session to {}", saved)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::ExportSession { agent_id, file } => {
+                self.model.status_line = match self.engine.export_session(&agent_id, &file) {
+                    Ok(path) => {
+                        let notice = format!("exported {}", path.display());
+                        self.model.apply_event(&agent_id, &crate::EngineEvent::Notice(notice.clone()));
+                        notice
+                    }
+                    Err(e) => e,
+                };
+            }
             Action::Rename { agent_id, name } => {
                 self.model.status_line = match self.engine.rename(&agent_id, &name) {
                     Ok(()) => {
@@ -315,6 +343,14 @@ impl super::GuiView {
         self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();
         self.sync_focus(window, cx);
+        self.persist_ui();
         cx.notify();
+    }
+
+    fn refresh_history_sessions(&mut self, agent_id: &str) {
+        match self.engine.list_sessions(agent_id) {
+            Ok(list) => self.model.refresh_history(list),
+            Err(_) => self.model.refresh_history(Vec::new()),
+        }
     }
 }

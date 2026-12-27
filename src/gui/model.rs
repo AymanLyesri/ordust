@@ -4,6 +4,7 @@ mod events;
 mod input;
 mod input_history;
 mod keys;
+mod layout;
 mod mention;
 mod model_picker;
 mod prefs;
@@ -32,43 +33,13 @@ pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use mention::{collect_mention_files, MentionItem, MENTION_LIMIT, MENTION_ROW_HEIGHT};
 pub use input_history::PROMPT_HISTORY_LIMIT;
+pub use sessions::session_metadata;
+pub use layout::{HELP, LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, ARROW_WIDTH, CARD_HEADER_HEIGHT, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-pub const HELP: &str = "Shift+Enter newline | Up/Down prompt history | @file/@agent mentions | Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
-
-pub const SIDEBAR_WIDTH: f32 = 300.0;
-pub const HEADER_HEIGHT: f32 = 44.0;
-pub const ROW_HEIGHT: f32 = 30.0;
-pub const AGENT_ROW_HEIGHT: f32 = 42.0;
-pub const ARROW_WIDTH: f32 = 26.0;
-pub const CARD_HEADER_HEIGHT: f32 = 40.0;
-pub const CARD_MARGIN: f32 = 10.0;
-pub const INPUT_HEIGHT: f32 = 56.0;
-pub const STATUS_HEIGHT: f32 = 26.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LayoutGeometry {
-    pub sidebar_width: f32,
-    pub header_height: f32,
-    pub row_height: f32,
-    pub arrow_width: f32,
-    pub row_count: usize,
-    pub input_top: f32,
-    pub footer_top: f32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InputAction {
-    Submit { agent_id: String, prompt: String },
-    Reply { agent_id: String, text: String },
-    Approve { agent_id: String, allow: bool },
-    NewWorkspace { path: PathBuf },
-    Slash(Action),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -88,6 +59,9 @@ pub enum Action {
     NewSession { agent_id: String },
     OpenHistory { agent_id: String },
     UseSession { agent_id: String, file: String },
+    DeleteSession { agent_id: String, file: String },
+    RenameSession { agent_id: String, file: String, name: String },
+    ExportSession { agent_id: String, file: String },
     Rename { agent_id: String, name: String },
     Export { agent_id: String },
     PickFolder,
@@ -102,14 +76,6 @@ pub enum Action {
     SetFont { raw: String },
     SaveUi,
     CopyText(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeyInput {
-    pub key: String,
-    pub control: bool,
-    pub alt: bool,
-    pub shift: bool,
 }
 
 pub struct GuiState {
@@ -139,6 +105,9 @@ pub struct GuiState {
     pub history_open: bool,
     pub history_sessions: Vec<SessionInfo>,
     pub history_selected: usize,
+    pub history_query: String,
+    pub history_search: bool,
+    pub history_rename: Option<String>,
     pub prompt_rename: Option<String>,
     pub prompt_ws_rename: Option<String>,
     pub confirm_workspace_remove: Option<String>,
@@ -162,6 +131,7 @@ pub struct GuiState {
     pub drafts: HashMap<String, String>,
     pub history_index: Option<usize>,
     pub history_draft: String,
+    pub sidebar_scroll: f32,
     pub mention_open: bool,
     pub mention_selected: usize,
     pub mention_files: Vec<String>,
@@ -177,12 +147,17 @@ impl GuiState {
             history_tokens.insert(agent.id.clone(), context_tokens_with_ratio(&history, agent.token_ratio));
             transcripts.insert(agent.id.clone(), messages_to_lines(&history));
         }
-        let collapsed = HashSet::new();
+        let collapsed: HashSet<String> = state.ui.collapsed.iter().cloned().collect();
         let rows = tree_rows(&state, &collapsed);
-        let selected = rows.iter().position(|r| matches!(r, TreeRow::Agent { .. })).unwrap_or(0);
+        let saved_selected = state.ui.selected_agent.clone();
+        let selected = saved_selected.as_deref()
+            .and_then(|id| rows.iter().position(|r| matches!(r, TreeRow::Agent { agent, .. } if agent.id == id)))
+            .or_else(|| rows.iter().position(|r| matches!(r, TreeRow::Agent { .. })))
+            .unwrap_or(0);
         let theme_mode = ThemeMode::parse(&state.ui.theme).unwrap_or_default();
         let font_size = clamp_font_size(state.ui.font_size.unwrap_or(FONT_DEFAULT));
         let sidebar_width = clamp_sidebar_width(state.ui.sidebar_width.unwrap_or(SIDEBAR_WIDTH));
+        let sidebar_scroll = state.ui.sidebar_scroll;
         Self {
             state,
             transcripts,
@@ -210,6 +185,9 @@ impl GuiState {
             history_open: false,
             history_sessions: Vec::new(),
             history_selected: 0,
+            history_query: String::new(),
+            history_search: false,
+            history_rename: None,
             prompt_rename: None,
             prompt_ws_rename: None,
             confirm_workspace_remove: None,
@@ -233,6 +211,7 @@ impl GuiState {
             drafts: HashMap::new(),
             history_index: None,
             history_draft: String::new(),
+            sidebar_scroll,
             mention_open: false,
             mention_selected: 0,
             mention_files: Vec::new(),
@@ -275,6 +254,7 @@ impl GuiState {
         }
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         self.follow_output();
+        self.sync_ui_prefs();
     }
 
     pub fn refresh_state(&mut self, state: State) {
@@ -306,6 +286,20 @@ impl GuiState {
         self.rebuild_rows();
     }
 
+    pub fn restore_prefs(&mut self) {
+        let collapsed: HashSet<String> = self.state.ui.collapsed.iter().cloned().collect();
+        if collapsed != self.collapsed {
+            self.collapsed = collapsed;
+            self.rebuild_rows();
+        }
+        self.set_sidebar_scroll(self.state.ui.sidebar_scroll);
+        if let Some(id) = self.state.ui.selected_agent.clone() {
+            if self.selected_agent().map(|a| a.id.clone()).as_deref() != Some(id.as_str()) {
+                self.select_agent(&id);
+            }
+        }
+    }
+
     pub fn selected_workspace(&self) -> Option<String> {
         match self.rows.get(self.selected) {
             Some(TreeRow::Workspace { workspace, .. }) => Some(workspace.id.clone()),
@@ -324,6 +318,7 @@ impl GuiState {
             self.selected = i;
             self.switch_selected_agent(old);
             self.follow_output();
+            self.sync_ui_prefs();
         }
         found.is_some()
     }
@@ -391,6 +386,7 @@ impl GuiState {
         self.selected = next as usize;
         self.switch_selected_agent(old);
         self.follow_output();
+        self.sync_ui_prefs();
     }
 
     pub fn follow_output(&mut self) {

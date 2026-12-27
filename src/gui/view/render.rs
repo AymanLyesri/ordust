@@ -17,6 +17,7 @@ use super::{CARD_HEADER_HEIGHT, CARD_MARGIN};
 impl Render for GuiView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_window_title("ordust");
+        self.sync_sidebar_scroll();
         window.set_rem_size(px(self.theme.font_size));
         if !self.pending_picks.is_empty() {
             let picks = std::mem::take(&mut self.pending_picks);
@@ -72,6 +73,7 @@ impl Render for GuiView {
             .on_click(cx.listener(GuiView::on_click))
             .on_mouse_move(cx.listener(GuiView::on_root_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(GuiView::on_root_mouse_up))
+            .on_drop(cx.listener(GuiView::on_drop_paths))
             .child(self.render_sidebar(cx))
             .child(
                 div()
@@ -129,6 +131,30 @@ impl Render for GuiView {
                                     );
                                 }
                                 header_row = header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)));
+                                if let Some(ws_id) = self.model.selected_workspace() {
+                                    let verify_id = ws_id.clone();
+                                    let editor_id = ws_id.clone();
+                                    header_row = header_row
+                                        .child(button("ws-verify-btn", "verify", ButtonKind::Secondary, &c)
+                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                            .on_click(cx.listener(move |this, _ev, window, cx| {
+                                                cx.stop_propagation();
+                                                this.perform(Action::VerifyWorkspace { workspace_id: verify_id.clone() }, window, cx);
+                                            })))
+                                        .child(button("ws-editor-btn", "open", ButtonKind::Secondary, &c)
+                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                            .on_click(cx.listener(move |this, _ev, window, cx| {
+                                                cx.stop_propagation();
+                                                this.perform(Action::OpenEditor { workspace_id: editor_id.clone() }, window, cx);
+                                            })))
+                                        .child(button("ws-land-btn", "land", ButtonKind::Secondary, &c)
+                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                            .on_click(cx.listener(|this, _ev, window, cx| {
+                                                cx.stop_propagation();
+                                                let action = this.model.start_land();
+                                                this.perform(action, window, cx);
+                                            })));
+                                }
                                 let mode_tone = match self.model.permission_mode.as_str() {
                                     "auto" => "accent",
                                     "strict" => "done",

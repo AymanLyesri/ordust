@@ -30,6 +30,8 @@ pub struct GuiView {
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
     transcript_scroll: ScrollHandle,
+    sidebar_scroll: ScrollHandle,
+    sidebar_scroll_restored: bool,
     geometry: LayoutGeometry,
     dragging: bool,
     transcript_click: bool,
@@ -102,6 +104,8 @@ impl GuiView {
             focus_handle: cx.focus_handle(),
             input_state,
             transcript_scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            sidebar_scroll_restored: false,
             geometry: LayoutGeometry {
                 sidebar_width: SIDEBAR_WIDTH,
                 header_height: HEADER_HEIGHT,
@@ -204,6 +208,8 @@ impl GuiView {
         let value = value.to_string();
         let placeholder = if self.model.model_picker_open {
             "Search models…".into()
+        } else if self.model.history_rename.is_some() {
+            "Rename session…".into()
         } else if self.model.confirm_workspace_remove.is_some() {
             self.model.workspace_remove_prompt().unwrap_or_default()
         } else if self.model.prompt_ws_rename.is_some() {
@@ -322,6 +328,7 @@ impl GuiView {
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
             | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }
             | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. }
+            | Action::DeleteSession { .. } | Action::RenameSession { .. } | Action::ExportSession { .. }
             | Action::SetTheme { .. } | Action::SetFont { .. })
             || action == Action::Quit {
             self.perform(action, window, cx);
@@ -381,6 +388,33 @@ impl GuiView {
 
     pub(super) fn swallow_mouse_down(&mut self, _event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+    }
+
+    fn on_drop_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let actions = self.model.drop_paths(paths.paths());
+        if actions.is_empty() {
+            self.sync_input_state(&self.model.input, window, cx);
+            cx.notify();
+            return;
+        }
+        for action in actions {
+            self.perform(action, window, cx);
+        }
+    }
+
+    pub(super) fn sync_sidebar_scroll(&mut self) {
+        if !self.sidebar_scroll_restored {
+            let y = self.model.sidebar_scroll;
+            self.sidebar_scroll.set_offset(point(px(0.0), px(-y)));
+            self.sidebar_scroll_restored = true;
+            return;
+        }
+        let y = -self.sidebar_scroll.offset().y.as_f32();
+        let previous = self.model.sidebar_scroll;
+        self.model.set_sidebar_scroll(y);
+        if (self.model.sidebar_scroll - previous).abs() > 0.01 {
+            self.persist_ui();
+        }
     }
 
     fn on_separator_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
