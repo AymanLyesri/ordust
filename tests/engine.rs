@@ -151,6 +151,7 @@ fn config(url: &str) -> Config {
         retry_base_ms: 10,
         request_timeout_s: 30,
         headers: std::collections::HashMap::new(),
+        credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
     }
 }
 

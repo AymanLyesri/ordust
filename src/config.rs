@@ -1,14 +1,18 @@
+pub mod credential;
+
 use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
+use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
     "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers)\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S) > config file > default"
 );
 
@@ -43,6 +47,7 @@ struct ConfigFile {
     request_timeout_s: Option<u64>,
     state_dir: Option<String>,
     headers: Option<Value>,
+    credential_file: Option<String>,
 }
 
 fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -142,8 +147,19 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let request_timeout_s = overrides.request_timeout_s
         .or(positive_u64("ORDUST_REQUEST_TIMEOUT_S", "request_timeout_s", file.request_timeout_s)?)
         .unwrap_or(DEFAULT_REQUEST_TIMEOUT_S);
-    let api_key = env_val("OPENAI_API_KEY").or_else(|| non_empty(file.api_key))
-        .ok_or_else(|| format!("missing API key: set OPENAI_API_KEY or \"api_key\" in {}", path))?;
+    let (api_key, credential): (String, Option<Credential>) = match non_empty(file.credential_file) {
+        Some(raw) => {
+            let cred_path = expand_tilde(&raw, &home);
+            let cred = Credential::from_file(&cred_path)?;
+            let api_key = cred.access().to_string();
+            (api_key, Some(cred))
+        }
+        None => {
+            let key = env_val("OPENAI_API_KEY").or_else(|| non_empty(file.api_key))
+                .ok_or_else(|| format!("missing API key: set OPENAI_API_KEY or \"api_key\" in {}", path))?;
+            (key, None)
+        }
+    };
     let model = non_empty(overrides.model)
         .or_else(|| env_val("ORDUST_MODEL"))
         .or_else(|| non_empty(file.model))
@@ -160,7 +176,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         None => String::new(),
     };
     Ok(Resolved {
-        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers },
+        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)) },
         state_dir,
     })
 }

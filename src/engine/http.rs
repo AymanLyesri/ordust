@@ -1,3 +1,4 @@
+use crate::config::credential::{auth_headers, ensure_token, force_refresh};
 use crate::types::{check_cancelled, Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -69,17 +70,33 @@ fn post_with_retries<T>(
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let payload = serde_json::to_string(body).map_err(|e| format!("serialize request: {}", e))?;
     let mut last_error = String::new();
+    let mut refreshed = false;
     for attempt in 0..=config.max_retries {
         check_cancelled(cancel)?;
+        ensure_token(config, cancel)?;
         let mut req = ureq::post(&url)
-            .set("Authorization", &format!("Bearer {}", config.api_key))
             .set("Content-Type", "application/json")
             .set("Accept", accept);
-        for (k, v) in &config.headers {
+        let headers = auth_headers(config);
+        if !headers.contains_key("Authorization") {
+            req = req.set("Authorization", &format!("Bearer {}", config.api_key));
+        }
+        for (k, v) in &headers {
             req = req.set(k.as_str(), v.as_str());
         }
         match req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload) {
             Ok(response) => return handle(Box::new(response.into_reader())),
+            Err(ureq::Error::Status(401, r)) => {
+                let mut detail = String::new();
+                let _ = r.into_reader().take(4096).read_to_string(&mut detail);
+                last_error = format!("HTTP 401: {}", detail.trim());
+                if refreshed || config.credential.lock().unwrap().is_none() {
+                    break;
+                }
+                refreshed = true;
+                force_refresh(config, cancel)?;
+                continue;
+            }
             Err(ureq::Error::Status(code, r)) => {
                 let mut detail = String::new();
                 let _ = r.into_reader().take(4096).read_to_string(&mut detail);
@@ -99,6 +116,9 @@ fn post_with_retries<T>(
             check_cancelled(cancel)?;
             thread::sleep(Duration::from_millis(25).min(deadline - Instant::now()));
         }
+    }
+    if refreshed {
+        return Err(format!("{} (after credential refresh)", last_error));
     }
     Err(format!("{} (after {} retries)", last_error, config.max_retries))
 }

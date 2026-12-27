@@ -30,10 +30,11 @@ JSON
 
 Precedence for every field: CLI flag > environment > `${ORDUST_CONFIG:-~/.config/ordust/config.json}` > built-in default.
 
-- JSON keys: `base_url`, `api_key`, `model`, `system_prompt_file`, `context_cap`, `max_turns`, `max_retries` (3), `retry_base_ms` (250), `request_timeout_s` (120), `state_dir`, `headers` (string -> string sent on every model request; configured headers win on conflict).
+- JSON keys: `base_url`, `api_key`, `model`, `system_prompt_file`, `context_cap`, `max_turns`, `max_retries` (3), `retry_base_ms` (250), `request_timeout_s` (120), `state_dir`, `headers` (string -> string sent on every model request; configured headers win on conflict), `credential_file` (~-expanded OAuth credential JSON path, optional).
 - Environment: `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ORDUST_MODEL`, `ORDUST_STATE_DIR`, `ORDUST_MAX_RETRIES`, `ORDUST_RETRY_BASE_MS`, `ORDUST_REQUEST_TIMEOUT_S`.
 - CLI flags: `--state-dir`, `--model`, `--system-prompt-file`, `--context-cap`, `--max-turns`, `--max-retries`, `--retry-base-ms`, `--request-timeout-s`.
 - Missing key or model errors name both the env var and the config file path; bad JSON or non-positive integer keys exit nonzero.
+- `credential_file`: when set, `api_key` is derived from the credential's `access` (any explicit `api_key` is ignored), `x-org-id` is synthesized from `orgID` and `x-opencode-session` defaults to `ordust` when absent from `headers`. The file must exist and contain `type: "oauth"`, `server`, `access`, `refresh` and numeric `expires`, validated before the GUI window or headless run starts. At runtime, shared by GUI and `ordust run`, tokens refresh automatically when `expires <= now + 60s` or on a single HTTP 401 by POSTing `grant_type=refresh_token` to `{server}/auth/device/token`; the credential file is rewritten atomically preserving its other fields (updating `orgID` if `org_id` is returned). A failed refresh (`invalid_grant`) reports `npx @opencode/console login` and never loops.
 
 State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl` under `state_dir` (default `~/.local/state/ordust`).
 
@@ -50,7 +51,7 @@ State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl`
 
 - Tools: `bash`, `read`, `write`, `edit`, `grep`, `glob`, `spawn_agent` (child limits `MAX_CHILDREN` = 5, `MAX_DEPTH` = 3), `ask_user` (question string). All tool calls in one assistant message execute in order; tool errors are returned to the model so the loop can recover. `grep` and `glob` are literal/bounded (file:line output, ~200 matches / 1 MiB / binary skip).
 - Context compaction before every request: system prompt first, one summary message, kept recent turns; atomic assistant/tool_call/tool_result groups are never split; compacted history is persisted to the session JSONL.
-- Retries: exponential backoff on 429/5xx/transport errors plus request timeout; non-streaming summary calls share the same reliability path.
+- Retries: exponential backoff on 429/5xx/transport errors plus request timeout; non-streaming summary calls share the same reliability path; OAuth credentials refresh before expiry and once on HTTP 401 with atomic file update.
 - Blocked / `ask_user`: in the GUI, `ask_user` sets the agent to `blocked` with its `pending_question`, shows a `needs you` badge, question banner, input placeholder and status-bar hint, and pauses that agent's turn until you type a reply (delivered as the tool result, status returns to `working`). Headless `ordust run` prints the question to stderr and returns `error: no interactive user (headless)`.
 - Cancel: per-agent cancel tokens are checked between SSE chunks, retries, tools and turns; synthetic `cancelled` tool results close pending tool calls so session snapshots never contain orphaned tool calls. `bash` runs in its own Unix process group so timeout or cancel kills children too.
 - Resume: session JSONL snapshots resume across processes with tool pairs intact; stale `working` and `blocked` statuses are reset to `idle` on run/GUI start, clearing `pending_question` and repairing orphaned `ask_user` tool calls.

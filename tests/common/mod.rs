@@ -249,6 +249,7 @@ pub fn config(url: &str, cap: usize) -> Config {
         max_retries: 3,
         retry_base_ms: 10,
         request_timeout_s: 30,
+        credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
     }
 }
 

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Instant;
+use crate::config::credential::Credential;
 use crate::tools::truncate;
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,7 @@ pub struct Config {
     pub retry_base_ms: u64,
     pub request_timeout_s: u64,
     pub headers: HashMap<String, String>,
+    pub credential: Arc<Mutex<Option<Credential>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
