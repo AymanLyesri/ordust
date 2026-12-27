@@ -28,7 +28,7 @@ impl super::GuiView {
                 let status = match self.engine.submit(&agent_id, &prompt) {
                     Ok(true) => format!("submitted to {}", self.model.state.agents.iter()
                         .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
-                    Ok(false) => "prompt queued until current turn ends".into(),
+                    Ok(false) => "prompt queued: redirects after current model step".into(),
                     Err(e) => e,
                 };
                 self.model.status_line = status;

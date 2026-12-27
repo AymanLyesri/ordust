@@ -1,5 +1,5 @@
 use super::compact::compact_history;
-use super::{append_session, descendants, load_session_history, record_usage, run_agent_turn, save_state};
+use super::{append_session, descendants, load_session_history, record_usage, run_agent_turn_queued, save_state};
 use crate::types::{check_cancelled, ChannelEventSink, Config, EngineEvent, Runtime, State, Wait, WaitReply};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,7 +69,14 @@ impl Engine {
                 loop {
                     rt.active.lock().unwrap().insert(agent.id.clone());
                     let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
-                    let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
+                    let drain_queue = || {
+                        let mut q = queue.lock().unwrap();
+                        if q.removed.contains(&agent.id) {
+                            return None;
+                        }
+                        q.pending.get_mut(&agent.id).and_then(|d| d.pop_front())
+                    };
+                    let _ = run_agent_turn_queued(&rt, &agent, &next_prompt, &mut sink, drain_queue);
                     let next = {
                         let mut q = queue.lock().unwrap();
                         let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());

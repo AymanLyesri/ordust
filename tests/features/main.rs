@@ -23,3 +23,5 @@ mod ws_session_polish;
 mod ordo_profiles;
 #[path = "../ordo_context.rs"]
 mod ordo_context;
+#[path = "../ordo_queue.rs"]
+mod ordo_queue;

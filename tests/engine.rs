@@ -244,11 +244,23 @@ fn queued_prompt_delivered_at_turn_boundary() {
     let gate = server.gate.as_ref().unwrap();
     gate.send(()).unwrap();
     wait_until(|| !engine.is_active("a1"));
-    drop(rx);
     let reqs = server.requests();
     assert_eq!(reqs.len(), 2, "requests: {:?}", reqs.len());
     assert_eq!(user_contents(&reqs[0]), vec!["first prompt"]);
     assert_eq!(user_contents(&reqs[1]), vec!["first prompt", "second prompt"]);
+    let mut events = Vec::new();
+    while let Ok((_, e)) = rx.try_recv() {
+        events.push(e);
+    }
+    let user_at = events.iter().position(|e| matches!(e, EngineEvent::UserPrompt(p) if p == "second prompt"));
+    let done_at = events.iter().position(|e| matches!(e, EngineEvent::Done(_)));
+    assert!(user_at.is_some(), "queued prompt should emit UserPrompt");
+    assert!(done_at.is_some_and(|d| user_at.unwrap() < d), "queued UserPrompt must precede Done");
+    let dones: Vec<&str> = events.iter().filter_map(|e| match e {
+        EngineEvent::Done(t) => Some(t.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(dones, vec!["SECOND"]);
 }
 
 #[test]
