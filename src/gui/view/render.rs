@@ -2,18 +2,16 @@ mod sidebar;
 mod transcript;
 
 use super::GuiView;
-use crate::gui::components::{button, pill, ButtonKind};
 use crate::gui::model::{
-    compact_path, shorten, status_bar_parts, status_glyph_at, window_title, Action, LayoutGeometry,
-    ROW_HEIGHT, ARROW_WIDTH, HEADER_BUTTON_GAP, HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH,
-    HEADER_HEIGHT, HEADER_STOP_TREE_WIDTH, STATUS_HEIGHT,
+    status_bar_parts, window_title, Action, LayoutGeometry, ROW_HEIGHT, ARROW_WIDTH,
+    HEADER_HEIGHT, STATUS_HEIGHT,
 };
 use crate::gui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD};
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::input::Textarea;
 use gpui_component::ActiveTheme;
 
-use super::{CARD_HEADER_HEIGHT, CARD_MARGIN};
+use super::CARD_MARGIN;
 
 impl Render for GuiView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -44,14 +42,6 @@ impl Render for GuiView {
         };
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();
-        let agent = self.model.selected_agent().cloned();
-        let label = format!("{}/{}", self.model.effective_provider(), self.model.effective_model());
-        let header = match &agent {
-            Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph_at(&a.status, self.model.spinner_tick), a.name, shorten(&label, 42), compact_path(&a.cwd, 48)),
-            None => format!("ordust  ·  {}", shorten(&label, 42)),
-        };
-        let header_color = agent.as_ref().map(|a| self.theme.status_color(&a.status)).unwrap_or(c.muted);
-        let cancellable = agent.as_ref().is_some_and(|a| a.status == "working" || a.status == "blocked");
         let prompt_prefix = if self.model.prompt_workspace.is_some() {
             "sys> "
         } else if self.model.prompt_dir.is_some() {
@@ -114,79 +104,6 @@ impl Render for GuiView {
                             .bg(c.card_bg)
                             .flex()
                             .flex_col()
-                            .child({
-                                let mut header_row = div()
-                                    .h(px(CARD_HEADER_HEIGHT))
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .overflow_hidden()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .pl(px(HEADER_BUTTON_LEFT - CARD_MARGIN - 5.0))
-                                    .pr(px(SPACE_LG))
-                                    .border_b_1()
-                                    .border_color(c.border)
-                                    .font_family(mono.clone())
-                                    .text_xs()
-                                    .text_color(header_color);
-                                if cancellable {
-                                    header_row = header_row.child(
-                                        div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0()
-                                            .child(button("stop-turn", "■ Stop", ButtonKind::Danger, &c)),
-                                    );
-                                } else {
-                                    header_row = header_row.child(div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0());
-                                }
-                                header_row = header_row.child(
-                                    div().w(px(HEADER_BUTTON_WIDTH)).flex_shrink_0()
-                                        .ml(px(HEADER_BUTTON_GAP))
-                                        .child(button("spawn-child", "+ child", ButtonKind::Secondary, &c)),
-                                );
-                                if self.model.subtree_active() {
-                                    header_row = header_row.child(
-                                        div().w(px(HEADER_STOP_TREE_WIDTH)).flex_shrink_0()
-                                            .ml(px(HEADER_BUTTON_GAP))
-                                            .child(button("stop-subtree", "■ Stop tree", ButtonKind::Danger, &c)),
-                                    );
-                                } else {
-                                    header_row = header_row.child(
-                                        div().w(px(HEADER_STOP_TREE_WIDTH)).flex_shrink_0().ml(px(HEADER_BUTTON_GAP)),
-                                    );
-                                }
-                                header_row = header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)));
-                                if let Some(ws_id) = self.model.selected_workspace() {
-                                    let verify_id = ws_id.clone();
-                                    let editor_id = ws_id.clone();
-                                    header_row = header_row
-                                        .child(button("ws-verify-btn", "verify", ButtonKind::Secondary, &c)
-                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                                            .on_click(cx.listener(move |this, _ev, window, cx| {
-                                                cx.stop_propagation();
-                                                this.perform(Action::VerifyWorkspace { workspace_id: verify_id.clone() }, window, cx);
-                                            })))
-                                        .child(button("ws-editor-btn", "open", ButtonKind::Secondary, &c)
-                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                                            .on_click(cx.listener(move |this, _ev, window, cx| {
-                                                cx.stop_propagation();
-                                                this.perform(Action::OpenEditor { workspace_id: editor_id.clone() }, window, cx);
-                                            })))
-                                        .child(button("ws-land-btn", "land", ButtonKind::Secondary, &c)
-                                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                                            .on_click(cx.listener(|this, _ev, window, cx| {
-                                                cx.stop_propagation();
-                                                let action = this.model.start_land();
-                                                this.perform(action, window, cx);
-                                            })));
-                                }
-                                let mode_tone = match self.model.permission_mode.as_str() {
-                                    "auto" => "accent",
-                                    "strict" => "done",
-                                    _ => "warn",
-                                };
-                                header_row.child(pill(format!("mode:{}", self.model.permission_mode), mode_tone, &c))
-                            })
                             .child(if self.model.history_open {
                                 self.render_history_overlay(cx).into_any_element()
                             } else if self.model.model_picker_open {

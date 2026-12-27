@@ -9,10 +9,6 @@ use std::sync::{Mutex, OnceLock};
 pub const MAX_TREE_TEXT: usize = 80;
 pub const WORKSPACE_REMOVE_WIDTH: f32 = 24.0;
 pub const WORKSPACE_REMOVE_RIGHT: f32 = 12.0;
-pub const HEADER_BUTTON_LEFT: f32 = 24.0;
-pub const HEADER_BUTTON_WIDTH: f32 = 76.0;
-pub const HEADER_BUTTON_GAP: f32 = 8.0;
-pub const HEADER_STOP_TREE_WIDTH: f32 = 96.0;
 
 #[derive(Clone, Debug)]
 pub enum TreeRow {
@@ -300,21 +296,6 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
             top += h;
         }
         return ClickTarget::None;
-    }
-    if y >= super::CARD_MARGIN && y < super::CARD_MARGIN + super::CARD_HEADER_HEIGHT {
-        let left = g.sidebar_width + HEADER_BUTTON_LEFT;
-        let gap = HEADER_BUTTON_GAP;
-        let w = HEADER_BUTTON_WIDTH;
-        if x >= left && x < left + w {
-            return ClickTarget::CancelButton;
-        }
-        if x >= left + w + gap && x < left + 2.0 * w + gap {
-            return ClickTarget::SpawnChildButton;
-        }
-        let tree_left = left + 2.0 * (w + gap);
-        if x >= tree_left && x < tree_left + HEADER_STOP_TREE_WIDTH {
-            return ClickTarget::CancelSubtreeButton;
-        }
     }
     if y >= g.input_top && y < g.footer_top {
         ClickTarget::Input

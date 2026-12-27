@@ -18,7 +18,6 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-pub(super) const CARD_HEADER_HEIGHT: f32 = 40.0;
 pub(super) const CARD_MARGIN: f32 = 10.0;
 
 pub struct GuiView {
@@ -353,12 +352,12 @@ impl GuiView {
     }
 
     fn transcript_y(&self, y: f32) -> f32 {
-        y - (CARD_MARGIN + CARD_HEADER_HEIGHT + 12.0)
+        y - (CARD_MARGIN + 12.0)
     }
 
     fn transcript_viewport_lines(&self, window: &Window) -> usize {
         let available = window.bounds().size.height.as_f32()
-            - CARD_MARGIN * 2.0 - CARD_HEADER_HEIGHT - self.model.input_row_height() - STATUS_HEIGHT - 40.0;
+            - CARD_MARGIN * 2.0 - self.model.input_row_height() - STATUS_HEIGHT - 40.0;
         ((available / TRANSCRIPT_LINE_HEIGHT).ceil() as usize).max(1)
     }
 
