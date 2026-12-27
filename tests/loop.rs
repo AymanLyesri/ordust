@@ -162,6 +162,7 @@ fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env("ORDUST_CONFIG", state.join("no-config.json"))
+        .env("ORDUST_SKILLS_DIR", state.join("no-skills"))
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
@@ -207,7 +208,8 @@ fn streamed_text_answer() {
     assert_eq!(req["stream"], true);
     assert_eq!(req["messages"][0]["role"], "system");
     let sys = req["messages"][0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Available skills\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.contains("## Project AGENTS.md\n"));
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
     let tools = req["tools"].as_array().unwrap();
@@ -297,7 +299,8 @@ fn context_cap_drops_oldest_turns() {
     assert_eq!(first[0]["role"], "system");
     assert_eq!(last[0]["role"], "system");
     let sys = last[0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Available skills\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.contains("## Project AGENTS.md\n"));
     let _ = fs::remove_dir_all(&dir);
     let last_json = reqs[6].to_string();
     assert!(last_json.contains("MARKER5"), "newest turn missing from last request");

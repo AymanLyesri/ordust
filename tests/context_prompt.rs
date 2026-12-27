@@ -77,7 +77,7 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(pos("## Workspace system prompt") < pos("## Project AGENTS.md"));
     assert!(sys.contains("ROLE_HEAD") && !sys.contains("ROLE_TAIL"));
     assert!(sys.contains("AGENTS_HEAD") && !sys.contains("AGENTS_TAIL"));
-    let role_section = sys.split("## Role profile: worker").nth(1).unwrap().split("## Workspace system prompt").next().unwrap();
+    let role_section = sys.split("## Role profile: worker").nth(1).unwrap().split("## Available skills").next().unwrap();
     let agents_section = sys.split("## Project AGENTS.md").nth(1).unwrap();
     assert!(role_section.trim().len() <= 16 * 1024, "role cap exceeded: {}", role_section.len());
     assert!(agents_section.trim().len() <= 16 * 1024, "agents cap exceeded: {}", agents_section.len());

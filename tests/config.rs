@@ -26,7 +26,7 @@ fn env_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 
 fn bin() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
-    for k in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "ORDUST_MODEL", "ORDUST_STATE_DIR", "ORDUST_CONFIG"] {
+    for k in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "ORDUST_MODEL", "ORDUST_STATE_DIR", "ORDUST_CONFIG", "ORDUST_SKILLS_DIR", "ORDUST_TOOL_OUTPUT_CAP", "ORDUST_MAX_SESSION_TOKENS"] {
         cmd.env_remove(k);
     }
     cmd

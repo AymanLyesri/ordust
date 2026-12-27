@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use crate::state::{new_agent, save_state, set_blocked};
 use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
-use crate::{MAX_BASH_OUTPUT, MAX_CHILDREN, MAX_DEPTH, MAX_READ_OUTPUT};
+use crate::{MAX_CHILDREN, MAX_DEPTH};
 use crate::engine::run_agent;
 
 fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
@@ -71,10 +71,11 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
     if !args.is_object() {
         return "error: tool arguments must be a JSON object".into();
     }
+    let cap = rt.config.tool_output_cap;
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
-        "bash" => tool_bash(&args, &ctx.cwd, cancel),
+        "bash" => tool_bash(&args, &ctx.cwd, cancel, cap),
         "read" => {
             let Some(path) = path_of("path") else { return "error: missing path".into() };
             let content = match fs::read_to_string(&path) {
@@ -87,7 +88,7 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
             }
             let limit = args["limit"].as_u64().map(|n| n as usize).unwrap_or(usize::MAX);
             let selected: String = content.lines().skip(offset - 1).take(limit).collect::<Vec<_>>().join("\n");
-            truncate(&selected, MAX_READ_OUTPUT)
+            truncate(&selected, cap)
         }
         "write" => {
             let (Some(path), Some(content)) = (path_of("path"), field("content")) else {
@@ -122,8 +123,8 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
                 Err(e) => format!("error: {}", e),
             }
         }
-        "grep" => search::tool_grep(&args, &ctx.cwd),
-        "glob" => search::tool_glob(&args, &ctx.cwd),
+        "grep" => search::tool_grep(&args, &ctx.cwd, cap),
+        "glob" => search::tool_glob(&args, &ctx.cwd, cap),
         "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
         "ask_user" => tool_ask_user(&args, rt, ctx, cancel),
         _ => format!("error: unknown tool {}", name),
@@ -230,7 +231,7 @@ pub(crate) fn terminate_child(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool) -> String {
+fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
     let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
     let mut cmd = Command::new("sh");
@@ -273,7 +274,7 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool) -> String {
         None if cancel.load(Ordering::SeqCst) => "cancelled".into(),
         None => format!("timed out after {}s", timeout_s),
     };
-    format!("{}\n{}", header, truncate(&output, MAX_BASH_OUTPUT))
+    format!("{}\n{}", header, truncate(&output, cap))
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {

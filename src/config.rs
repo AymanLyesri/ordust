@@ -1,6 +1,6 @@
 pub mod credential;
 
-use crate::{parse_pricing, Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
+use crate::{parse_pricing, Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS, DEFAULT_TOOL_OUTPUT_CAP};
 use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, skills_dir, tool_output_cap, max_session_tokens, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing; skills are preloaded in the system prompt from skills_dir)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_SKILLS_DIR, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -28,6 +28,8 @@ pub struct CliOverrides {
     pub retry_base_ms: Option<u64>,
     pub request_timeout_s: Option<u64>,
     pub acceptance_timeout_s: Option<u64>,
+    pub tool_output_cap: Option<usize>,
+    pub max_session_tokens: Option<u64>,
     pub state_dir: Option<PathBuf>,
 }
 
@@ -43,6 +45,9 @@ struct ConfigFile {
     api_key: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    skills_dir: Option<String>,
+    tool_output_cap: Option<usize>,
+    max_session_tokens: Option<u64>,
     system_prompt_file: Option<String>,
     context_cap: Option<usize>,
     max_turns: Option<usize>,
@@ -73,6 +78,11 @@ fn parse_usize(inline: Option<String>, args: &mut impl Iterator<Item = String>, 
     Ok(n)
 }
 
+fn parse_nonneg_usize(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<usize, String> {
+    let raw = take_value(inline, args, flag)?;
+    raw.parse().map_err(|_| format!("invalid value for {}: expected a non-negative integer", flag))
+}
+
 pub fn parse_args(
     args: impl IntoIterator<Item = String>,
     allow_name: bool,
@@ -97,6 +107,8 @@ pub fn parse_args(
             "--retry-base-ms" => overrides.retry_base_ms = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--request-timeout-s" => overrides.request_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--acceptance-timeout-s" => overrides.acceptance_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
+            "--tool-output-cap" => overrides.tool_output_cap = Some(parse_usize(inline, &mut args, &flag)?),
+            "--max-session-tokens" => overrides.max_session_tokens = Some(parse_nonneg_usize(inline, &mut args, &flag)? as u64),
             "--permission-mode" => {
                 let raw = take_value(inline, &mut args, &flag)?;
                 PermissionMode::parse(&raw).map_err(|e| format!("invalid value for {}: {}", flag, e))?;
@@ -154,6 +166,13 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
             (None, other) => Ok(other),
         }
     };
+    let nonneg_u64 = |env_key: &str, file_key: &str, file_val: Option<u64>| -> Result<Option<u64>, String> {
+        let from_env = match env_val(env_key).as_deref() {
+            Some(s) => Some(s.parse().map_err(|_| format!("invalid \"{}\" in environment {}: expected a non-negative integer", file_key, env_key))?),
+            None => None,
+        };
+        Ok(from_env.or(file_val))
+    };
     let max_retries = overrides.max_retries
         .map(|n| n as u64)
         .or(positive_u64("ORDUST_MAX_RETRIES", "max_retries", file.max_retries.map(|n| n as u64))?)
@@ -167,6 +186,17 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let acceptance_timeout_s = overrides.acceptance_timeout_s
         .or(positive_u64("ORDUST_ACCEPTANCE_TIMEOUT_S", "acceptance_timeout_s", file.acceptance_timeout_s)?)
         .unwrap_or(DEFAULT_ACCEPTANCE_TIMEOUT_S);
+    let tool_output_cap = overrides.tool_output_cap
+        .map(|n| n as u64)
+        .or(positive_u64("ORDUST_TOOL_OUTPUT_CAP", "tool_output_cap", file.tool_output_cap.map(|n| n as u64))?)
+        .unwrap_or(DEFAULT_TOOL_OUTPUT_CAP as u64) as usize;
+    let max_session_tokens = overrides.max_session_tokens
+        .or(nonneg_u64("ORDUST_MAX_SESSION_TOKENS", "max_session_tokens", file.max_session_tokens)?)
+        .unwrap_or(DEFAULT_MAX_SESSION_TOKENS);
+    let skills_dir = env_val("ORDUST_SKILLS_DIR")
+        .or_else(|| non_empty(file.skills_dir))
+        .map(|raw| expand_tilde(&raw, &home))
+        .unwrap_or_else(|| home.join(".agents/skills"));
     let (api_key, credential): (String, Option<Credential>) = match non_empty(file.credential_file) {
         Some(raw) => {
             let cred_path = expand_tilde(&raw, &home);
@@ -221,7 +251,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let notifications = file.notifications.unwrap_or(true);
     let pricing = parse_pricing(file.pricing.as_ref(), &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, provider, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
+        config: Config { permission_mode, base_url, api_key, model, provider, skills_dir, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
         state_dir,
     })
 }

@@ -124,6 +124,7 @@ fn run_cli(url: &str, cwd: &Path, state_dir: &Path, args: &[&str], stdin_data: &
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
+        .env("ORDUST_SKILLS_DIR", "/tmp/ordust-scratch/no-skills")
         .env("ORDUST_STATE_DIR", state_dir)
         .args(args)
         .stdin(Stdio::piped())

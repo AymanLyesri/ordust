@@ -174,6 +174,16 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
+        let (used, limit) = {
+            let state = rt.state.lock().unwrap();
+            let used = state.agents.iter().find(|a| a.id == ctx.id)
+                .map(|a| a.prompt_tokens.saturating_add(a.completion_tokens))
+                .unwrap_or(0);
+            (used, config.max_session_tokens)
+        };
+        if limit > 0 && used >= limit {
+            return Err(format!("token budget exceeded ({}/{} tokens); start a new session or raise max_session_tokens", used, limit));
+        }
         let (messages, comp_usage, compacted) = compact::compact_history(config, &model, &history, &cancel, ratio)?;
         if compacted {
             let removed = history.len() - messages.len();

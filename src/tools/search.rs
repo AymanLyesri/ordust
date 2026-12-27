@@ -124,7 +124,7 @@ fn readable_lines(path: &Path) -> Option<String> {
     String::from_utf8(raw).ok()
 }
 
-pub(crate) fn tool_grep(args: &Value, cwd: &Path) -> String {
+pub(crate) fn tool_grep(args: &Value, cwd: &Path, cap: usize) -> String {
     let Some(pattern) = args["pattern"].as_str() else { return "error: grep requires pattern".into() };
     if pattern.is_empty() {
         return "error: pattern must not be empty".into();
@@ -173,10 +173,10 @@ pub(crate) fn tool_grep(args: &Value, cwd: &Path) -> String {
     if count == 0 && !truncated {
         return "no matches".into();
     }
-    truncate(&out, MAX_SEARCH_OUTPUT)
+    truncate(&out, cap.min(MAX_SEARCH_OUTPUT))
 }
 
-pub(crate) fn tool_glob(args: &Value, cwd: &Path) -> String {
+pub(crate) fn tool_glob(args: &Value, cwd: &Path, cap: usize) -> String {
     let Some(pattern) = args["pattern"].as_str() else { return "error: glob requires pattern".into() };
     if pattern.is_empty() {
         return "error: pattern must not be empty".into();
@@ -203,5 +203,5 @@ pub(crate) fn tool_glob(args: &Value, cwd: &Path) -> String {
     if paths.len() == MAX_GLOB_MATCHES {
         paths.push("... [truncated] ...".into());
     }
-    truncate(&paths.join("\n"), MAX_SEARCH_OUTPUT)
+    truncate(&paths.join("\n"), cap.min(MAX_SEARCH_OUTPUT))
 }

@@ -20,6 +20,7 @@ fn compaction_summarizes_without_orphans_and_persists_snapshot() {
         .env("OPENAI_BASE_URL", &server.url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
+        .env("ORDUST_SKILLS_DIR", "/tmp/ordust-scratch/no-skills")
         .env("ORDUST_STATE_DIR", &sb.state)
         .args(["--context-cap", "60", "--system-prompt-file", sp.to_str().unwrap(), "--retry-base-ms", "10"])
         .stdin(std::process::Stdio::piped())
@@ -39,7 +40,8 @@ fn compaction_summarizes_without_orphans_and_persists_snapshot() {
     let last = stream_reqs.last().unwrap()["messages"].as_array().unwrap();
     assert_eq!(last[0]["role"], "system");
     let sys = last[0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Available skills\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.contains("## Project AGENTS.md\n"));
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("SUMMARY_MARKER")), "{:?}", last);
     assert!(!last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER0")), "oldest turn not compacted");
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER5")), "newest turn missing");
