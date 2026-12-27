@@ -2,8 +2,8 @@ mod actions;
 mod render;
 
 use super::model::{
-    hit_test_slash, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
-    ModelChoice,
+    hit_test_slash, send_notification, shorten, sidebar_keys, wheel_scroll_lines, Action, Focus,
+    GuiState, KeyInput, ModelChoice,
     LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
@@ -30,6 +30,7 @@ pub struct GuiView {
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
     transcript_scroll: ScrollHandle,
+    help_scroll: ScrollHandle,
     geometry: LayoutGeometry,
     dragging: bool,
     transcript_click: bool,
@@ -102,6 +103,7 @@ impl GuiView {
             focus_handle: cx.focus_handle(),
             input_state,
             transcript_scroll: ScrollHandle::new(),
+            help_scroll: ScrollHandle::new(),
             geometry: LayoutGeometry {
                 sidebar_width: SIDEBAR_WIDTH,
                 header_height: HEADER_HEIGHT,
@@ -255,6 +257,13 @@ impl GuiView {
         self.transcript_scroll.set_offset(point(px(0.0), y));
     }
 
+    fn apply_help_scroll(&self) {
+        let max_y = self.help_scroll.max_offset().y;
+        let lines = self.model.help_scroll as f32 * crate::gui::model::HELP_ROW_HEIGHT;
+        let y = (-px(lines)).max(-max_y).min(px(0.0));
+        self.help_scroll.set_offset(point(px(0.0), y));
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let input = KeyInput {
@@ -263,6 +272,12 @@ impl GuiView {
             alt: k.modifiers.alt,
             shift: k.modifiers.shift,
         };
+        if self.model.palette_open || self.model.help_open {
+            window.prevent_default();
+            let action = self.model.handle_key(input);
+            self.perform(action, window, cx);
+            return;
+        }
         if input.control && !input.alt && input.key == "c" {
             window.prevent_default();
             self.perform(Action::Copy, window, cx);
@@ -291,6 +306,7 @@ impl GuiView {
             return;
         }
         let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
+            || self.model.palette_open || self.model.help_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
             || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
@@ -307,9 +323,9 @@ impl GuiView {
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "=" | "+" | "-" | "0"))
             || (self.model.model_picker_open && !input.control && !input.alt)
-            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
+            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown" | "f1" | "?");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "/");
+            && sidebar_keys().contains(&input.key.as_str());
         if !special && !sidebar_key {
             return;
         }
@@ -445,6 +461,14 @@ impl GuiView {
             ScrollDelta::Lines(p) => p.y * 20.0,
         };
         let lines = wheel_scroll_lines(dy);
+        if self.model.help_open {
+            if lines != 0 {
+                self.model.scroll_help(-lines as isize);
+                self.apply_help_scroll();
+                cx.notify();
+            }
+            return;
+        }
         if lines != 0 {
             self.model.scroll_transcript(lines);
             self.apply_scroll_offset();

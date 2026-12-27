@@ -1,8 +1,10 @@
 mod click;
+pub mod command_palette;
 mod display;
 mod events;
 mod input;
 mod input_history;
+pub mod keymap;
 mod keys;
 mod mention;
 mod model_picker;
@@ -21,6 +23,8 @@ mod workspaces;
 
 pub use super::notify::{send_notification, Notification, NotificationTracker};
 pub use click::{ClickTarget, Focus};
+pub use command_palette::{PaletteCommand, PALETTE_COMMANDS, PALETTE_ROW_HEIGHT, PALETTE_WIDTH, HELP_WIDTH, HELP_ROW_HEIGHT};
+pub use keymap::{bindings_for, help_text, sidebar_keys, KeyBinding, HELP, KEYMAP, SECTIONS};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
@@ -37,8 +41,6 @@ use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DE
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-pub const HELP: &str = "Shift+Enter newline | Up/Down prompt history | @file/@agent mentions | Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -165,6 +167,11 @@ pub struct GuiState {
     pub mention_open: bool,
     pub mention_selected: usize,
     pub mention_files: Vec<String>,
+    pub palette_open: bool,
+    pub palette_query: String,
+    pub palette_selected: usize,
+    pub help_open: bool,
+    pub help_scroll: usize,
     state_dir: PathBuf,
 }
 
@@ -236,6 +243,11 @@ impl GuiState {
             mention_open: false,
             mention_selected: 0,
             mention_files: Vec::new(),
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selected: 0,
+            help_open: false,
+            help_scroll: 0,
             state_dir: state_dir.to_path_buf(),
         }
     }

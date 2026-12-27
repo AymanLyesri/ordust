@@ -5,6 +5,43 @@ use std::path::PathBuf;
 pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
     view.disarm_workspace_remove();
     let KeyInput { key, control, alt, shift, .. } = input;
+    if control && !alt && key == "k" {
+        if view.palette_open {
+            view.close_palette();
+        } else {
+            view.open_palette();
+        }
+        return Action::Redraw;
+    }
+    if view.palette_open {
+        return match key.as_str() {
+            "escape" => { view.close_palette(); Action::Redraw }
+            "up" => { view.palette_move(-1); Action::Redraw }
+            "down" => { view.palette_move(1); Action::Redraw }
+            "enter" => view.palette_execute_selected(),
+            "backspace" => { view.palette_backspace(); Action::Redraw }
+            _ if !control && !alt && key.chars().count() == 1 => { view.palette_push(&key); Action::Redraw }
+            _ => Action::None,
+        };
+    }
+    if view.help_open {
+        if key == "f1" {
+            view.close_help();
+            return Action::Redraw;
+        }
+        return match key.as_str() {
+            "escape" | "?" => { view.close_help(); Action::Redraw }
+            "up" => { view.scroll_help(-1); Action::Redraw }
+            "down" => { view.scroll_help(1); Action::Redraw }
+            "pageup" => { view.scroll_help(-5); Action::Redraw }
+            "pagedown" => { view.scroll_help(5); Action::Redraw }
+            _ => Action::None,
+        };
+    }
+    if key == "f1" {
+        view.open_help();
+        return Action::Redraw;
+    }
     if control && !alt {
         match key.as_str() {
             "c" => return Action::Copy,
@@ -245,6 +282,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 .map(|a| Action::Compact { agent_id: a.id.clone() })
                 .unwrap_or(Action::None),
             "/" => { view.open_search(); Action::Redraw }
+            "?" => { view.open_help(); Action::Redraw }
             "h" => view.selected_agent()
                 .map(|a| Action::OpenHistory { agent_id: a.id.clone() })
                 .unwrap_or(Action::Redraw),

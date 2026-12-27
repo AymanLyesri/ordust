@@ -314,6 +314,9 @@ impl super::GuiView {
         }
         self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();
+        if self.model.help_open {
+            self.apply_help_scroll();
+        }
         self.sync_focus(window, cx);
         cx.notify();
     }
