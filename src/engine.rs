@@ -42,6 +42,17 @@ pub fn run_root<W: Write, E: Write>(
     out: &mut W,
     err: &mut E,
 ) -> Result<(), String> {
+    let mut sink = IoEventSink { out, err };
+    run_root_inner(config, brief, name, state_dir, &mut sink).map(|_| ())
+}
+
+fn run_root_inner(
+    config: &Config,
+    brief: &str,
+    name: &str,
+    state_dir: &Path,
+    sink: &mut dyn EventSink,
+) -> Result<(String, String), String> {
     fs::create_dir_all(state_dir.join("sessions"))
         .map_err(|e| format!("cannot create sessions dir: {}", e))?;
     let cwd = std::env::current_dir().map_err(|e| format!("cannot get cwd: {}", e))?;
@@ -56,10 +67,52 @@ pub fn run_root<W: Write, E: Write>(
         cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
     });
     let ctx = AgentCtx {
-        id: agent.id, name: agent.name, workspace: agent.workspace, cwd, depth: 0,
+        id: agent.id.clone(), name: agent.name, workspace: agent.workspace, cwd, depth: 0,
     };
-    let mut sink = IoEventSink { out, err };
-    run_agent(&runtime, &ctx, brief, &mut sink).map(|_| ())
+    run_agent(&runtime, &ctx, brief, sink).map(|text| (text, agent.id))
+}
+
+struct JsonSink {
+    tool_calls: usize,
+    notices: Vec<String>,
+}
+
+impl EventSink for JsonSink {
+    fn emit(&mut self, event: EngineEvent) {
+        match event {
+            EngineEvent::ToolCall { .. } => self.tool_calls += 1,
+            EngineEvent::Notice(n) => self.notices.push(n),
+            _ => {}
+        }
+    }
+}
+
+pub fn run_root_json(config: &Config, brief: &str, name: &str, state_dir: &Path) -> serde_json::Value {
+    let mut sink = JsonSink { tool_calls: 0, notices: Vec::new() };
+    let outcome = run_root_inner(config, brief, name, state_dir, &mut sink);
+    let (result, agent_id) = match outcome {
+        Ok((text, id)) => (Ok(text), Some(id)),
+        Err(e) => (Err(e), None),
+    };
+    let usage = agent_id.as_deref()
+        .and_then(|id| crate::load_state(state_dir).ok()
+            .and_then(|state| state.agents.into_iter().find(|a| a.id == id)))
+        .map(|a| (a.prompt_tokens, a.completion_tokens, a.cached_tokens, a.reported_cost))
+        .unwrap_or((0, 0, 0, 0.0));
+    serde_json::json!({
+        "ok": result.is_ok(),
+        "text": result.as_ref().ok(),
+        "error": result.as_ref().err(),
+        "agent_id": agent_id,
+        "tool_calls": sink.tool_calls,
+        "notices": sink.notices,
+        "usage": {
+            "prompt_tokens": usage.0,
+            "completion_tokens": usage.1,
+            "cached_tokens": usage.2,
+            "reported_cost": usage.3
+        }
+    })
 }
 
 pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Result<Agent, String> {
@@ -75,12 +128,29 @@ pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Resu
     Ok(agent)
 }
 
-pub fn load_session_history(state_dir: &Path, agent_id: &str) -> Vec<Message> {
+pub fn load_session_history_report(state_dir: &Path, agent_id: &str) -> (Vec<Message>, Option<String>) {
     let path = crate::state::session_path(state_dir, agent_id);
-    let Ok(raw) = fs::read_to_string(path) else { return Vec::new() };
-    raw.lines().rev()
-        .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok())
-        .unwrap_or_default()
+    let Ok(raw) = fs::read_to_string(&path) else { return (Vec::new(), None) };
+    let mut invalid = 0usize;
+    let mut last: Option<Vec<Message>> = None;
+    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<Vec<Message>>(line) {
+            Ok(messages) => last = Some(messages),
+            Err(_) => invalid += 1,
+        }
+    }
+    let warning = (invalid > 0).then(|| {
+        if last.is_some() {
+            format!("session file {} had {} corrupt line(s); using last valid snapshot", path.display(), invalid)
+        } else {
+            format!("session file {} is corrupt; starting empty history", path.display())
+        }
+    });
+    (last.unwrap_or_default(), warning)
+}
+
+pub fn load_session_history(state_dir: &Path, agent_id: &str) -> Vec<Message> {
+    load_session_history_report(state_dir, agent_id).0
 }
 
 pub fn run_agent_turn(rt: &Arc<Runtime>, agent: &Agent, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
@@ -162,7 +232,10 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
         .find(|a| a.id == ctx.id)
         .map(|a| (a.token_ratio.clamp(0.5, 2.0), a.model.clone().unwrap_or_else(|| config.model.clone())))
         .unwrap_or((1.0, config.model.clone()));
-    let mut history = load_session_history(&rt.state_dir, &ctx.id);
+    let (mut history, session_warning) = load_session_history_report(&rt.state_dir, &ctx.id);
+    if let Some(warning) = session_warning {
+        sink.emit(EngineEvent::Notice(warning));
+    }
     while history.first().is_some_and(|m| m.role == "system") {
         history.remove(0);
     }
@@ -171,6 +244,8 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
         history.insert(0, Message::new("system", Some(sys)));
     }
     history.push(Message::new("user", Some(brief.to_string())));
+    let mut last_signature: Option<String> = None;
+    let mut repeats = 0usize;
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
@@ -213,6 +288,29 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
             ..Message::new("assistant", text)
         });
         let calls = response.tool_calls;
+        let signature = calls.iter()
+            .map(|c| format!("{}:{}", c.function.name, c.function.arguments))
+            .collect::<Vec<_>>().join("|");
+        if last_signature.as_deref() == Some(signature.as_str()) {
+            repeats += 1;
+        } else {
+            repeats = 1;
+            last_signature = Some(signature);
+        }
+        if repeats >= 3 {
+            let hint = "error: tool loop detected: repeated identical tool call; stopping";
+            for call in &calls {
+                sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: hint.into() });
+                history.push(Message {
+                    tool_call_id: Some(call.id.clone()),
+                    name: Some(call.function.name.clone()),
+                    ..Message::new("tool", Some(hint.into()))
+                });
+            }
+            append_session(rt, &ctx.id, &history);
+            let names = calls.iter().map(|c| c.function.name.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(format!("tool loop detected: repeated identical tool call ({})", names));
+        }
         if let Err(e) = execute_calls(rt, ctx, &mut history, &calls, &cancel, sink) {
             append_session(rt, &ctx.id, &history);
             return Err(e);

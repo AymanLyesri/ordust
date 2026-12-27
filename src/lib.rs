@@ -22,7 +22,7 @@ pub const CANCELLED: &str = "cancelled by user";
 
 pub use config::credential::Credential;
 pub use config::derive_provider;
-pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, tok_per_s, Engine};
+pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, load_session_history_report, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, run_root_json, tok_per_s, Engine};
 pub use engine::http::parse_usage;
 pub use gui::model::{is_markdown_line, send_notification, soft_break_long_tokens, Notification, NotificationTracker};
 pub use gui::theme::{Theme, ThemeMode};

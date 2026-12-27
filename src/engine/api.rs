@@ -167,6 +167,18 @@ impl Engine {
         Ok(effective)
     }
 
+    pub fn cancel_all(&self) -> usize {
+        let tokens: Vec<_> = self.rt.cancels.lock().unwrap().values().cloned().collect();
+        let mut count = 0;
+        for token in tokens {
+            if !token.swap(true, Ordering::SeqCst) {
+                count += 1;
+            }
+        }
+        self.rt.ask_condvar.notify_all();
+        count
+    }
+
     pub fn cancel(&self, agent_id: &str) -> Result<bool, String> {
         let exists = self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id);
         if !exists {

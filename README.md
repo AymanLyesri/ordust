@@ -81,3 +81,14 @@ State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl`
 ## Development
 
 `cargo test` and `cargo build --release` (or `scripts/smoke.sh` for a quick release build + `--help` + read-only `tree` check). Dependencies include `rfd` (native folder picker; default `xdg-portal` + `wayland` features on Linux). Tests use local fake SSE servers and `/tmp/ordust-scratch`; they never write the real config or state dirs.
+
+## Hardening, headless JSON and smoke
+
+- Corrupt `state.json` is recovered: `ordust tree` reads it as empty state without touching disk, while `run`/GUI quarantine it as `state.json.corrupt.<timestamp>` and start clean.
+- Corrupt or truncated session JSONL lines fall back to the last valid snapshot and emit a notice warning.
+- Empty config files use defaults; bad JSON, invalid `base_url` (must be `http://` or `https://` with a host), and bad `pricing` fail before a window opens. World-readable config or credential files print a `chmod 600` warning.
+- SSE skips malformed chunks, accepts a stream with `finish_reason` even if `[DONE]` is missing, and errors clearly on disconnects or truncation. HTTP 429/503 honors `Retry-After` (capped at 30s).
+- Three consecutive identical tool-call batches stop with `tool loop detected` and pair-clean synthetic tool results.
+- `ordust run --json` prints one JSON object: `ok`, `text`, `error`, `agent_id`, `tool_calls`, `notices`, and `usage` (`prompt_tokens`, `completion_tokens`, `cached_tokens`, `reported_cost`). Failures exit nonzero after printing the JSON.
+- Quit and window close cancel active turns (`Engine::cancel_all`).
+- `scripts/smoke.sh` builds release, checks `--help`, and runs a headless smoke when `ORDUST_SMOKE_CONFIG` points to a config file; otherwise it prints offline/live guidance.

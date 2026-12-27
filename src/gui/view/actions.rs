@@ -20,7 +20,10 @@ impl super::GuiView {
     pub(super) fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::None | Action::Redraw => {}
-            Action::Quit => cx.quit(),
+            Action::Quit => {
+                self.engine.cancel_all();
+                cx.quit();
+            }
             Action::Submit { agent_id, prompt } => {
                 let status = match self.engine.submit(&agent_id, &prompt) {
                     Ok(true) => format!("submitted to {}", self.model.state.agents.iter()

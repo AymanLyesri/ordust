@@ -1,5 +1,5 @@
 use ordust::config::{parse_args, resolve, USAGE};
-use ordust::{format_tree, gui_main, load_state, run_root, StderrWriter};
+use ordust::{format_tree, gui_main, load_state, run_root, run_root_json, StderrWriter};
 use std::env;
 use std::io::{self, Read, Write};
 
@@ -28,13 +28,28 @@ fn try_main() -> Result<(), String> {
 
 fn try_run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let (overrides, name) = parse_args(args, true)?;
+    let json = overrides.json;
     let resolved = resolve(overrides, &env::vars().collect())?;
     let mut brief = String::new();
     io::stdin().read_to_string(&mut brief).map_err(|e| format!("cannot read brief from stdin: {}", e))?;
+    let agent_name = name.as_deref().unwrap_or("root");
+    if json {
+        let value = run_root_json(&resolved.config, &brief, agent_name, &resolved.state_dir);
+        match value.get("ok").and_then(|v| v.as_bool()) {
+            Some(true) => {
+                println!("{}", serde_json::to_string(&value).map_err(|e| format!("serialize json: {}", e))?);
+                return Ok(());
+            }
+            _ => {
+                println!("{}", serde_json::to_string(&value).map_err(|e| format!("serialize json: {}", e))?);
+                return Err(value.get("error").and_then(|v| v.as_str()).unwrap_or("run failed").to_string());
+            }
+        }
+    }
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let mut err = StderrWriter;
-    run_root(&resolved.config, &brief, name.as_deref().unwrap_or("root"), &resolved.state_dir, &mut out, &mut err)?;
+    run_root(&resolved.config, &brief, agent_name, &resolved.state_dir, &mut out, &mut err)?;
     let _ = out.flush();
     Ok(())
 }

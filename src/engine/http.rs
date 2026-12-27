@@ -60,6 +60,14 @@ pub(crate) fn tool_schemas() -> Value {
     ])
 }
 
+const MAX_RETRY_AFTER_MS: u64 = 30_000;
+
+fn retry_after_ms(response: &ureq::Response) -> Option<u64> {
+    let raw = response.header("retry-after")?.trim();
+    let seconds: u64 = raw.parse().ok()?;
+    Some(seconds.saturating_mul(1000).min(MAX_RETRY_AFTER_MS))
+}
+
 fn post_with_retries<T>(
     config: &Config,
     body: &Value,
@@ -73,6 +81,7 @@ fn post_with_retries<T>(
     let mut refreshed = false;
     for attempt in 0..=config.max_retries {
         check_cancelled(cancel)?;
+        let mut retry_after: Option<u64> = None;
         ensure_token(config, cancel)?;
         let mut req = ureq::post(&url)
             .set("Content-Type", "application/json")
@@ -98,6 +107,9 @@ fn post_with_retries<T>(
                 continue;
             }
             Err(ureq::Error::Status(code, r)) => {
+                if code == 429 || code == 503 {
+                    retry_after = retry_after_ms(&r);
+                }
                 let mut detail = String::new();
                 let _ = r.into_reader().take(4096).read_to_string(&mut detail);
                 last_error = format!("HTTP {}: {}", code, detail.trim());
@@ -110,7 +122,7 @@ fn post_with_retries<T>(
         if attempt == config.max_retries {
             break;
         }
-        let wait = config.retry_base_ms.saturating_mul(1u64 << attempt.min(20));
+        let wait = retry_after.unwrap_or_else(|| config.retry_base_ms.saturating_mul(1u64 << attempt.min(20)));
         let deadline = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < deadline {
             check_cancelled(cancel)?;
@@ -224,7 +236,10 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
             saw_done = true;
             break;
         }
-        let value: Value = serde_json::from_str(data).map_err(|e| format!("invalid SSE JSON: {}", e))?;
+        let value: Value = match serde_json::from_str(data) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
         if let Some(u) = parse_usage(&value) {
             usage = Some(u);
         }
@@ -262,13 +277,11 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
             }
         }
     }
-    if !saw_done {
-        return Err("truncated SSE: stream ended before [DONE]".into());
-    }
     match finish.as_deref() {
         Some("stop") | Some("tool_calls") => Ok(StreamResult { text, tool_calls: calls.into_iter().flatten().collect(), usage }),
         Some("length") => Err("truncated SSE: finish_reason=length".into()),
         Some(other) => Err(format!("request stopped: finish_reason={}", other)),
-        None => Err("truncated SSE: missing finish_reason".into()),
+        None if saw_done => Err("truncated SSE: missing finish_reason".into()),
+        None => Err("truncated SSE: stream ended before completion".into()),
     }
 }

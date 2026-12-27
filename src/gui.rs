@@ -22,7 +22,9 @@ pub fn gui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
 
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
-        cx.on_window_closed(|cx, _window| {
+        let quit_engine = Arc::clone(&engine);
+        cx.on_window_closed(move |cx, _window| {
+            quit_engine.cancel_all();
             if cx.windows().is_empty() {
                 cx.quit();
             }

@@ -15,16 +15,34 @@ pub fn default_state_dir() -> PathBuf {
 }
 
 pub fn load_state(state_dir: &Path) -> Result<State, String> {
+    load_state_mode(state_dir, false)
+}
+
+fn load_state_mode(state_dir: &Path, quarantine: bool) -> Result<State, String> {
     let path = state_dir.join("state.json");
     match fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("cannot parse {}: {}", path.display(), e)),
+        Ok(raw) => match serde_json::from_str::<State>(&raw) {
+            Ok(state) => Ok(state),
+            Err(e) => {
+                let mut outcome = "ignoring corrupt file".to_string();
+                if quarantine {
+                    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+                    let backup = state_dir.join(format!("state.json.corrupt.{}", stamp));
+                    if fs::rename(&path, &backup).is_ok() {
+                        outcome = format!("moved to {}", backup.display());
+                    }
+                }
+                eprintln!("warning: cannot parse {}: {}; {}", path.display(), e, outcome);
+                Ok(State::default())
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(format!("cannot read {}: {}", path.display(), e)),
     }
 }
 
 pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
-    let mut state = load_state(state_dir)?;
+    let mut state = load_state_mode(state_dir, true)?;
     let mut dirty = false;
     for agent in &mut state.agents {
         if agent.status == "working" || agent.status == "blocked" {

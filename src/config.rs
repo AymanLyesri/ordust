@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--json] [same flags] | ordust tree [--state-dir DIR]\n",
     "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
@@ -31,6 +31,7 @@ pub struct CliOverrides {
     pub tool_output_cap: Option<usize>,
     pub max_session_tokens: Option<u64>,
     pub state_dir: Option<PathBuf>,
+    pub json: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +97,7 @@ pub fn parse_args(
         };
         match flag.as_str() {
             "--name" if allow_name => name = Some(take_value(inline, &mut args, &flag)?),
+            "--json" if allow_name => overrides.json = true,
             "--state-dir" => overrides.state_dir = Some(PathBuf::from(take_value(inline, &mut args, &flag)?)),
             "--model" => overrides.model = Some(take_value(inline, &mut args, &flag)?),
             "--provider" => overrides.provider = Some(take_value(inline, &mut args, &flag)?),
@@ -126,11 +128,13 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/ordust/config.json"));
     let file: ConfigFile = match fs::read_to_string(&config_path) {
+        Ok(raw) if raw.trim().is_empty() => ConfigFile::default(),
         Ok(raw) => serde_json::from_str(&raw)
             .map_err(|e| format!("cannot parse config file {}: {}", config_path.display(), e))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => ConfigFile::default(),
         Err(e) => return Err(format!("cannot read config file {}: {}", config_path.display(), e)),
     };
+    warn_if_world_readable(&config_path, "config file");
     let path = config_path.display();
     let headers = match file.headers.unwrap_or(Value::Null) {
         Value::Null => HashMap::new(),
@@ -196,6 +200,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         Some(raw) => {
             let cred_path = expand_tilde(&raw, &home);
             let cred = Credential::from_file(&cred_path)?;
+            warn_if_world_readable(&cred_path, "credential file");
             let api_key = cred.access().to_string();
             (api_key, Some(cred))
         }
@@ -212,6 +217,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let base_url = env_val("OPENAI_BASE_URL")
         .or_else(|| non_empty(file.base_url))
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+    validate_base_url(&base_url).map_err(|e| format!("invalid \"base_url\": {} (set OPENAI_BASE_URL or \"base_url\" in {})", e, path))?;
     let provider = non_empty(overrides.provider)
         .or_else(|| env_val("ORDUST_PROVIDER"))
         .or_else(|| non_empty(file.provider));
@@ -267,4 +273,40 @@ pub fn derive_provider(base_url: &str, override_provider: Option<&str>) -> Strin
     let label = host.split('.').next().unwrap_or("").trim();
     let valid = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if valid { label.to_string() } else { "openai".to_string() }
+}
+
+pub fn validate_base_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if raw.is_empty() || trimmed != raw {
+        return Err("expected an http:// or https:// URL without surrounding whitespace".into());
+    }
+    let rest = trimmed.strip_prefix("https://").or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "expected an http:// or https:// URL".to_string())?;
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL must not contain whitespace or control characters".into());
+    }
+    let host = rest.split('/').next().unwrap_or("").rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("");
+    if host.is_empty() {
+        return Err("expected a host name after the scheme".into());
+    }
+    Ok(())
+}
+
+pub fn is_world_readable(path: &PathBuf) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).map(|m| m.permissions().mode() & 0o004 != 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+pub fn warn_if_world_readable(path: &PathBuf, label: &str) {
+    if is_world_readable(path) {
+        eprintln!("warning: {} {} is world-readable; chmod 600 to protect secrets", label, path.display());
+    }
 }
