@@ -2,8 +2,9 @@ mod actions;
 mod render;
 
 use super::model::{
-    hit_test, shorten, Action, Focus, GuiState, KeyInput, LayoutGeometry, ARROW_WIDTH, HEADER_HEIGHT,
-    INPUT_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT,
+    hit_test, send_notification, shorten, Action, Focus, GuiState, KeyInput, LayoutGeometry,
+    NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
+    SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
 use crate::{Config, Engine, EngineEvent, State};
 use gpui::{
@@ -14,6 +15,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 pub(super) const BG: u32 = 0x0d0f12;
 pub(super) const SIDEBAR_BG: u32 = 0x111317;
@@ -58,6 +60,8 @@ pub struct GuiView {
     picker_tx: mpsc::Sender<PathBuf>,
     picker_rx: Arc<Mutex<mpsc::Receiver<PathBuf>>>,
     pending_picks: Vec<PathBuf>,
+    notifier: NotificationTracker,
+    notified_state: State,
     _input_subscription: Subscription,
 }
 
@@ -94,8 +98,10 @@ impl GuiView {
         });
         let (picker_tx, picker_rx) = mpsc::channel();
         let picker_rx = Arc::new(Mutex::new(picker_rx));
+        let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
+        model.pricing = config.pricing.clone();
         let view = Self {
-            model: GuiState::with_model(state, state_dir, &config.model, config.context_cap),
+            model,
             engine,
             rx,
             focus_handle: cx.focus_handle(),
@@ -115,6 +121,8 @@ impl GuiView {
             picker_tx,
             picker_rx,
             pending_picks: Vec::new(),
+            notifier: NotificationTracker::new(config.notifications),
+            notified_state: state,
             _input_subscription: input_subscription,
         };
         let rx = Arc::clone(&view.rx);
@@ -147,7 +155,33 @@ impl GuiView {
                 }
             }
         }).detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let working = this.update(cx, |view, cx| {
+                    view.notify_transitions();
+                    let working = view.model.advance_spinner();
+                    if working {
+                        cx.notify();
+                    }
+                    working
+                }).unwrap_or(false);
+                cx.background_executor().timer(if working {
+                    Duration::from_millis(100)
+                } else {
+                    Duration::from_secs(1)
+                }).await;
+            }
+        }).detach();
         view
+    }
+
+    fn notify_transitions(&mut self) {
+        for note in self.notifier.decide(&self.notified_state, &self.model.state) {
+            std::thread::spawn(move || {
+                let _ = send_notification(&note, None);
+            });
+        }
+        self.notified_state = self.model.state.clone();
     }
 
     fn drain_events(&mut self, pending: Vec<(String, EngineEvent)>, cx: &mut Context<Self>) {
@@ -164,6 +198,7 @@ impl GuiView {
         }
         self.model.sync_queued(self.engine.queued_counts());
         self.apply_scroll_offset();
+        self.notify_transitions();
         cx.notify();
     }
 
@@ -288,11 +323,25 @@ impl GuiView {
         y - (CARD_MARGIN + CARD_HEADER_HEIGHT + 12.0)
     }
 
-    fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn transcript_viewport_lines(&self, window: &Window) -> usize {
+        let available = window.bounds().size.height.as_f32()
+            - CARD_MARGIN * 2.0 - CARD_HEADER_HEIGHT - INPUT_HEIGHT - STATUS_HEIGHT - 40.0;
+        ((available / TRANSCRIPT_LINE_HEIGHT).ceil() as usize).max(1)
+    }
+
+    fn visible_line_at(&self, y: f32, window: &Window) -> Option<usize> {
+        self.model.visible_line_at_y(
+            self.transcript_y(y),
+            TRANSCRIPT_LINE_HEIGHT,
+            self.transcript_viewport_lines(window),
+        )
+    }
+
+    fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button == MouseButton::Left {
             self.dragging = true;
             self.transcript_click = true;
-            if let Some(line) = self.model.line_at_y(self.transcript_y(event.position.y.as_f32()), 22.0) {
+            if let Some(line) = self.visible_line_at(event.position.y.as_f32(), window) {
                 self.model.start_selection(line);
                 cx.notify();
             }
@@ -300,9 +349,9 @@ impl GuiView {
         cx.stop_propagation();
     }
 
-    fn on_transcript_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_transcript_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.dragging && event.dragging() {
-            if let Some(line) = self.model.line_at_y(self.transcript_y(event.position.y.as_f32()), 22.0) {
+            if let Some(line) = self.visible_line_at(event.position.y.as_f32(), window) {
                 self.model.extend_selection(line);
                 cx.notify();
             }

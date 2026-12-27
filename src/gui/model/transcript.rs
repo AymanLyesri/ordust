@@ -1,5 +1,5 @@
-use super::GuiState;
-use crate::{estimate_tokens, Message};
+use super::{status_glyph_at, GuiState};
+use crate::{estimate_cost, estimate_tokens, Message};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptKind {
@@ -98,6 +98,11 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let (bar, level) = context_bar(tokens, cap);
     let agent = view.selected_agent();
     let status = agent.map(|a| a.status.as_str()).unwrap_or("idle");
+    let status_cell = if status == "working" {
+        format!("{} {}", status_glyph_at(status, view.spinner_tick), status)
+    } else {
+        status.to_string()
+    };
     let prompt = agent.map(|a| a.prompt_tokens).unwrap_or(0);
     let completion = agent.map(|a| a.completion_tokens).unwrap_or(0);
     let queued = agent
@@ -106,8 +111,11 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let cwd = agent
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
-    let left = format!("{}  |  {}  |  ctx {}/{} ", view.model, status, tokens, cap);
+    let left = format!("{}  |  {}  |  ctx {}/{} ", view.model, status_cell, tokens, cap);
     let mut right = format!("  |  ↑{} ↓{}  |  {} queued  |  {}", prompt, completion, queued, cwd);
+    if let Some(cost) = estimate_cost(view.pricing.get(&view.model), prompt, completion) {
+        right.push_str(&format!("  |  ${:.4}", cost));
+    }
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
         right.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
     }

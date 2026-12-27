@@ -4,14 +4,19 @@ mod remove;
 mod search;
 mod selection;
 mod sessions;
+mod spinner;
 mod tree;
 mod transcript;
+mod virtual_window;
 mod workspaces;
 
+pub use super::notify::{send_notification, Notification, NotificationTracker};
 pub use search::matching_lines;
+pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
+pub use virtual_window::{visible_window, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
-pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, SessionInfo, State, VerifyResult, Workspace};
+pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -132,6 +137,8 @@ pub struct GuiState {
     pub prompt_worktree: bool,
     pub prompt_acceptance_cmd: Option<String>,
     pub prompt_land: Option<String>,
+    pub spinner_tick: usize,
+    pub pricing: HashMap<String, Pricing>,
     state_dir: PathBuf,
 }
 
@@ -177,12 +184,24 @@ impl GuiState {
             prompt_worktree: false,
             prompt_acceptance_cmd: None,
             prompt_land: None,
+            spinner_tick: 0,
+            pricing: HashMap::new(),
             state_dir: state_dir.to_path_buf(),
         }
     }
 
     pub fn sync_queued(&mut self, counts: HashMap<String, usize>) {
         self.queued = counts;
+    }
+
+    pub fn has_working(&self) -> bool {
+        self.state.agents.iter().any(|a| a.status == "working")
+    }
+
+    pub fn advance_spinner(&mut self) -> bool {
+        let working = self.has_working();
+        self.spinner_tick = if working { self.spinner_tick.wrapping_add(1) } else { 0 };
+        working
     }
 
     pub fn rebuild_rows(&mut self) {
@@ -460,6 +479,13 @@ impl GuiState {
             None => return Vec::new(),
         };
         self.transcripts.get(agent_id).cloned().unwrap_or_default()
+    }
+
+    pub fn transcript_len(&self) -> usize {
+        self.selected_agent()
+            .and_then(|a| self.transcripts.get(&a.id))
+            .map(|lines| lines.len())
+            .unwrap_or(0)
     }
 
     pub fn click_target(&mut self, target: ClickTarget) -> Action {

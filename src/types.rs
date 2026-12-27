@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Instant;
 use crate::config::credential::Credential;
+use crate::pricing::Pricing;
 use crate::tools::truncate;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +72,8 @@ pub struct Config {
     pub credential: Arc<Mutex<Option<Credential>>>,
     pub worktree_root: PathBuf,
     pub editor_cmd: Option<String>,
+    pub notifications: bool,
+    pub pricing: HashMap<String, Pricing>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

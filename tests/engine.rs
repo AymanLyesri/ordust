@@ -156,6 +156,8 @@ fn config(url: &str) -> Config {
         credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
         worktree_root: std::path::PathBuf::from("/tmp/ordust-scratch/worktrees"),
         editor_cmd: None,
+        notifications: true,
+        pricing: std::collections::HashMap::new(),
     }
 }
 

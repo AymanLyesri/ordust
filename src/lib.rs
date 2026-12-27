@@ -1,6 +1,7 @@
 pub mod config;
 pub mod engine;
 pub mod gui;
+pub mod pricing;
 pub mod state;
 pub mod tools;
 pub mod types;
@@ -21,6 +22,8 @@ const MAX_READ_OUTPUT: usize = 32_768;
 
 pub use config::credential::Credential;
 pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, Engine};
+pub use gui::model::{send_notification, Notification, NotificationTracker};
 pub use gui::{gui_main, GuiState};
+pub use pricing::{estimate_cost, parse_pricing, Pricing};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
 pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, SessionInfo, State, StderrWriter, ToolCall, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};

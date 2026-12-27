@@ -4,8 +4,9 @@ use super::{
     SIDEBAR_WIDTH, STATUS_HEIGHT, TOOL_BG, USER_BG, WORKING,
 };
 use crate::gui::model::{
-    compact_path, format_tree_row, shorten, status_bar_parts, status_glyph, tree_detail_line,
+    compact_path, format_tree_row_at, shorten, status_bar_parts, status_glyph_at, tree_detail_line,
     verify_badge, Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
+    TRANSCRIPT_LINE_HEIGHT,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
@@ -113,7 +114,7 @@ impl super::GuiView {
                         .child(div().font_family(mono.clone())
                             .text_xs().text_color(status_color(&agent.status))
                             .overflow_hidden().text_ellipsis().whitespace_nowrap()
-                            .child(format_tree_row(row, queued)))
+                            .child(format_tree_row_at(row, queued, self.model.spinner_tick)))
                         .child(div().font_family(mono)
                             .text_xs().text_color(color(MUTED))
                             .overflow_hidden().text_ellipsis().whitespace_nowrap()
@@ -126,10 +127,15 @@ impl super::GuiView {
         col.id("sidebar-rows").overflow_y_scroll()
     }
 
-    fn render_transcript(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_transcript(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let mono = cx.theme().mono_font_family.clone();
-        let lines = self.model.transcript_lines();
+        let viewport = self.transcript_viewport_lines(window);
+        let total = self.model.transcript_len();
+        let (start, lines) = self.model.transcript_window(viewport);
         let mut body = div().flex().flex_col().px_4().py_3().gap_2();
+        if start > 0 {
+            body = body.child(div().h(px(start as f32 * TRANSCRIPT_LINE_HEIGHT)).flex_shrink_0());
+        }
         if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.clone()) {
             body = body.child(
                 div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
@@ -165,6 +171,7 @@ impl super::GuiView {
         let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
         let current_match = self.model.current_match();
         for (i, line) in lines.iter().enumerate() {
+            let index = start + i;
             let (prefix, text_color, block_bg) = match line.kind {
                 TranscriptKind::User => ("you  ", color(FG), Some(color(USER_BG))),
                 TranscriptKind::Assistant => ("", color(FG), None),
@@ -175,11 +182,11 @@ impl super::GuiView {
             };
             let mut item = div().text_sm().whitespace_normal().font_family(mono.clone())
                 .text_color(text_color).child(format!("{}{}", prefix, line.text));
-            let selected = selection.is_some_and(|(a, b)| i >= a && i <= b);
-            let matched = matches.contains(&i);
+            let selected = selection.is_some_and(|(a, b)| index >= a && index <= b);
+            let matched = matches.contains(&index);
             if selected {
                 item = item.px_3().py_1().rounded_md().bg(color(0x2c3c52));
-            } else if current_match == Some(i) {
+            } else if current_match == Some(index) {
                 item = item.px_3().py_1().rounded_md().bg(color(0x554321));
             } else if matched {
                 item = item.px_3().py_1().rounded_md().bg(color(0x3c301c));
@@ -187,6 +194,10 @@ impl super::GuiView {
                 item = item.px_3().py_1().rounded_md().bg(bg);
             }
             body = body.child(item);
+        }
+        let below = total.saturating_sub(start + lines.len());
+        if below > 0 {
+            body = body.child(div().h(px(below as f32 * TRANSCRIPT_LINE_HEIGHT)).flex_shrink_0());
         }
         div()
             .flex_1()
@@ -269,7 +280,7 @@ impl Render for super::GuiView {
         let mono = cx.theme().mono_font_family.clone();
         let agent = self.model.selected_agent().cloned();
         let header = match &agent {
-            Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph(&a.status), a.name, self.model.model, compact_path(&a.cwd, 48)),
+            Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph_at(&a.status, self.model.spinner_tick), a.name, self.model.model, compact_path(&a.cwd, 48)),
             None => format!("ordust  ·  {}", self.model.model),
         };
         let header_color = agent.as_ref().map(|a| status_color(&a.status)).unwrap_or_else(|| color(MUTED));
@@ -340,7 +351,7 @@ impl Render for super::GuiView {
                             .child(if self.model.history_open {
                                 self.render_history_overlay().into_any_element()
                             } else {
-                                self.render_transcript(cx).into_any_element()
+                                self.render_transcript(window, cx).into_any_element()
                             })
                             .child(if self.model.search_open && !self.model.history_open {
                                 self.render_search_bar()

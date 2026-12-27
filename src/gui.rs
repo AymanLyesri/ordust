@@ -1,4 +1,5 @@
 pub mod model;
+pub mod notify;
 mod view;
 
 pub use model::GuiState;
