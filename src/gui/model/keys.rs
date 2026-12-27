@@ -3,6 +3,7 @@ use std::env;
 use std::path::PathBuf;
 
 pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
+    view.disarm_workspace_remove();
     let KeyInput { key, control, alt, shift, .. } = input;
     if control && !alt {
         match key.as_str() {
@@ -139,6 +140,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 Some(super::InputAction::Reply { agent_id, text }) => Action::Reply { agent_id, text },
                 Some(super::InputAction::Approve { agent_id, allow }) => Action::Approve { agent_id, allow },
                 Some(super::InputAction::NewWorkspace { path }) => Action::NewWorkspace { path },
+                Some(super::InputAction::Slash(action)) => action,
                 None => Action::Redraw,
             };
         }

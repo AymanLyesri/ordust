@@ -3,6 +3,10 @@ use super::{GuiState, TranscriptLine};
 pub const TRANSCRIPT_LINE_HEIGHT: f32 = 22.0;
 pub const TRANSCRIPT_OVERSCAN: usize = 8;
 
+pub fn wheel_scroll_lines(dy: f32) -> isize {
+    (-dy / 20.0).round() as isize
+}
+
 pub fn visible_window(total: usize, scroll: usize, viewport_lines: usize, overscan: usize) -> (usize, usize) {
     let viewport = viewport_lines.max(1);
     let top = scroll.min(total).saturating_sub(viewport).min(total.saturating_sub(viewport));

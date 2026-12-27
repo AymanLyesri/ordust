@@ -1,5 +1,19 @@
 use super::{context_tokens_with_ratio, messages_to_lines, Action, Focus, GuiState};
-use crate::{load_session_history, SessionInfo};
+use crate::{load_session_history, Agent, Message, SessionInfo};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub(super) fn agent_history(state_dir: &Path, agent: &Agent) -> Vec<Message> {
+    let path = PathBuf::from(&agent.session_file);
+    if !agent.session_file.is_empty() && path.is_file() {
+        if let Ok(raw) = fs::read_to_string(&path) {
+            return raw.lines().rev()
+                .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok())
+                .unwrap_or_default();
+        }
+    }
+    load_session_history(state_dir, &agent.id)
+}
 
 impl GuiState {
     pub fn open_history(&mut self, sessions: Vec<SessionInfo>) -> bool {
@@ -33,7 +47,9 @@ impl GuiState {
     }
 
     pub fn reload_transcript(&mut self, agent_id: &str) {
-        let history = load_session_history(&self.state_dir, agent_id);
+        let history = self.state.agents.iter().find(|a| a.id == agent_id)
+            .map(|a| agent_history(&self.state_dir, a))
+            .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
         let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
             .map(|a| a.token_ratio).unwrap_or(1.0);
         self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));

@@ -141,6 +141,7 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         pending_question: None,
         pending_approval: None,
         token_ratio: 1.0,
+        model: None,
     }
 }
 

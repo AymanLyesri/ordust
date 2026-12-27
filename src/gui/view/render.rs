@@ -6,7 +6,7 @@ use super::{
 use crate::gui::model::{
     compact_path, format_tree_row_at, shorten, status_bar_parts, status_glyph_at, tree_detail_line,
     verify_badge, Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
-    TRANSCRIPT_LINE_HEIGHT,
+    TRANSCRIPT_LINE_HEIGHT, WORKSPACE_REMOVE_WIDTH,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
@@ -87,16 +87,23 @@ impl super::GuiView {
                             .text_sm().text_color(color(FG))
                             .child(format!("{}  {}", workspace.name, compact_path(&workspace.path, 22))))
                         .child(div().text_xs().text_color(color(MUTED)).child(format!("{}", agent_count)));
-                    let (verify_text, verify_level) = verify_badge(workspace.verify.as_ref());
-                    el = el.child(div().px_1().rounded_sm().bg(color(TOOL_BG))
-                        .text_color(Self::badge_color(verify_level))
-                        .text_xs().child(verify_text));
+                    if let Some(verify) = workspace.verify.as_ref() {
+                        let (verify_text, verify_level) = verify_badge(Some(verify));
+                        el = el.child(div().px_1().rounded_sm().bg(color(TOOL_BG))
+                            .text_color(Self::badge_color(verify_level))
+                            .text_xs().child(verify_text));
+                    }
                     if let Some(text) = badge {
                         el = el.child(div().px_1().rounded_sm()
                             .bg(color(ERROR))
                             .text_color(color(BG)).text_xs().child(text));
                     }
-                    el
+                    let armed = self.model.armed_workspace_remove.as_deref() == Some(workspace.id.as_str());
+                    el.child(div().w(px(WORKSPACE_REMOVE_WIDTH)).h(px(20.0)).flex_shrink_0()
+                        .flex().items_center().justify_center().rounded_sm()
+                        .bg(if armed { color(ERROR) } else { color(TOOL_BG) })
+                        .text_color(if armed { color(BG) } else { color(MUTED) })
+                        .text_xs().child("−"))
                 }
                 TreeRow::Agent { agent, .. } => {
                     let queued = self.model.queued.get(&agent.id).copied().unwrap_or(0);

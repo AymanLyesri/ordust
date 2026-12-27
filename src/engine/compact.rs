@@ -80,7 +80,7 @@ fn deterministic_summary(oldest: &[Message], prior: Option<&str>) -> String {
     crate::tools::truncate(&notes.join(" | "), 1500)
 }
 
-pub fn compact_history(config: &Config, history: &[Message], cancel: &AtomicBool, ratio: f32) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+pub fn compact_history(config: &Config, model: &str, history: &[Message], cancel: &AtomicBool, ratio: f32) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
     check_cancelled(cancel)?;
     let (system, prior_idx, groups) = group_history(history);
     let sys_tokens = estimate_tokens(&system, ratio);
@@ -105,7 +105,7 @@ pub fn compact_history(config: &Config, history: &[Message], cancel: &AtomicBool
         }
     }
     let oldest: Vec<Message> = groups[..split].iter().flatten().cloned().collect();
-    let (summary_text, usage) = match http::summary(config, &oldest, prior, cancel) {
+    let (summary_text, usage) = match http::summary(config, model, &oldest, prior, cancel) {
         Ok(v) => v,
         Err(_) => (deterministic_summary(&oldest, prior), None),
     };

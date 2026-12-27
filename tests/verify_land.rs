@@ -54,7 +54,7 @@ fn state_for(ws: Workspace, state_dir: &Path) -> State {
         cwd: ws.path.clone(), status: "idle".into(),
         session_file: state_dir.join("sessions/a1.jsonl").to_string_lossy().into_owned(),
         created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
-        pending_approval: None, token_ratio: 1.0,
+        pending_approval: None, token_ratio: 1.0, model: None,
     };
     State { workspaces: vec![ws], agents: vec![agent] }
 }
@@ -172,7 +172,7 @@ fn verify_cache_hits_and_misses() {
         cwd: repo2.display().to_string(), status: "idle".into(),
         session_file: sb.state.join("sessions/a2.jsonl").to_string_lossy().into_owned(),
         created: 2, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
-        pending_approval: None, token_ratio: 1.0,
+        pending_approval: None, token_ratio: 1.0, model: None,
     });
     save_state(&sb.state, &state).unwrap();
     let (engine, _) = engine_for(&config("http://127.0.0.1:1", 60_000), load_state(&sb.state).unwrap(), &sb.state);

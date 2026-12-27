@@ -192,7 +192,7 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),
             session_file: state_dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None, token_ratio: 1.0,
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None, token_ratio: 1.0, model: None,
         }],
     };
     let rt = Arc::new(ordust::Runtime {
@@ -211,6 +211,7 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
     let result = run_agent_turn(&rt, &agent, "hello", &mut sink);
     if result.is_ok() {
         assert_eq!(sink.0, vec![ordust::EngineEvent::Status("working".into()),
+            ordust::EngineEvent::UserPrompt("hello".into()),
             ordust::EngineEvent::TextDelta("OK".into()),
             ordust::EngineEvent::Status("done".into()),
             ordust::EngineEvent::Done("OK".into())]);

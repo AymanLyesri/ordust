@@ -27,7 +27,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, status: &str, created: u64)
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
-        token_ratio: 1.0,
+        token_ratio: 1.0, model: None,
     }
 }
 

@@ -111,9 +111,10 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let cwd = agent
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
-    let left = format!("{}  |  {}  |  ctx {}/{} ", view.model, status_cell, tokens, cap);
+    let model = view.effective_model();
+    let left = format!("{}  |  {}  |  ctx {}/{} ", model, status_cell, tokens, cap);
     let mut right = format!("  |  ↑{} ↓{}  |  {} queued  |  {}", prompt, completion, queued, cwd);
-    if let Some(cost) = estimate_cost(view.pricing.get(&view.model), prompt, completion) {
+    if let Some(cost) = estimate_cost(view.pricing.get(model), prompt, completion) {
         right.push_str(&format!("  |  ${:.4}", cost));
     }
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {

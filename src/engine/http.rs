@@ -131,9 +131,9 @@ fn parse_usage(value: &Value) -> Option<Usage> {
     })
 }
 
-pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink, cancel: &AtomicBool) -> Result<StreamResult, String> {
+pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: &mut dyn EventSink, cancel: &AtomicBool) -> Result<StreamResult, String> {
     let body = json!({
-        "model": config.model,
+        "model": model,
         "stream": true,
         "stream_options": {"include_usage": true},
         "messages": messages,
@@ -144,6 +144,7 @@ pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn Even
 
 pub(crate) fn summary(
     config: &Config,
+    model: &str,
     oldest: &[Message],
     prior: Option<&str>,
     cancel: &AtomicBool,
@@ -161,7 +162,7 @@ pub(crate) fn summary(
     for m in oldest {
         messages.push(serde_json::to_value(m).map_err(|e| format!("serialize summary message: {}", e))?);
     }
-    let body = json!({"model": config.model, "stream": false, "messages": messages});
+    let body = json!({"model": model, "stream": false, "messages": messages});
     let raw = post_with_retries(config, &body, "application/json", cancel, |mut reader| {
         let mut text = String::new();
         reader.read_to_string(&mut text).map_err(|e| format!("request failed: {}", e))?;

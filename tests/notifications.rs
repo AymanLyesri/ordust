@@ -34,7 +34,7 @@ fn agent(status: &str, question: Option<&str>, approval: Option<(&str, &str)>) -
             tool: tool.into(),
             summary: summary.into(),
         }),
-        token_ratio: 1.0,
+        token_ratio: 1.0, model: None,
     }
 }
 

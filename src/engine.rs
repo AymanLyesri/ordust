@@ -136,6 +136,7 @@ pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &m
     let _guard = ActiveGuard(rt, &ctx.id);
     set_status(rt, &ctx.id, "working");
     sink.emit(EngineEvent::Status("working".into()));
+    sink.emit(EngineEvent::UserPrompt(brief.into()));
     let result = agent_loop(rt, ctx, brief, sink);
     if matches!(&result, Err(e) if e == crate::CANCELLED) {
         set_idle(rt, &ctx.id);
@@ -156,8 +157,10 @@ pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &m
 fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
     let config = &rt.config;
     let cancel = rt.cancel_token(&ctx.id);
-    let ratio = rt.state.lock().unwrap().agents.iter()
-        .find(|a| a.id == ctx.id).map(|a| a.token_ratio.clamp(0.5, 2.0)).unwrap_or(1.0);
+    let (ratio, model) = rt.state.lock().unwrap().agents.iter()
+        .find(|a| a.id == ctx.id)
+        .map(|a| (a.token_ratio.clamp(0.5, 2.0), a.model.clone().unwrap_or_else(|| config.model.clone())))
+        .unwrap_or((1.0, config.model.clone()));
     let mut history = load_session_history(&rt.state_dir, &ctx.id);
     while history.first().is_some_and(|m| m.role == "system") {
         history.remove(0);
@@ -170,7 +173,7 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
-        let (messages, comp_usage, compacted) = compact::compact_history(config, &history, &cancel, ratio)?;
+        let (messages, comp_usage, compacted) = compact::compact_history(config, &model, &history, &cancel, ratio)?;
         if compacted {
             let removed = history.len() - messages.len();
             history = messages.clone();
@@ -180,7 +183,7 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
                 record_usage(rt, &ctx.id, &[], "", Some(u));
             }
         }
-        let response = request(config, &messages, sink, &cancel)?;
+        let response = request(config, &model, &messages, sink, &cancel)?;
         record_usage(rt, &ctx.id, &messages, &response.text, response.usage);
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };

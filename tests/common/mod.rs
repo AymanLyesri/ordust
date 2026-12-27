@@ -284,6 +284,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         pending_question: None,
         pending_approval: None,
         token_ratio: 1.0,
+        model: None,
     }
 }
 

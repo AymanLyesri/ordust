@@ -7,6 +7,8 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 pub const MAX_TREE_TEXT: usize = 80;
+pub const WORKSPACE_REMOVE_WIDTH: f32 = 24.0;
+pub const WORKSPACE_REMOVE_RIGHT: f32 = 12.0;
 
 #[derive(Clone, Debug)]
 pub enum TreeRow {
@@ -265,6 +267,12 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
             if y >= top && y < top + h {
                 if x < g.arrow_width && matches!(row, TreeRow::Workspace { .. }) {
                     return ClickTarget::ToggleCollapse(idx);
+                }
+                if matches!(row, TreeRow::Workspace { .. })
+                    && x >= g.sidebar_width - WORKSPACE_REMOVE_RIGHT - WORKSPACE_REMOVE_WIDTH
+                    && x < g.sidebar_width - WORKSPACE_REMOVE_RIGHT
+                {
+                    return ClickTarget::WorkspaceRemoveButton(idx);
                 }
                 return if matches!(row, TreeRow::Gap) {
                     ClickTarget::None

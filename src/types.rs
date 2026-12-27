@@ -129,6 +129,8 @@ pub struct Agent {
     pub pending_approval: Option<PendingApproval>,
     #[serde(default)]
     pub token_ratio: f32,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +245,7 @@ pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineEvent {
+    UserPrompt(String),
     TextDelta(String),
     ToolCall { name: String, arguments: String },
     ToolResult { name: String, result: String },

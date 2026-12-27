@@ -1,4 +1,6 @@
 mod click;
+mod events;
+mod input;
 mod keys;
 mod remove;
 mod search;
@@ -13,16 +15,16 @@ mod workspaces;
 pub use super::notify::{send_notification, Notification, NotificationTracker};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
-pub use virtual_window::{visible_window, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
-pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT};
+pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
+pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 
+use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | + pick folder | m rename workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | /new /compact /model | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -44,6 +46,7 @@ pub enum Focus {
 pub enum ClickTarget {
     SidebarRow(usize),
     ToggleCollapse(usize),
+    WorkspaceRemoveButton(usize),
     NewWorkspaceButton,
     CancelButton,
     Input,
@@ -68,6 +71,7 @@ pub enum InputAction {
     Reply { agent_id: String, text: String },
     Approve { agent_id: String, allow: bool },
     NewWorkspace { path: PathBuf },
+    Slash(Action),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +86,7 @@ pub enum Action {
     Remove { agent_id: String },
     Approve { agent_id: String, allow: bool },
     SetWorkspacePrompt { workspace_id: String, prompt: String },
+    SetModel { agent_id: String, model: Option<String> },
     Compact { agent_id: String },
     Copy,
     NewSession { agent_id: String },
@@ -134,6 +139,7 @@ pub struct GuiState {
     pub prompt_rename: Option<String>,
     pub prompt_ws_rename: Option<String>,
     pub confirm_workspace_remove: Option<String>,
+    pub armed_workspace_remove: Option<String>,
     pub prompt_worktree: bool,
     pub prompt_acceptance_cmd: Option<String>,
     pub prompt_land: Option<String>,
@@ -147,7 +153,7 @@ impl GuiState {
         let mut transcripts = HashMap::new();
         let mut history_tokens = HashMap::new();
         for agent in &state.agents {
-            let history = load_session_history(state_dir, &agent.id);
+            let history = agent_history(state_dir, agent);
             history_tokens.insert(agent.id.clone(), context_tokens_with_ratio(&history, agent.token_ratio));
             transcripts.insert(agent.id.clone(), messages_to_lines(&history));
         }
@@ -181,6 +187,7 @@ impl GuiState {
             prompt_rename: None,
             prompt_ws_rename: None,
             confirm_workspace_remove: None,
+            armed_workspace_remove: None,
             prompt_worktree: false,
             prompt_acceptance_cmd: None,
             prompt_land: None,
@@ -231,7 +238,7 @@ impl GuiState {
         self.state = state;
         for agent in &self.state.agents {
             if !self.transcripts.contains_key(&agent.id) {
-                let history = load_session_history(&self.state_dir, &agent.id);
+                let history = agent_history(&self.state_dir, agent);
                 self.history_tokens.insert(agent.id.clone(), context_tokens_with_ratio(&history, agent.token_ratio));
                 self.transcripts.insert(agent.id.clone(), messages_to_lines(&history));
             }
@@ -291,6 +298,20 @@ impl GuiState {
         self.focus == Focus::Input
     }
 
+    pub fn effective_model(&self) -> &str {
+        self.selected_agent()
+            .and_then(|a| a.model.as_deref())
+            .unwrap_or(&self.model)
+    }
+
+    pub fn disarm_workspace_remove(&mut self) {
+        if self.armed_workspace_remove.take().is_some()
+            && self.status_line.starts_with("click − again")
+        {
+            self.status_line.clear();
+        }
+    }
+
     pub fn move_selection(&mut self, delta: isize) {
         if self.rows.is_empty() {
             return;
@@ -347,6 +368,7 @@ impl GuiState {
         self.prompt_rename = None;
         self.prompt_ws_rename = None;
         self.confirm_workspace_remove = None;
+        self.armed_workspace_remove = None;
         self.prompt_worktree = false;
         self.prompt_acceptance_cmd = None;
         self.prompt_land = None;
@@ -377,100 +399,14 @@ impl GuiState {
     pub fn reload_tokens(&mut self, agent_id: &str) {
         let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
             .map(|a| a.token_ratio).unwrap_or(1.0);
-        let history = load_session_history(&self.state_dir, agent_id);
+        let history = self.state.agents.iter().find(|a| a.id == agent_id)
+            .map(|a| agent_history(&self.state_dir, a))
+            .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
         self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));
     }
 
     pub fn set_input(&mut self, text: String) {
         self.input = text;
-    }
-
-    pub fn handle_input_enter(&mut self) -> Option<InputAction> {
-        if self.prompt_dir.take().is_some() {
-            let raw = self.input.trim();
-            let path = if raw.is_empty() {
-                env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                PathBuf::from(raw)
-            };
-            self.input.clear();
-            self.focus = Focus::Sidebar;
-            return Some(InputAction::NewWorkspace { path });
-        }
-        let prompt = self.input.trim().to_string();
-        if prompt.is_empty() {
-            return None;
-        }
-        if let Some(id) = self.selected_agent().filter(|a| a.pending_approval.is_some()).map(|a| a.id.clone()) {
-            let decision = match prompt.to_ascii_lowercase().as_str() {
-                "y" | "yes" => Some(true),
-                "n" | "no" => Some(false),
-                _ => None,
-            };
-            if let Some(allow) = decision {
-                self.input.clear();
-                return Some(InputAction::Approve { agent_id: id, allow });
-            }
-            return None;
-        }
-        self.input.clear();
-        self.selected_agent().map(|a| {
-            if a.status == "blocked" {
-                InputAction::Reply { agent_id: a.id.clone(), text: prompt }
-            } else {
-                InputAction::Submit { agent_id: a.id.clone(), prompt }
-            }
-        })
-    }
-
-    pub fn apply_event(&mut self, agent_id: &str, event: &EngineEvent) {
-        let lines = self.transcripts.entry(agent_id.to_string()).or_default();
-        let mut added = 0usize;
-        match event {
-            EngineEvent::TextDelta(chunk) => {
-                added += (chunk.len() + 3) / 4 + 1;
-                if lines.last().is_some_and(|l| l.kind == TranscriptKind::Assistant) {
-                    lines.last_mut().unwrap().text.push_str(chunk);
-                } else {
-                    lines.push(TranscriptLine { kind: TranscriptKind::Assistant, text: chunk.clone() });
-                }
-            }
-            EngineEvent::ToolCall { name, arguments } => {
-                added += (name.len() + arguments.len() + 3) / 4 + 1;
-                lines.push(TranscriptLine { kind: TranscriptKind::ToolCall, text: format!("{} {}", name, shorten(arguments, 200)) });
-            }
-            EngineEvent::ToolResult { name, result } => {
-                added += (name.len() + result.len() + 3) / 4 + 1;
-                lines.push(TranscriptLine { kind: TranscriptKind::ToolResult, text: format!("{} {}", name, shorten(result, 400)) });
-            }
-            EngineEvent::Status(status) => {
-                let name = self.state.agents.iter().find(|a| a.id == agent_id)
-                    .map(|a| a.name.as_str()).unwrap_or(agent_id);
-                self.status_line = format!("{}: {}", name, status);
-            }
-            EngineEvent::Notice(text) => {
-                lines.push(TranscriptLine { kind: TranscriptKind::Notice, text: text.clone() });
-            }
-            EngineEvent::Done(text) => {
-                let name = self.state.agents.iter().find(|a| a.id == agent_id)
-                    .map(|a| a.name.as_str()).unwrap_or(agent_id);
-                self.status_line = format!("{}: done {}", name, shorten(text, 80));
-            }
-            EngineEvent::Error(err) => {
-                lines.push(TranscriptLine { kind: TranscriptKind::Error, text: err.clone() });
-                let name = self.state.agents.iter().find(|a| a.id == agent_id)
-                    .map(|a| a.name.as_str()).unwrap_or(agent_id);
-                self.status_line = format!("{}: error {}", name, shorten(err, 80));
-            }
-        }
-        let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
-            .map(|a| a.token_ratio.clamp(0.5, 2.0)).unwrap_or(1.0);
-        let added = (added as f32 * ratio).round() as usize;
-        let total = self.history_tokens.get(agent_id).copied().unwrap_or(0) + added;
-        self.history_tokens.insert(agent_id.to_string(), total);
-        if self.auto_follow {
-            self.follow_output();
-        }
     }
 
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {

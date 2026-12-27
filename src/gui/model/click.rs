@@ -1,10 +1,14 @@
 use super::{Action, ClickTarget, Focus, GuiState, TreeRow};
 
 pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
+    if !matches!(target, ClickTarget::WorkspaceRemoveButton(_)) {
+        view.disarm_workspace_remove();
+    }
     if target != ClickTarget::None {
         view.clear_selection();
     }
     match target {
+        ClickTarget::WorkspaceRemoveButton(index) => view.arm_workspace_remove(index),
         ClickTarget::ToggleCollapse(index) => {
             if let Some(TreeRow::Workspace { workspace, .. }) = view.rows.get(index).cloned() {
                 view.toggle_collapse(&workspace.id);

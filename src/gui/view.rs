@@ -2,8 +2,8 @@ mod actions;
 mod render;
 
 use super::model::{
-    hit_test, send_notification, shorten, Action, Focus, GuiState, KeyInput, LayoutGeometry,
-    NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
+    hit_test, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
+    LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
 use crate::{Config, Engine, EngineEvent, State};
@@ -379,7 +379,7 @@ impl GuiView {
             ScrollDelta::Pixels(p) => p.y.as_f32(),
             ScrollDelta::Lines(p) => p.y * 20.0,
         };
-        let lines = (dy / 20.0).round() as isize;
+        let lines = wheel_scroll_lines(dy);
         if lines != 0 {
             self.model.scroll_transcript(lines);
             self.apply_scroll_offset();

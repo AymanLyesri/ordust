@@ -148,6 +148,25 @@ impl Engine {
         Ok(true)
     }
 
+    pub fn set_model(&self, agent_id: &str, model: Option<&str>) -> Result<String, String> {
+        if let Some(name) = model {
+            if name.trim().is_empty() {
+                return Err("model must not be empty".into());
+            }
+        }
+        let effective = {
+            let mut state = self.rt.state.lock().unwrap();
+            let agent = state.agents.iter_mut().find(|a| a.id == agent_id)
+                .ok_or_else(|| format!("unknown agent {}", agent_id))?;
+            agent.model = model.map(|m| m.trim().to_string());
+            let effective = agent.model.clone().unwrap_or_else(|| self.rt.config.model.clone());
+            save_state(&self.rt.state_dir, &state)?;
+            effective
+        };
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("model: {}", effective))));
+        Ok(effective)
+    }
+
     pub fn cancel(&self, agent_id: &str) -> Result<bool, String> {
         let exists = self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id);
         if !exists {
@@ -171,7 +190,8 @@ impl Engine {
         }
         let history = load_session_history(&self.rt.state_dir, agent_id);
         let cancel = AtomicBool::new(false);
-        let (messages, usage, compacted) = compact_history(&self.rt.config, &history, &cancel, agent.token_ratio.clamp(0.5, 2.0))?;
+        let model = agent.model.clone().unwrap_or_else(|| self.rt.config.model.clone());
+        let (messages, usage, compacted) = compact_history(&self.rt.config, &model, &history, &cancel, agent.token_ratio.clamp(0.5, 2.0))?;
         check_cancelled(&cancel)?;
         if !compacted {
             return Ok(false);

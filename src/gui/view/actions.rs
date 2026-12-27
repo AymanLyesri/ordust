@@ -138,6 +138,14 @@ impl super::GuiView {
                 };
                 self.sync_input_state("", window, cx);
             }
+            Action::SetModel { agent_id, model } => {
+                let status = match self.engine.set_model(&agent_id, model.as_deref()) {
+                    Ok(effective) => format!("model: {}", effective),
+                    Err(e) => e,
+                };
+                self.model.status_line = status;
+                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+            }
             Action::Compact { agent_id } => {
                 let status = match self.engine.compact(&agent_id) {
                     Ok(true) => "compacted history".into(),

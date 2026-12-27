@@ -206,12 +206,12 @@ fn token_ratio_calibrates_clamps_and_applies() {
         history.push(msg("assistant", Some("reply")));
     }
     let small = config(&server.url, 100);
-    let (_, _, compacted_low) = compact_history(&small, &history, &AtomicBool::new(false), 1.0).unwrap();
+    let (_, _, compacted_low) = compact_history(&small, &small.model, &history, &AtomicBool::new(false), 1.0).unwrap();
     let summary_server = FakeServer::start(vec![Reply::json(
         "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"SUMMARY_MARKER\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5}}"
     )]);
     let small2 = config(&summary_server.url, 100);
-    let (_, _, compacted_high) = compact_history(&small2, &history, &AtomicBool::new(false), 2.0).unwrap();
+    let (_, _, compacted_high) = compact_history(&small2, &small2.model, &history, &AtomicBool::new(false), 2.0).unwrap();
     assert!(!compacted_low);
     assert!(compacted_high);
 }
