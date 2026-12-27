@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | x remove | Enter | Esc cancel turn | Ctrl-C";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | x remove | y/n approve | Enter | Esc cancel turn | Ctrl-C";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -55,6 +55,7 @@ pub struct LayoutGeometry {
 pub enum InputAction {
     Submit { agent_id: String, prompt: String },
     Reply { agent_id: String, text: String },
+    Approve { agent_id: String, allow: bool },
     NewWorkspace { path: PathBuf },
 }
 
@@ -68,6 +69,7 @@ pub enum Action {
     NewWorkspace { path: PathBuf },
     Cancel { agent_id: String },
     Remove { agent_id: String },
+    Approve { agent_id: String, allow: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +299,18 @@ impl GuiState {
         if prompt.is_empty() {
             return None;
         }
+        if let Some(id) = self.selected_agent().filter(|a| a.pending_approval.is_some()).map(|a| a.id.clone()) {
+            let decision = match prompt.to_ascii_lowercase().as_str() {
+                "y" | "yes" => Some(true),
+                "n" | "no" => Some(false),
+                _ => None,
+            };
+            if let Some(allow) = decision {
+                self.input.clear();
+                return Some(InputAction::Approve { agent_id: id, allow });
+            }
+            return None;
+        }
         self.input.clear();
         self.selected_agent().map(|a| {
             if a.status == "blocked" {
@@ -368,6 +382,15 @@ impl GuiState {
         if control && (key == "c" || key == "d") {
             return Action::Quit;
         }
+        if !control && !alt && self.prompt_dir.is_none() {
+            if let Some(a) = self.selected_agent().filter(|a| a.pending_approval.is_some()) {
+                match key.as_str() {
+                    "y" => return Action::Approve { agent_id: a.id.clone(), allow: true },
+                    "n" => return Action::Approve { agent_id: a.id.clone(), allow: false },
+                    _ => {}
+                }
+            }
+        }
         match key.as_str() {
             "tab" => {
                 self.toggle_focus();
@@ -395,6 +418,7 @@ impl GuiState {
                 return match self.handle_input_enter() {
                     Some(InputAction::Submit { agent_id, prompt }) => Action::Submit { agent_id, prompt },
                     Some(InputAction::Reply { agent_id, text }) => Action::Reply { agent_id, text },
+                    Some(InputAction::Approve { agent_id, allow }) => Action::Approve { agent_id, allow },
                     Some(InputAction::NewWorkspace { path }) => Action::NewWorkspace { path },
                     None => Action::Redraw,
                 };

@@ -96,5 +96,9 @@ pub fn status_bar_text(view: &GuiState) -> String {
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
         text.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
     }
+    if let Some(approval) = agent.and_then(|a| a.pending_approval.as_ref()) {
+        text.push_str(&format!("  |  approval pending: {} {}", approval.tool,
+            shorten(&approval.summary.replace(['\r', '\n'], " "), 60)));
+    }
     text
 }

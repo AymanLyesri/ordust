@@ -29,6 +29,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_approval: None,
     }
 }
 

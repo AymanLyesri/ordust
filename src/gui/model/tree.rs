@@ -175,6 +175,9 @@ pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {
             if let Some(badge) = needs_attention(&agent.status) {
                 text.push_str(&format!("  {}", badge));
             }
+            if agent.pending_approval.is_some() {
+                text.push_str("  approval");
+            }
             text
         }
         TreeRow::Gap => String::new(),

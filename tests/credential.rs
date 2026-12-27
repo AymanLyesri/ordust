@@ -192,7 +192,7 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),
             session_file: state_dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None,
         }],
     };
     let rt = Arc::new(ordust::Runtime {

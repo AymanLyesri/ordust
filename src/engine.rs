@@ -1,6 +1,8 @@
+mod approval;
 mod compact;
 mod http;
 
+use approval::{check_approval, Approval};
 use compact::{compact_history, message_tokens};
 use http::request;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -14,7 +16,7 @@ use std::time::{Duration, Instant};
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
-use crate::types::{check_cancelled, Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage};
+use crate::types::{check_cancelled, Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage, Wait, WaitReply};
 use crate::MAX_DEPTH;
 
 pub fn run_loop<W: Write, E: Write>(
@@ -137,6 +139,9 @@ impl Engine {
         if agent.status == "blocked" && agent.pending_question.is_some() {
             return self.reply(agent_id, prompt);
         }
+        if agent.status == "blocked" && agent.pending_approval.is_some() {
+            return Err(format!("approval pending for agent {} (use approve)", agent_id));
+        }
         let started = {
             let mut q = self.queue.lock().unwrap();
             if q.active.contains(agent_id) {
@@ -153,10 +158,10 @@ impl Engine {
             let queue = Arc::clone(&self.queue);
             let mut next_prompt = prompt.to_string();
             rt.active.lock().unwrap().insert(agent.id.clone());
+            rt.cancel_token(&agent.id).store(false, Ordering::SeqCst);
             thread::spawn(move || {
                 loop {
                     rt.active.lock().unwrap().insert(agent.id.clone());
-                    rt.cancels.lock().unwrap().insert(agent.id.clone(), Arc::new(AtomicBool::new(false)));
                     let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
                     let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
                     let next = {
@@ -171,7 +176,10 @@ impl Engine {
                         }
                     };
                     match next {
-                        Some(p) => next_prompt = p,
+                        Some(p) => {
+                            rt.cancel_token(&agent.id).store(false, Ordering::SeqCst);
+                            next_prompt = p;
+                        }
                         None => break,
                     }
                 }
@@ -189,7 +197,8 @@ impl Engine {
             return Err("reply must not be empty".into());
         }
         let mut asks = self.rt.asks.lock().unwrap();
-        if !asks.contains_key(agent_id) {
+        let wait = asks.get(agent_id).map(|(w, d)| (w.clone(), d.is_some())).unwrap_or((Wait::Question, true));
+        if !matches!(wait.0, Wait::Question) || wait.1 {
             return Err(format!("agent {} is not waiting for a reply", agent_id));
         }
         {
@@ -200,7 +209,32 @@ impl Engine {
             }
             let _ = save_state(&self.rt.state_dir, &state);
         }
-        asks.insert(agent_id.to_string(), Some(text.to_string()));
+        asks.insert(agent_id.to_string(), (Wait::Question, Some(WaitReply::Question(text.to_string()))));
+        if let Some(tx) = &self.rt.events {
+            let _ = tx.send((agent_id.to_string(), EngineEvent::Status("working".into())));
+        }
+        self.rt.ask_condvar.notify_all();
+        Ok(true)
+    }
+
+    pub fn approve(&self, agent_id: &str, allow: bool) -> Result<bool, String> {
+        let mut asks = self.rt.asks.lock().unwrap();
+        let wait = asks.get(agent_id).map(|(w, d)| (w.clone(), d.is_some())).unwrap_or((Wait::Question, true));
+        let Wait::Approval(approval) = wait.0 else {
+            return Err(format!("agent {} is not waiting for approval", agent_id));
+        };
+        if wait.1 {
+            return Err(format!("agent {} is not waiting for approval", agent_id));
+        }
+        {
+            let mut state = self.rt.state.lock().unwrap();
+            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+                a.status = "working".into();
+                a.pending_approval = None;
+            }
+            let _ = save_state(&self.rt.state_dir, &state);
+        }
+        asks.insert(agent_id.to_string(), (Wait::Approval(approval), Some(WaitReply::Approval(allow))));
         if let Some(tx) = &self.rt.events {
             let _ = tx.send((agent_id.to_string(), EngineEvent::Status("working".into())));
         }
@@ -395,9 +429,16 @@ fn execute_calls(
             return Err(crate::CANCELLED.into());
         }
         sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            execute_tool(&call.function.name, &call.function.arguments, rt, ctx, cancel)
-        })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name));
+        let result = match check_approval(&call.function.name, &call.function.arguments, rt, ctx, cancel) {
+            Approval::Proceed => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute_tool(&call.function.name, &call.function.arguments, rt, ctx, cancel)
+            })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name)),
+            Approval::Result(result) => result,
+            Approval::Cancelled => {
+                cancel_tail(&calls[idx..], history, sink);
+                return Err(crate::CANCELLED.into());
+            }
+        };
         sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
         history.push(Message {
             tool_call_id: Some(call.id.clone()),

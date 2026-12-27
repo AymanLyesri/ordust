@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use crate::types::{Agent, Message, Runtime, State, Workspace};
+use crate::types::{Agent, Message, PendingApproval, Runtime, State, Workspace};
 
 static NEXT_AGENT: AtomicU64 = AtomicU64::new(1);
 
@@ -27,15 +27,12 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
     let mut state = load_state(state_dir)?;
     let mut dirty = false;
     for agent in &mut state.agents {
-        if agent.status == "working" {
-            agent.status = "idle".into();
-            dirty = true;
-        }
-        if agent.status == "blocked" {
+        if agent.status == "working" || agent.status == "blocked" {
             agent.status = "idle".into();
             agent.pending_question = None;
+            agent.pending_approval = None;
             dirty = true;
-            repair_ask_session(state_dir, &agent.id)?;
+            repair_orphan_session(state_dir, &agent.id)?;
         }
     }
     if dirty {
@@ -44,7 +41,7 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
     Ok(state)
 }
 
-fn repair_ask_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
+fn repair_orphan_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
     let path = state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
     let Ok(raw) = fs::read_to_string(&path) else { return Ok(()) };
     let Some(mut history) = raw.lines().rev()
@@ -53,10 +50,8 @@ fn repair_ask_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
     for m in &history {
         if let Some(calls) = &m.tool_calls {
             for c in calls {
-                if c.function.name == "ask_user"
-                    && !history.iter().any(|t| t.role == "tool" && t.tool_call_id.as_deref() == Some(c.id.as_str()))
-                {
-                    unanswered.push(c.id.clone());
+                if !history.iter().any(|t| t.role == "tool" && t.tool_call_id.as_deref() == Some(c.id.as_str())) {
+                    unanswered.push((c.id.clone(), c.function.name.clone()));
                 }
             }
         }
@@ -64,13 +59,14 @@ fn repair_ask_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
     if unanswered.is_empty() {
         return Ok(());
     }
-    for id in unanswered {
+    for (id, name) in unanswered {
+        let content = if name == "ask_user" { "user did not reply (interrupted)" } else { "denied by user (interrupted)" };
         history.push(Message {
             role: "tool".into(),
-            content: Some("user did not reply (interrupted)".into()),
+            content: Some(content.into()),
             tool_calls: None,
             tool_call_id: Some(id),
-            name: Some("ask_user".into()),
+            name: Some(name),
         });
     }
     let mut file = OpenOptions::new().create(true).append(true).open(&path)
@@ -131,6 +127,7 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_approval: None,
     }
 }
 
@@ -139,6 +136,17 @@ pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str) {
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = "blocked".into();
         a.pending_question = Some(question.to_string());
+        a.pending_approval = None;
+    }
+    let _ = save_state(&rt.state_dir, &state);
+}
+
+pub(crate) fn set_blocked_approval(rt: &Runtime, id: &str, approval: &PendingApproval) {
+    let mut state = rt.state.lock().unwrap();
+    if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
+        a.status = "blocked".into();
+        a.pending_approval = Some(approval.clone());
+        a.pending_question = None;
     }
     let _ = save_state(&rt.state_dir, &state);
 }
@@ -148,6 +156,7 @@ pub(crate) fn set_idle(rt: &Runtime, id: &str) {
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = "idle".into();
         a.pending_question = None;
+        a.pending_approval = None;
     }
     let _ = save_state(&rt.state_dir, &state);
 }
@@ -156,6 +165,8 @@ pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
     let mut state = rt.state.lock().unwrap();
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = status.to_string();
+        a.pending_question = None;
+        a.pending_approval = None;
     }
     let _ = save_state(&rt.state_dir, &state);
 }

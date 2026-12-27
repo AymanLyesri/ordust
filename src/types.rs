@@ -8,8 +8,55 @@ use std::time::Instant;
 use crate::config::credential::Credential;
 use crate::tools::truncate;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionMode {
+    #[default]
+    Yolo,
+    Auto,
+    Strict,
+}
+
+impl PermissionMode {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "yolo" => Ok(Self::Yolo),
+            "auto" => Ok(Self::Auto),
+            "strict" => Ok(Self::Strict),
+            _ => Err("expected yolo, auto or strict".into()),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Yolo => "yolo",
+            Self::Auto => "auto",
+            Self::Strict => "strict",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PendingApproval {
+    pub tool: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum Wait {
+    Question,
+    Approval(PendingApproval),
+}
+
+#[derive(Clone, Debug)]
+pub enum WaitReply {
+    Question(String),
+    Approval(bool),
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub permission_mode: PermissionMode,
     pub base_url: String,
     pub api_key: String,
     pub model: String,
@@ -72,6 +119,8 @@ pub struct Agent {
     pub completion_tokens: u64,
     #[serde(default)]
     pub pending_question: Option<String>,
+    #[serde(default)]
+    pub pending_approval: Option<PendingApproval>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -104,7 +153,7 @@ pub struct Runtime {
     pub config: Config,
     pub state_dir: PathBuf,
     pub events: Option<mpsc::Sender<(String, EngineEvent)>>,
-    pub asks: Mutex<HashMap<String, Option<String>>>,
+    pub asks: Mutex<HashMap<String, (Wait, Option<WaitReply>)>>,
     pub ask_condvar: Condvar,
     pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active: Mutex<HashSet<String>>,

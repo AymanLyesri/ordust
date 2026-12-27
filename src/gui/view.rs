@@ -139,6 +139,8 @@ impl GuiView {
         let value = value.to_string();
         let placeholder = if self.model.prompt_dir.is_some() {
             "Directory path…".into()
+        } else if self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some()) {
+            "y / n to approve…".into()
         } else if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.as_deref()) {
             format!("answer: {}", shorten(&question.replace(['\r', '\n'], " "), 60))
         } else {
@@ -210,6 +212,19 @@ impl GuiView {
                 self.model.status_line = status;
                 self.sync_input_state("", window, cx);
             }
+            Action::Approve { agent_id, allow } => {
+                let result = self.engine.approve(&agent_id, allow);
+                self.model.status_line = match &result {
+                    Ok(_) => if allow { "approved".into() } else { "denied by user".into() },
+                    Err(e) => e.clone(),
+                };
+                if result.is_ok() {
+                    self.model.input.clear();
+                    let state = self.engine.rt.state.lock().unwrap().clone();
+                    self.model.refresh_state(state);
+                }
+                self.sync_input_state("", window, cx);
+            }
             Action::Cancel { agent_id } => {
                 self.model.status_line = match self.engine.cancel(&agent_id) {
                     Ok(true) => "cancelled turn".into(),
@@ -249,6 +264,16 @@ impl GuiView {
             self.perform(Action::Quit, window, cx);
             return;
         }
+        let approving = self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some())
+            && self.model.prompt_dir.is_none()
+            && !input.control && !input.alt
+            && matches!(input.key.as_str(), "y" | "n");
+        if approving {
+            window.prevent_default();
+            let action = self.model.handle_key(input);
+            self.perform(action, window, cx);
+            return;
+        }
         let special = matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !self.model.in_input()
             && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x");
@@ -259,7 +284,7 @@ impl GuiView {
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
-            | Action::Cancel { .. } | Action::Remove { .. }) || action == Action::Quit {
+            | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }) || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }

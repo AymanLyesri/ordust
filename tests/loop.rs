@@ -161,7 +161,7 @@ fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
     let state = scratch_dir(&format!("loop-state-{}", CLI_SEQ.fetch_add(1, Ordering::Relaxed)));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
-        .env_remove("ORDUST_CONFIG")
+        .env("ORDUST_CONFIG", state.join("no-config.json"))
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")

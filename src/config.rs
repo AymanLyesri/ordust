@@ -1,6 +1,6 @@
 pub mod credential;
 
-use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
+use crate::{Config, PermissionMode, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
 use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,13 +11,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S) > config file > default"
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file, permission_mode)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
 pub struct CliOverrides {
+    pub permission_mode: Option<String>,
     pub model: Option<String>,
     pub system_prompt_file: Option<String>,
     pub context_cap: Option<usize>,
@@ -48,6 +49,7 @@ struct ConfigFile {
     state_dir: Option<String>,
     headers: Option<Value>,
     credential_file: Option<String>,
+    permission_mode: Option<String>,
 }
 
 fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -85,6 +87,11 @@ pub fn parse_args(
             "--max-retries" => overrides.max_retries = Some(parse_usize(inline, &mut args, &flag)?),
             "--retry-base-ms" => overrides.retry_base_ms = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--request-timeout-s" => overrides.request_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
+            "--permission-mode" => {
+                let raw = take_value(inline, &mut args, &flag)?;
+                PermissionMode::parse(&raw).map_err(|e| format!("invalid value for {}: {}", flag, e))?;
+                overrides.permission_mode = Some(raw);
+            }
             _ => return Err(format!("unknown argument: {}\n{}", flag, USAGE)),
         }
     }
@@ -175,8 +182,24 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         Some(p) => fs::read_to_string(&p).map_err(|e| format!("cannot read system prompt file {}: {}", p, e))?,
         None => String::new(),
     };
+    let cli_mode = match overrides.permission_mode.as_deref() {
+        Some(raw) => Some(PermissionMode::parse(raw)
+            .map_err(|e| format!("invalid value for --permission-mode: {}", e))?),
+        None => None,
+    };
+    let env_mode = match env_val("ORDUST_PERMISSION_MODE").as_deref() {
+        Some(raw) => Some(PermissionMode::parse(raw)
+            .map_err(|e| format!("invalid \"ORDUST_PERMISSION_MODE\" in environment: {}", e))?),
+        None => None,
+    };
+    let file_mode = match non_empty(file.permission_mode).as_deref() {
+        Some(raw) => Some(PermissionMode::parse(raw)
+            .map_err(|e| format!("invalid \"permission_mode\" in config file {}: {}", path, e))?),
+        None => None,
+    };
+    let permission_mode = cli_mode.or(env_mode).or(file_mode).unwrap_or_default();
     Ok(Resolved {
-        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)) },
+        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)) },
         state_dir,
     })
 }

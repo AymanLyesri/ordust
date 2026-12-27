@@ -26,6 +26,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, status: &str, created: u64)
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_approval: None,
     }
 }
 

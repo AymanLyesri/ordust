@@ -239,6 +239,7 @@ pub fn sandbox(name: &str) -> Sandbox {
 
 pub fn config(url: &str, cap: usize) -> Config {
     Config {
+        permission_mode: ordust::PermissionMode::Yolo,
         base_url: url.into(),
         api_key: "test-key".into(),
         model: "fake-model".into(),
@@ -276,6 +277,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_approval: None,
     }
 }
 
@@ -332,7 +334,7 @@ pub fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> (bool, String, Str
     let state = sandbox(&format!("cli-state-{}", SEQ.fetch_add(1, Ordering::Relaxed)));
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
-        .env_remove("ORDUST_CONFIG")
+        .env("ORDUST_CONFIG", state.root.join("no-config.json"))
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")

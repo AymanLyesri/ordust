@@ -125,6 +125,15 @@ impl super::GuiView {
                     .child(format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400))),
             );
         }
+        if let Some(approval) = self.model.selected_agent().and_then(|a| a.pending_approval.clone()) {
+            body = body.child(
+                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                    .text_sm().whitespace_normal().font_family(mono.clone())
+                    .text_color(color(WORKING))
+                    .child(format!("Approve {} {}? y/n", approval.tool,
+                        shorten(&approval.summary.replace(['\r', '\n'], " "), 300))),
+            );
+        }
         if lines.is_empty() {
             body = body.child(
                 div().text_color(color(MUTED)).text_sm().font_family(mono.clone())

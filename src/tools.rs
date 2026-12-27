@@ -3,20 +3,61 @@ mod search;
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 use crate::state::{new_agent, save_state, set_blocked};
-use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, Runtime, StderrWriter};
+use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
 use crate::{MAX_BASH_OUTPUT, MAX_CHILDREN, MAX_DEPTH, MAX_READ_OUTPUT};
 use crate::engine::run_agent;
 
 fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
     let p = Path::new(path);
     if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
+}
+
+fn canonical_or_normalized(path: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(path) {
+        return c;
+    }
+    if let Some(parent) = path.parent() {
+        if let Ok(c) = fs::canonicalize(parent) {
+            if let Some(name) = path.file_name() {
+                return c.join(name);
+            }
+            return c;
+        }
+    }
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::ParentDir => { out.pop(); }
+            Component::CurDir => {}
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+fn inside_cwd(path: &Path, cwd: &Path) -> bool {
+    canonical_or_normalized(path).starts_with(canonical_or_normalized(cwd))
+}
+
+pub(crate) fn needs_approval(name: &str, args: &Value, cwd: &Path, mode: PermissionMode) -> bool {
+    match mode {
+        PermissionMode::Yolo => false,
+        PermissionMode::Strict => !matches!(name, "read" | "grep" | "glob"),
+        PermissionMode::Auto => match name {
+            "read" | "grep" | "glob" | "write" | "edit" => match args["path"].as_str() {
+                Some(raw) if !raw.trim().is_empty() => !inside_cwd(&resolve_path(raw, cwd), cwd),
+                _ => false,
+            },
+            _ => true,
+        },
+    }
 }
 
 pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool) -> String {
@@ -100,7 +141,7 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &Atomi
         return "error: no interactive user (headless)".into();
     }
     let mut asks = rt.asks.lock().unwrap();
-    asks.insert(ctx.id.clone(), None);
+    asks.insert(ctx.id.clone(), (Wait::Question, None));
     set_blocked(rt, &ctx.id, &question);
     if let Some(tx) = &rt.events {
         let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
@@ -110,7 +151,7 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &Atomi
             asks.remove(&ctx.id);
             return crate::CANCELLED.into();
         }
-        if let Some(reply) = asks.get_mut(&ctx.id).and_then(|r| r.take()) {
+        if let Some(WaitReply::Question(reply)) = asks.get(&ctx.id).and_then(|(_, d)| d.clone()) {
             asks.remove(&ctx.id);
             return reply;
         }

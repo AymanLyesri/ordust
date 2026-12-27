@@ -141,6 +141,7 @@ fn sandbox(name: &str) -> Sandbox {
 
 fn config(url: &str) -> Config {
     Config {
+        permission_mode: ordust::PermissionMode::Yolo,
         base_url: url.to_string(),
         api_key: "test-key".into(),
         model: "fake-model".into(),
@@ -168,6 +169,7 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_approval: None,
     }
 }
 

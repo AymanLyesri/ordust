@@ -22,4 +22,4 @@ pub use config::credential::Credential;
 pub use engine::{create_workspace, load_session_history, run_agent_turn, run_loop, run_root, Engine};
 pub use gui::{gui_main, GuiState};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
-pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, Runtime, State, StderrWriter, ToolCall, Workspace};
+pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, State, StderrWriter, ToolCall, Wait, WaitReply, Workspace};
