@@ -1,8 +1,6 @@
 use super::Action;
 use std::path::PathBuf;
 
-pub const HELP: &str = "Shift+Enter newline | Up/Down prompt history | @file/@agent mentions | drop folder adds workspace | Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions (type / search, d delete, r rename, e export) | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | n spawn child | S stop subtree | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
-
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
 pub const ROW_HEIGHT: f32 = 30.0;

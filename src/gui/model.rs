@@ -1,9 +1,11 @@
 mod click;
+pub mod command_palette;
 mod controls;
 mod display;
 mod events;
 mod input;
 mod input_history;
+pub mod keymap;
 mod keys;
 mod layout;
 mod mention;
@@ -27,6 +29,8 @@ pub use super::notify::{notification_target, send_notification, Notification, No
 pub use queue::format_queue_detail;
 pub use title::window_title;
 pub use click::{ClickTarget, Focus};
+pub use command_palette::{PaletteCommand, PALETTE_COMMANDS, PALETTE_ROW_HEIGHT, PALETTE_WIDTH, HELP_WIDTH, HELP_ROW_HEIGHT};
+pub use keymap::{bindings_for, help_text, sidebar_keys, KeyBinding, HELP, KEYMAP, SECTIONS};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
@@ -39,7 +43,7 @@ pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use mention::{collect_mention_files, MentionItem, MENTION_LIMIT, MENTION_ROW_HEIGHT};
 pub use input_history::PROMPT_HISTORY_LIMIT;
 pub use sessions::session_metadata;
-pub use layout::{HELP, LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, ARROW_WIDTH, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
+pub use layout::{LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, ARROW_WIDTH, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
@@ -144,6 +148,11 @@ pub struct GuiState {
     pub mention_open: bool,
     pub mention_selected: usize,
     pub mention_files: Vec<String>,
+    pub palette_open: bool,
+    pub palette_query: String,
+    pub palette_selected: usize,
+    pub help_open: bool,
+    pub help_scroll: usize,
     state_dir: PathBuf,
 }
 
@@ -226,6 +235,11 @@ impl GuiState {
             mention_open: false,
             mention_selected: 0,
             mention_files: Vec::new(),
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selected: 0,
+            help_open: false,
+            help_scroll: 0,
             state_dir: state_dir.to_path_buf(),
         }
     }

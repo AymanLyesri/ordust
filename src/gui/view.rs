@@ -1,17 +1,17 @@
 mod actions;
+mod input;
 mod render;
 
 use super::model::{
-    hit_test_slash, notification_target, send_notification, shorten, wheel_scroll_lines,
-    Action, Focus, GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
-    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
+    notification_target, send_notification, shorten, sidebar_keys, Action, Focus,
+    GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
+    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH,
 };
 use super::theme::Theme;
 use crate::{Config, Engine, EngineEvent, State};
 use gpui::{
-    point, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle,
-    Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
-    ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
+    point, prelude::*, px, App, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use std::path::PathBuf;
@@ -28,6 +28,7 @@ pub struct GuiView {
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
     transcript_scroll: ScrollHandle,
+    help_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
     sidebar_scroll_restored: bool,
     geometry: LayoutGeometry,
@@ -103,6 +104,7 @@ impl GuiView {
             focus_handle: cx.focus_handle(),
             input_state,
             transcript_scroll: ScrollHandle::new(),
+            help_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_scroll_restored: false,
             geometry: LayoutGeometry {
@@ -249,7 +251,7 @@ impl GuiView {
     }
 
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.in_input() {
+        if self.model.in_input() && !self.model.palette_open && !self.model.help_open {
             let input = self.input_state.clone();
             input.update(cx, |state, cx| state.focus(window, cx));
         } else {
@@ -268,6 +270,13 @@ impl GuiView {
         self.transcript_scroll.set_offset(point(px(0.0), y));
     }
 
+    fn apply_help_scroll(&self) {
+        let max_y = self.help_scroll.max_offset().y;
+        let lines = self.model.help_scroll as f32 * crate::gui::model::HELP_ROW_HEIGHT;
+        let y = (-px(lines)).max(-max_y).min(px(0.0));
+        self.help_scroll.set_offset(point(px(0.0), y));
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let input = KeyInput {
@@ -276,6 +285,12 @@ impl GuiView {
             alt: k.modifiers.alt,
             shift: k.modifiers.shift,
         };
+        if self.model.palette_open || self.model.help_open {
+            window.prevent_default();
+            let action = self.model.handle_key(input);
+            self.perform(action, window, cx);
+            return;
+        }
         if input.control && !input.alt && input.key == "c" {
             window.prevent_default();
             self.perform(Action::Copy, window, cx);
@@ -304,6 +319,7 @@ impl GuiView {
             return;
         }
         let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
+            || self.model.palette_open || self.model.help_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
             || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some()
@@ -319,11 +335,11 @@ impl GuiView {
             || (mention && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
             || history_nav
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
-            || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "=" | "+" | "-" | "0"))
+            || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "k" | "=" | "+" | "-" | "0"))
             || (self.model.model_picker_open && !input.control && !input.alt)
-            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
+            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown" | "f1" | "?");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "n" | "S" | "/");
+            && sidebar_keys().contains(&input.key.as_str());
         if !special && !sidebar_key {
             return;
         }
@@ -349,149 +365,5 @@ impl GuiView {
             self.apply_scroll_offset();
         }
         self.perform(action, window, cx);
-    }
-
-    fn transcript_y(&self, y: f32) -> f32 {
-        y - (CARD_MARGIN + 12.0)
-    }
-
-    fn transcript_viewport_lines(&self, window: &Window) -> usize {
-        let available = window.bounds().size.height.as_f32()
-            - CARD_MARGIN * 2.0 - self.model.input_row_height() - STATUS_HEIGHT - 40.0;
-        ((available / TRANSCRIPT_LINE_HEIGHT).ceil() as usize).max(1)
-    }
-
-    fn visible_line_at(&self, y: f32, window: &Window) -> Option<usize> {
-        self.model.visible_line_at_y(
-            self.transcript_y(y),
-            TRANSCRIPT_LINE_HEIGHT,
-            self.transcript_viewport_lines(window),
-        )
-    }
-
-    fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left {
-            self.dragging = true;
-            self.transcript_click = true;
-            if let Some(line) = self.visible_line_at(event.position.y.as_f32(), window) {
-                self.model.start_selection(line);
-                cx.notify();
-            }
-        }
-        cx.stop_propagation();
-    }
-
-    fn on_transcript_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dragging && event.dragging() {
-            if let Some(line) = self.visible_line_at(event.position.y.as_f32(), window) {
-                self.model.extend_selection(line);
-                cx.notify();
-            }
-        }
-    }
-
-    fn on_transcript_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.dragging = false;
-        cx.stop_propagation();
-    }
-
-    pub(super) fn swallow_mouse_down(&mut self, _event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-    }
-
-    fn on_drop_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = self.model.drop_paths(paths.paths());
-        if actions.is_empty() {
-            self.sync_input_state(&self.model.input, window, cx);
-            cx.notify();
-            return;
-        }
-        for action in actions {
-            self.perform(action, window, cx);
-        }
-    }
-
-    pub(super) fn sync_sidebar_scroll(&mut self) {
-        if !self.sidebar_scroll_restored {
-            let y = self.model.sidebar_scroll;
-            self.sidebar_scroll.set_offset(point(px(0.0), px(-y)));
-            self.sidebar_scroll_restored = true;
-            return;
-        }
-        let y = -self.sidebar_scroll.offset().y.as_f32();
-        let previous = self.model.sidebar_scroll;
-        self.model.set_sidebar_scroll(y);
-        if (self.model.sidebar_scroll - previous).abs() > 0.01 {
-            self.persist_ui();
-        }
-    }
-
-    fn on_separator_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left {
-            self.resizing_sidebar = Some(self.model.sidebar_width - event.position.x.as_f32());
-            self.separator_click = true;
-        }
-        cx.stop_propagation();
-    }
-
-    fn on_root_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(offset) = self.resizing_sidebar {
-            if event.dragging() {
-                let width = self.model.set_sidebar_width(event.position.x.as_f32() - offset);
-                self.geometry.sidebar_width = width;
-                cx.notify();
-            }
-        }
-    }
-
-    fn on_root_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.resizing_sidebar.take().is_some() {
-            self.perform(Action::SaveUi, _window, cx);
-        }
-    }
-
-    fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.transcript_click {
-            self.transcript_click = false;
-            return;
-        }
-        if self.separator_click {
-            self.separator_click = false;
-            return;
-        }
-        let pos = event.position();
-        if let Some(row) = self.model.mention_row_at(pos.x.as_f32(), pos.y.as_f32(), &self.geometry) {
-            let action = self.model.click_mention(row);
-            self.perform(action, window, cx);
-            return;
-        }
-        let slash_count = if self.model.slash_popover_visible() {
-            self.model.slash_items().len()
-        } else {
-            0
-        };
-        let target = hit_test_slash(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows, slash_count);
-        if self.model.model_picker_open {
-            self.model.close_model_picker();
-            if matches!(target, crate::gui::model::ClickTarget::Content | crate::gui::model::ClickTarget::None) {
-                cx.notify();
-                return;
-            }
-        }
-        let action = self.model.click_target(target);
-        self.perform(action, window, cx);
-    }
-
-    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let dy = match event.delta {
-            ScrollDelta::Pixels(p) => p.y.as_f32(),
-            ScrollDelta::Lines(p) => p.y * 20.0,
-        };
-        let lines = wheel_scroll_lines(dy);
-        if lines != 0 {
-            self.model.scroll_transcript(lines);
-            self.apply_scroll_offset();
-            cx.notify();
-        }
     }
 }

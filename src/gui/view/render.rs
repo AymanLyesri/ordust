@@ -1,3 +1,4 @@
+mod overlays;
 mod sidebar;
 mod transcript;
 
@@ -57,6 +58,7 @@ impl Render for GuiView {
         };
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_row()
             .overflow_hidden()
@@ -155,7 +157,7 @@ impl Render for GuiView {
                                     .gap_3()
                                     .px(px(SPACE_LG))
                                     .border_t_1()
-                                    .border_color(c.border)
+                                    .border_color(if self.model.in_input() { c.accent } else { c.border })
                                     .bg(c.card_bg)
                                     .child(div().flex_shrink_0().font_family(mono.clone()).text_base()
                                         .text_color(if self.model.in_input() { c.accent } else { c.muted })
@@ -192,5 +194,12 @@ impl Render for GuiView {
                             .child(div().min_w(px(0.0)).flex_shrink_1().overflow_hidden().truncate().child(status_right)),
                     ),
             )
+            .child(if self.model.palette_open {
+                self.render_command_palette(cx).into_any_element()
+            } else if self.model.help_open {
+                self.render_help_overlay(cx).into_any_element()
+            } else {
+                div().into_any_element()
+            })
     }
 }

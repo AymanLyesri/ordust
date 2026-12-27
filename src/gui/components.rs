@@ -12,9 +12,9 @@ pub enum ButtonKind {
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, c: &Colors) -> Stateful<Div> {
     let label: SharedString = label.into();
     let (bg, hover, fg) = match kind {
-        ButtonKind::Primary => (Some(c.primary_bg), c.primary_hover, c.on_color),
-        ButtonKind::Secondary => (Some(c.tool_bg), c.selected, c.button_fg),
-        ButtonKind::Danger => (Some(c.danger_bg), c.danger_hover, c.on_color),
+        ButtonKind::Primary => (Some(c.primary_bg), c.primary_hover, c.button_fg),
+        ButtonKind::Secondary => (Some(c.tool_bg), c.selected, c.fg),
+        ButtonKind::Danger => (Some(c.danger_bg), c.danger_hover, c.button_fg),
         ButtonKind::Ghost => (None, c.selected, c.muted),
     };
     let mut el = div()
