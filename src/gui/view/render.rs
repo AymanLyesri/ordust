@@ -4,12 +4,27 @@ use super::{
     SIDEBAR_WIDTH, STATUS_HEIGHT, TOOL_BG, USER_BG, WORKING,
 };
 use crate::gui::model::{
-    compact_path, format_tree_row_at, shorten, status_bar_parts, status_glyph_at, tree_detail_line,
-    verify_badge, Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
-    TRANSCRIPT_LINE_HEIGHT, WORKSPACE_REMOVE_WIDTH,
+    compact_path, format_tree_row_at, is_markdown_line, shorten, soft_break_long_tokens,
+    status_bar_parts, status_glyph_at, tree_detail_line, verify_badge, Action, AGENT_ROW_HEIGHT,
+    LayoutGeometry, TranscriptKind, TreeRow, TRANSCRIPT_LINE_HEIGHT, SOFT_BREAK_CAP,
+    WORKSPACE_REMOVE_WIDTH,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
-use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
+use gpui_component::{
+    input::Input,
+    scroll::{ScrollableElement, Scrollbar},
+    text::TextView,
+    ActiveTheme, StyledExt as _,
+};
+
+fn markdown_id(text: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in text.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("ordust-md-{:016x}", hash)
+}
 
 impl super::GuiView {
     fn workspace_dot_color(&self, ws_id: &str) -> gpui::Hsla {
@@ -139,33 +154,33 @@ impl super::GuiView {
         let viewport = self.transcript_viewport_lines(window);
         let total = self.model.transcript_len();
         let (start, lines) = self.model.transcript_window(viewport);
-        let mut body = div().flex().flex_col().px_4().py_3().gap_2();
+        let mut body = div().w_full().min_w(px(0.0)).flex().flex_col().px_4().py_3().gap_2();
         if start > 0 {
             body = body.child(div().h(px(start as f32 * TRANSCRIPT_LINE_HEIGHT)).flex_shrink_0());
         }
         if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.clone()) {
             body = body.child(
-                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                div().w_full().min_w(px(0.0)).overflow_hidden().px_3().py_1().rounded_md().bg(color(TOOL_BG))
                     .text_sm().whitespace_normal().font_family(mono.clone())
                     .text_color(color(WORKING))
-                    .child(format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400))),
+                    .child(soft_break_long_tokens(&format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400)), SOFT_BREAK_CAP)),
             );
         }
         if let Some(prompt) = self.model.workspace_remove_prompt() {
             body = body.child(
-                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                div().w_full().min_w(px(0.0)).overflow_hidden().px_3().py_1().rounded_md().bg(color(TOOL_BG))
                     .text_sm().whitespace_normal().font_family(mono.clone())
                     .text_color(color(WORKING))
-                    .child(prompt),
+                    .child(soft_break_long_tokens(&prompt, SOFT_BREAK_CAP)),
             );
         }
         if let Some(approval) = self.model.selected_agent().and_then(|a| a.pending_approval.clone()) {
             body = body.child(
-                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                div().w_full().min_w(px(0.0)).overflow_hidden().px_3().py_1().rounded_md().bg(color(TOOL_BG))
                     .text_sm().whitespace_normal().font_family(mono.clone())
                     .text_color(color(WORKING))
-                    .child(format!("Approve {} {}? y/n", approval.tool,
-                        shorten(&approval.summary.replace(['\r', '\n'], " "), 300))),
+                    .child(soft_break_long_tokens(&format!("Approve {} {}? y/n", approval.tool,
+                        shorten(&approval.summary.replace(['\r', '\n'], " "), 300)), SOFT_BREAK_CAP)),
             );
         }
         if lines.is_empty() {
@@ -187,8 +202,19 @@ impl super::GuiView {
                 TranscriptKind::Notice => ("notice ", color(MUTED), Some(color(TOOL_BG))),
                 TranscriptKind::Error => ("error ", color(ERROR), Some(color(TOOL_BG))),
             };
-            let mut item = div().text_sm().whitespace_normal().font_family(mono.clone())
-                .text_color(text_color).child(format!("{}{}", prefix, line.text));
+            let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm();
+            if is_markdown_line(line.kind) {
+                item = item.child(
+                    TextView::markdown(markdown_id(&line.text), line.text.clone())
+                        .selectable(false)
+                        .w_full()
+                        .min_w(px(0.0)),
+                );
+            } else {
+                item = item.font_family(mono.clone()).text_color(text_color)
+                    .whitespace_normal()
+                    .child(soft_break_long_tokens(&format!("{}{}", prefix, line.text), SOFT_BREAK_CAP));
+            }
             let selected = selection.is_some_and(|(a, b)| index >= a && index <= b);
             let matched = matches.contains(&index);
             if selected {
@@ -209,6 +235,8 @@ impl super::GuiView {
         div()
             .flex_1()
             .min_h(px(0.0))
+            .min_w(px(0.0))
+            .w_full()
             .relative()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(super::GuiView::on_transcript_mouse_down))
@@ -217,7 +245,9 @@ impl super::GuiView {
             .child(
                 div()
                     .size_full()
+                    .min_w(px(0.0))
                     .id("transcript-scroll")
+                    .overflow_x_hidden()
                     .overflow_y_scroll()
                     .track_scroll(&self.transcript_scroll)
                     .on_scroll(cx.listener(super::GuiView::on_scroll))
@@ -229,23 +259,26 @@ impl super::GuiView {
     fn render_search_bar(&self) -> gpui::Div {
         div()
             .h(px(28.0))
+            .w_full()
+            .min_w(px(0.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()
             .px_4()
+            .overflow_hidden()
             .border_t_1()
             .border_color(color(BORDER))
             .bg(color(TOOL_BG))
             .text_xs()
             .text_color(color(WORKING))
-            .child(format!("search: {}", self.model.search_query))
-            .child(format!("[{}]", self.model.search_status()))
-            .child("Enter/n next · Shift+Enter/p prev · Esc close")
+            .child(div().flex_1().min_w(px(0.0)).truncate()
+                .child(format!("search: {} [{}]", shorten(&self.model.search_query, 120), self.model.search_status())))
+            .child(div().flex_shrink_0().child("Enter/n next · Shift+Enter/p prev · Esc close"))
     }
 
     fn render_history_overlay(&self) -> impl IntoElement {
-        let mut col = div().flex().flex_col().px_4().py_3().gap_2();
+        let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().px_4().py_3().gap_2();
         let name = self.model.selected_agent().map(|a| a.name.clone()).unwrap_or_default();
         col = col.child(
             div().text_xs().text_color(color(WORKING))
@@ -254,8 +287,8 @@ impl super::GuiView {
         for (i, session) in self.model.history_sessions.iter().enumerate() {
             let bg = if i == self.model.history_selected { color(SELECTED) } else { color(TOOL_BG) };
             col = col.child(
-                div().px_3().py_2().rounded_md().bg(bg)
-                    .text_sm().text_color(color(FG))
+                div().w_full().min_w(px(0.0)).px_3().py_2().rounded_md().bg(bg)
+                    .truncate().text_sm().text_color(color(FG))
                     .child(format!("{}{}  {} msgs  {}",
                         if i == self.model.history_selected { "▸ " } else { "  " },
                         session.name, session.messages, session.preview)),
@@ -309,6 +342,7 @@ impl Render for super::GuiView {
             .size_full()
             .flex()
             .flex_row()
+            .overflow_hidden()
             .bg(color(BG))
             .text_color(color(FG))
             .track_focus(&self.focus_handle)
@@ -320,16 +354,20 @@ impl Render for super::GuiView {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .h_full()
                     .flex()
                     .flex_col()
+                    .overflow_hidden()
                     .child(
                         div()
                             .flex_1()
                             .min_h(px(0.0))
+                            .min_w(px(0.0))
                             .mx(px(CARD_MARGIN))
                             .mt(px(CARD_MARGIN))
                             .rounded_lg()
+                            .overflow_hidden()
                             .border_1()
                             .border_color(color(BORDER))
                             .bg(color(CARD_BG))
@@ -338,6 +376,9 @@ impl Render for super::GuiView {
                             .child({
                                 let mut header_row = div()
                                     .h(px(CARD_HEADER_HEIGHT))
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
@@ -350,10 +391,10 @@ impl Render for super::GuiView {
                                 if cancellable {
                                     header_row = header_row.child(
                                         div().px_2().py_0p5().rounded_md().bg(color(ERROR))
-                                            .text_color(color(BG)).mr_2().child("■ Stop"),
+                                            .text_color(color(BG)).mr_2().flex_shrink_0().child("■ Stop"),
                                     );
                                 }
-                                header_row.child(header)
+                                header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)))
                             })
                             .child(if self.model.history_open {
                                 self.render_history_overlay().into_any_element()
@@ -368,6 +409,9 @@ impl Render for super::GuiView {
                             .child(
                                 div()
                                     .h(px(INPUT_HEIGHT))
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
@@ -376,7 +420,7 @@ impl Render for super::GuiView {
                                     .border_t_1()
                                     .border_color(color(BORDER))
                                     .bg(color(CARD_BG))
-                                    .child(div().font_family(mono.clone()).text_base()
+                                    .child(div().flex_shrink_0().font_family(mono.clone()).text_base()
                                         .text_color(if self.model.in_input() { color(ACCENT) } else { color(MUTED) })
                                         .child(prompt_prefix))
                                     .child(
@@ -384,6 +428,7 @@ impl Render for super::GuiView {
                                             .bordered(false)
                                             .appearance(false)
                                             .flex_1()
+                                            .min_w(px(0.0))
                                             .h(px(30.0)),
                                     ),
                             ),
@@ -391,6 +436,9 @@ impl Render for super::GuiView {
                     .child(
                         div()
                             .h(px(STATUS_HEIGHT))
+                            .w_full()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -401,9 +449,9 @@ impl Render for super::GuiView {
                             .font_family(mono)
                             .text_xs()
                             .text_color(color(MUTED))
-                            .child(status_left)
-                            .child(div().text_color(status_bar_color).child(status_bar))
-                            .child(status_right),
+                            .child(div().flex_1().min_w(px(0.0)).truncate().child(status_left))
+                            .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar))
+                            .child(div().min_w(px(0.0)).truncate().child(status_right)),
                     ),
             )
     }

@@ -112,7 +112,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
     let model = view.effective_model();
-    let left = format!("{}  |  {}  |  ctx {}/{} ", model, status_cell, tokens, cap);
+    let left = format!("{}  |  {}  |  ctx {}/{} ", shorten(model, 40), status_cell, tokens, cap);
     let mut right = format!("  |  ↑{} ↓{}  |  {} queued  |  {}", prompt, completion, queued, cwd);
     if let Some(cost) = estimate_cost(view.pricing.get(model), prompt, completion) {
         right.push_str(&format!("  |  ${:.4}", cost));

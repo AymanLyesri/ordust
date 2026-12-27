@@ -1,4 +1,5 @@
 mod click;
+mod display;
 mod events;
 mod input;
 mod keys;
@@ -13,6 +14,7 @@ mod virtual_window;
 mod workspaces;
 
 pub use super::notify::{send_notification, Notification, NotificationTracker};
+pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
