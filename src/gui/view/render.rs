@@ -5,7 +5,7 @@ use super::{
 };
 use crate::gui::model::{
     compact_path, format_tree_row, shorten, status_bar_parts, status_glyph, tree_detail_line,
-    AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
+    Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
@@ -125,6 +125,14 @@ impl super::GuiView {
                     .child(format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400))),
             );
         }
+        if let Some(prompt) = self.model.workspace_remove_prompt() {
+            body = body.child(
+                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                    .text_sm().whitespace_normal().font_family(mono.clone())
+                    .text_color(color(WORKING))
+                    .child(prompt),
+            );
+        }
         if let Some(approval) = self.model.selected_agent().and_then(|a| a.pending_approval.clone()) {
             body = body.child(
                 div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
@@ -229,6 +237,12 @@ impl super::GuiView {
 impl Render for super::GuiView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_window_title("ordust");
+        if !self.pending_picks.is_empty() {
+            let picks = std::mem::take(&mut self.pending_picks);
+            for path in picks {
+                self.perform(Action::NewWorkspace { path }, window, cx);
+            }
+        }
         let height = window.bounds().size.height.as_f32();
         self.geometry = LayoutGeometry {
             sidebar_width: SIDEBAR_WIDTH,

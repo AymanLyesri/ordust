@@ -251,6 +251,8 @@ pub fn config(url: &str, cap: usize) -> Config {
         retry_base_ms: 10,
         request_timeout_s: 30,
         credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        worktree_root: PathBuf::from("/tmp/ordust-scratch/worktrees"),
+        editor_cmd: None,
     }
 }
 

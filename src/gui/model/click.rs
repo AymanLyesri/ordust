@@ -1,5 +1,4 @@
 use super::{Action, ClickTarget, Focus, GuiState, TreeRow};
-use std::env;
 
 pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
     if target != ClickTarget::None {
@@ -44,11 +43,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
                 Action::Redraw
             }
         }
-        ClickTarget::NewWorkspaceButton => {
-            let cwd = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-            view.start_new_workspace(&cwd);
-            Action::Redraw
-        }
+        ClickTarget::NewWorkspaceButton => Action::PickFolder,
         ClickTarget::Input => {
             view.focus = Focus::Input;
             Action::Redraw

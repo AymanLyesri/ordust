@@ -176,7 +176,9 @@ fn hit_test_and_click_follows_collapsed_rows_and_arrow_zone() {
     assert!(view.in_input());
     assert_eq!(view.click_target(ClickTarget::Content), ordust::gui::model::Action::Redraw);
     assert!(!view.in_input());
-    assert_eq!(view.click_target(ClickTarget::NewWorkspaceButton), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.click_target(ClickTarget::NewWorkspaceButton), ordust::gui::model::Action::PickFolder);
+    assert!(!view.in_input());
+    view.start_new_workspace(&std::env::current_dir().unwrap());
     assert!(view.in_input());
     assert_eq!(view.prompt_dir.as_deref(), Some(std::env::current_dir().unwrap().display().to_string().as_str()));
 }

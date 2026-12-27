@@ -4,9 +4,11 @@ mod compact;
 mod http;
 mod prompt;
 mod sessions;
+mod workspaces;
 
 pub use api::Engine;
 pub use compact::{calibrate_ratio, compact_history, estimate_tokens, message_tokens_with_ratio};
+pub use workspaces::{create_worktree_workspace, open_workspace_editor, remove_workspace, rename_workspace};
 use approval::{check_approval, Approval};
 use http::request;
 use std::collections::{HashMap, HashSet};

@@ -6,6 +6,7 @@ mod selection;
 mod sessions;
 mod tree;
 mod transcript;
+mod workspaces;
 
 pub use search::matching_lines;
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, TreeRow, MAX_TREE_TEXT};
@@ -16,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | + pick folder | m rename workspace | X remove workspace | g worktree | o open editor | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -83,6 +84,11 @@ pub enum Action {
     UseSession { agent_id: String, file: String },
     Rename { agent_id: String, name: String },
     Export { agent_id: String },
+    PickFolder,
+    RenameWorkspace { workspace_id: String, name: String },
+    RemoveWorkspace { workspace_id: String },
+    WorktreeWorkspace { repo: String, branch: String },
+    OpenEditor { workspace_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +124,9 @@ pub struct GuiState {
     pub history_sessions: Vec<SessionInfo>,
     pub history_selected: usize,
     pub prompt_rename: Option<String>,
+    pub prompt_ws_rename: Option<String>,
+    pub confirm_workspace_remove: Option<String>,
+    pub prompt_worktree: bool,
     state_dir: PathBuf,
 }
 
@@ -158,6 +167,9 @@ impl GuiState {
             history_sessions: Vec::new(),
             history_selected: 0,
             prompt_rename: None,
+            prompt_ws_rename: None,
+            confirm_workspace_remove: None,
+            prompt_worktree: false,
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -307,6 +319,9 @@ impl GuiState {
         self.prompt_dir = None;
         self.prompt_workspace = None;
         self.prompt_rename = None;
+        self.prompt_ws_rename = None;
+        self.confirm_workspace_remove = None;
+        self.prompt_worktree = false;
         self.input.clear();
         self.status_line.clear();
         self.focus = Focus::Sidebar;

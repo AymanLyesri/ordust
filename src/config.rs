@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
     "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file, permission_mode)\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
@@ -50,6 +50,8 @@ struct ConfigFile {
     headers: Option<Value>,
     credential_file: Option<String>,
     permission_mode: Option<String>,
+    worktree_root: Option<String>,
+    editor_cmd: Option<String>,
 }
 
 fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -198,8 +200,12 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         None => None,
     };
     let permission_mode = cli_mode.or(env_mode).or(file_mode).unwrap_or_default();
+    let worktree_root = non_empty(file.worktree_root)
+        .map(|raw| expand_tilde(&raw, &home))
+        .unwrap_or_else(|| home.join(".worktrees"));
+    let editor_cmd = non_empty(file.editor_cmd);
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)) },
+        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd },
         state_dir,
     })
 }

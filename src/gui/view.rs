@@ -1,12 +1,13 @@
+mod actions;
 mod render;
 
 use super::model::{
     hit_test, shorten, Action, Focus, GuiState, KeyInput, LayoutGeometry, ARROW_WIDTH, HEADER_HEIGHT,
     INPUT_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT,
 };
-use crate::{create_workspace, Config, Engine, EngineEvent, State};
+use crate::{Config, Engine, EngineEvent, State};
 use gpui::{
-    point, prelude::*, px, rgb, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    point, prelude::*, px, rgb, App, ClickEvent, Context, Entity, FocusHandle,
     Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
     ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
 };
@@ -52,9 +53,11 @@ pub struct GuiView {
     input_state: Entity<InputState>,
     transcript_scroll: ScrollHandle,
     geometry: LayoutGeometry,
-    state_dir: PathBuf,
     dragging: bool,
     transcript_click: bool,
+    picker_tx: mpsc::Sender<PathBuf>,
+    picker_rx: Arc<Mutex<mpsc::Receiver<PathBuf>>>,
+    pending_picks: Vec<PathBuf>,
     _input_subscription: Subscription,
 }
 
@@ -89,6 +92,8 @@ impl GuiView {
                 _ => {}
             }
         });
+        let (picker_tx, picker_rx) = mpsc::channel();
+        let picker_rx = Arc::new(Mutex::new(picker_rx));
         let view = Self {
             model: GuiState::with_model(state, state_dir, &config.model, config.context_cap),
             engine,
@@ -105,12 +110,15 @@ impl GuiView {
                 input_top: 0.0,
                 footer_top: 0.0,
             },
-            state_dir: state_dir.clone(),
             dragging: false,
             transcript_click: false,
+            picker_tx,
+            picker_rx,
+            pending_picks: Vec::new(),
             _input_subscription: input_subscription,
         };
         let rx = Arc::clone(&view.rx);
+        let picker_rx = Arc::clone(&view.picker_rx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
@@ -118,10 +126,23 @@ impl GuiView {
                     let guard = rx.lock().unwrap();
                     guard.try_iter().collect()
                 };
-                if pending.is_empty() {
+                let picked: Vec<_> = {
+                    let guard = picker_rx.lock().unwrap();
+                    guard.try_iter().collect()
+                };
+                if pending.is_empty() && picked.is_empty() {
                     continue;
                 }
-                if this.update(cx, |view, cx| view.drain_events(pending, cx)).is_err() {
+                let update = this.update(cx, |view, cx| {
+                    if !pending.is_empty() {
+                        view.drain_events(pending, cx);
+                    }
+                    if !picked.is_empty() {
+                        view.pending_picks.extend(picked);
+                        cx.notify();
+                    }
+                });
+                if update.is_err() {
                     break;
                 }
             }
@@ -149,7 +170,13 @@ impl GuiView {
     fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
-        let placeholder = if self.model.prompt_workspace.is_some() {
+        let placeholder = if self.model.confirm_workspace_remove.is_some() {
+            self.model.workspace_remove_prompt().unwrap_or_default()
+        } else if self.model.prompt_ws_rename.is_some() {
+            "Rename workspace…".into()
+        } else if self.model.prompt_worktree {
+            "<repo-path> <branch>…".into()
+        } else if self.model.prompt_workspace.is_some() {
             "workspace system prompt (empty clears)…".into()
         } else if self.model.prompt_dir.is_some() {
             "Directory path…".into()
@@ -190,169 +217,6 @@ impl GuiView {
         self.transcript_scroll.set_offset(point(px(0.0), y));
     }
 
-    fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        match action {
-            Action::None | Action::Redraw => {}
-            Action::Quit => cx.quit(),
-            Action::Submit { agent_id, prompt } => {
-                let status = match self.engine.submit(&agent_id, &prompt) {
-                    Ok(true) => format!("submitted to {}", self.model.state.agents.iter()
-                        .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
-                    Ok(false) => "prompt queued until current turn ends".into(),
-                    Err(e) => e,
-                };
-                self.model.status_line = status;
-                self.sync_input_state("", window, cx);
-            }
-            Action::Reply { agent_id, text } => {
-                let status = match self.engine.reply(&agent_id, &text) {
-                    Ok(_) => format!("replied to {}", self.model.state.agents.iter()
-                        .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
-                    Err(e) => e,
-                };
-                self.model.status_line = status;
-                self.sync_input_state("", window, cx);
-            }
-            Action::NewWorkspace { path } => {
-                let mut state = self.engine.rt.state.lock().unwrap();
-                let status = match create_workspace(&self.state_dir, &mut state, &path) {
-                    Ok(agent) => {
-                        let name = agent.name.clone();
-                        let id = agent.id.clone();
-                        self.model.refresh_state(state.clone());
-                        self.model.collapsed.remove(&agent.workspace);
-                        self.model.rebuild_rows();
-                        self.model.select_agent(&id);
-                        format!("created workspace {}", name)
-                    }
-                    Err(e) => e,
-                };
-                self.model.status_line = status;
-                self.sync_input_state("", window, cx);
-            }
-            Action::Approve { agent_id, allow } => {
-                let result = self.engine.approve(&agent_id, allow);
-                self.model.status_line = match &result {
-                    Ok(_) => if allow { "approved".into() } else { "denied by user".into() },
-                    Err(e) => e.clone(),
-                };
-                if result.is_ok() {
-                    self.model.input.clear();
-                    let state = self.engine.rt.state.lock().unwrap().clone();
-                    self.model.refresh_state(state);
-                }
-                self.sync_input_state("", window, cx);
-            }
-            Action::SetWorkspacePrompt { workspace_id, prompt } => {
-                self.model.set_workspace_prompt(&workspace_id, &prompt);
-                self.model.status_line = if prompt.trim().is_empty() {
-                    "cleared workspace system prompt".into()
-                } else {
-                    "updated workspace system prompt".into()
-                };
-                self.sync_input_state("", window, cx);
-            }
-            Action::Compact { agent_id } => {
-                let status = match self.engine.compact(&agent_id) {
-                    Ok(true) => "compacted history".into(),
-                    Ok(false) => "nothing to compact".into(),
-                    Err(e) => e,
-                };
-                self.model.status_line = status;
-                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-                self.model.reload_tokens(&agent_id);
-            }
-            Action::Copy => {
-                let text = self.model.copied_text();
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.model.status_line = if self.model.selection.is_some() {
-                    "copied selected lines".into()
-                } else {
-                    "copied last assistant message".into()
-                };
-            }
-            Action::NewSession { agent_id } => {
-                let result = self.engine.new_session(&agent_id);
-                self.model.status_line = match result {
-                    Ok(archive) => {
-                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-                        self.model.reload_transcript(&agent_id);
-                        if archive.is_empty() {
-                            "started new session".into()
-                        } else {
-                            format!("started new session (archived {})", archive)
-                        }
-                    }
-                    Err(e) => e,
-                };
-            }
-            Action::OpenHistory { agent_id } => {
-                self.model.status_line = match self.engine.list_sessions(&agent_id) {
-                    Ok(sessions) => {
-                        if self.model.open_history(sessions) {
-                            "sessions: Up/Down select, Enter load, Esc close".into()
-                        } else {
-                            "no sessions found".into()
-                        }
-                    }
-                    Err(e) => e,
-                };
-            }
-            Action::UseSession { agent_id, file } => {
-                self.model.status_line = match self.engine.use_session(&agent_id, &file) {
-                    Ok(()) => {
-                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-                        self.model.reload_transcript(&agent_id);
-                        format!("loaded session {}", file)
-                    }
-                    Err(e) => e,
-                };
-            }
-            Action::Rename { agent_id, name } => {
-                self.model.status_line = match self.engine.rename(&agent_id, &name) {
-                    Ok(()) => {
-                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-                        format!("renamed agent to {}", name)
-                    }
-                    Err(e) => e,
-                };
-            }
-            Action::Export { agent_id } => {
-                self.model.status_line = match self.engine.export_markdown(&agent_id) {
-                    Ok(path) => {
-                        let notice = format!("exported {}", path.display());
-                        self.model.apply_event(&agent_id, &crate::EngineEvent::Notice(notice.clone()));
-                        notice
-                    }
-                    Err(e) => e,
-                };
-            }
-            Action::Cancel { agent_id } => {
-                self.model.status_line = match self.engine.cancel(&agent_id) {
-                    Ok(true) => "cancelled turn".into(),
-                    Ok(false) => "no active turn to cancel".into(),
-                    Err(e) => e,
-                };
-            }
-            Action::Remove { agent_id } => {
-                let name = self.model.state.agents.iter().find(|a| a.id == agent_id)
-                    .map(|a| a.name.clone()).unwrap_or_else(|| agent_id.clone());
-                self.model.status_line = match self.engine.remove(&agent_id) {
-                    Ok(()) => {
-                        self.model.remove_from_view(&agent_id);
-                        self.model.sync_queued(self.engine.queued_counts());
-                        format!("removed agent {}", name)
-                    }
-                    Err(e) => e,
-                };
-            }
-        }
-        self.sync_input_state(&self.model.input, window, cx);
-        self.apply_scroll_offset();
-        self.sync_focus(window, cx);
-        cx.notify();
-    }
-
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let input = KeyInput {
@@ -382,12 +246,15 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
-        let modal = self.model.search_open || self.model.history_open || self.model.prompt_rename.is_some();
+        let modal = self.model.search_open || self.model.history_open
+            || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
+            || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some();
         let special = modal
+            || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d"))
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "/");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -396,7 +263,9 @@ impl GuiView {
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
             | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }
-            | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }) || action == Action::Quit {
+            | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
+            | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
+            | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }) || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }

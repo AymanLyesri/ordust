@@ -153,6 +153,8 @@ fn config(url: &str) -> Config {
         request_timeout_s: 30,
         headers: std::collections::HashMap::new(),
         credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        worktree_root: std::path::PathBuf::from("/tmp/ordust-scratch/worktrees"),
+        editor_cmd: None,
     }
 }
 

@@ -68,6 +68,8 @@ pub struct Config {
     pub request_timeout_s: u64,
     pub headers: HashMap<String, String>,
     pub credential: Arc<Mutex<Option<Credential>>>,
+    pub worktree_root: PathBuf,
+    pub editor_cmd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

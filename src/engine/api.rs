@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct QueueState {
@@ -231,6 +231,28 @@ impl Engine {
         let mut state = self.rt.state.lock().unwrap();
         state.agents.retain(|a| !ids.contains(&a.id));
         save_state(&self.rt.state_dir, &state)
+    }
+
+    pub fn add_workspace(&self, path: &Path) -> Result<crate::Agent, String> {
+        let mut state = self.rt.state.lock().unwrap();
+        super::super::create_workspace(&self.rt.state_dir, &mut state, path)
+    }
+
+    pub fn rename_workspace(&self, id: &str, name: &str) -> Result<String, String> {
+        let mut state = self.rt.state.lock().unwrap();
+        let out = super::workspaces::rename_in_state(&mut state, id, name)?;
+        save_state(&self.rt.state_dir, &state)?;
+        Ok(out)
+    }
+
+    pub fn create_worktree_workspace(&self, repo: &str, branch: &str) -> Result<crate::Agent, String> {
+        let target = super::workspaces::worktree_target(&self.rt.config, repo, branch)?;
+        let mut state = self.rt.state.lock().unwrap();
+        super::super::create_workspace(&self.rt.state_dir, &mut state, &target)
+    }
+
+    pub fn remove_workspace(&self, id: &str) -> Result<(), String> {
+        super::remove_workspace(self, id)
     }
 
     pub fn is_active(&self, agent_id: &str) -> bool {

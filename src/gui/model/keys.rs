@@ -58,7 +58,27 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             _ => Action::None,
         };
     }
-    if !control && !alt && view.prompt_dir.is_none() && view.prompt_workspace.is_none() {
+    if view.confirm_workspace_remove.is_some() {
+        return match key.as_str() {
+            "y" | "Y" => view.resolve_workspace_remove(true).unwrap_or(Action::Redraw),
+            "n" | "N" | "escape" => {
+                let _ = view.resolve_workspace_remove(false);
+                Action::Redraw
+            }
+            "enter" => match view.input.trim().to_ascii_lowercase().as_str() {
+                "y" | "yes" => view.resolve_workspace_remove(true).unwrap_or(Action::Redraw),
+                "n" | "no" => {
+                    let _ = view.resolve_workspace_remove(false);
+                    Action::Redraw
+                }
+                _ => Action::Redraw,
+            },
+            _ => Action::Redraw,
+        };
+    }
+    let any_prompt = view.prompt_dir.is_some() || view.prompt_workspace.is_some()
+        || view.prompt_rename.is_some() || view.prompt_ws_rename.is_some() || view.prompt_worktree;
+    if !control && !alt && !any_prompt {
         if let Some(a) = view.selected_agent().filter(|a| a.pending_approval.is_some()) {
             match key.as_str() {
                 "y" => return Action::Approve { agent_id: a.id.clone(), allow: true },
@@ -81,8 +101,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             return Action::Redraw;
         }
         "escape" => {
-            if view.focus == Focus::Input || view.prompt_dir.is_some()
-                || view.prompt_workspace.is_some() || view.prompt_rename.is_some() {
+            if view.focus == Focus::Input || any_prompt {
                 view.cancel_input();
                 return Action::Redraw;
             }
@@ -94,6 +113,12 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         "enter" => {
             if view.prompt_rename.is_some() {
                 return view.handle_rename_enter().unwrap_or(Action::Redraw);
+            }
+            if view.prompt_ws_rename.is_some() {
+                return view.handle_workspace_rename_enter().unwrap_or(Action::Redraw);
+            }
+            if view.prompt_worktree {
+                return view.handle_worktree_enter().unwrap_or(Action::Redraw);
             }
             if let Some(ws_id) = view.prompt_workspace.take() {
                 let prompt = view.input.trim().to_string();
@@ -112,7 +137,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         }
         _ => {}
     }
-    if view.focus == Focus::Sidebar && !control && !alt && view.prompt_dir.is_none() && view.prompt_workspace.is_none() {
+    if view.focus == Focus::Sidebar && !control && !alt && !any_prompt {
         match key.as_str() {
             "up" | "k" => {
                 view.move_selection(-1);
@@ -156,6 +181,12 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 .map(|a| Action::Export { agent_id: a.id.clone() })
                 .unwrap_or(Action::Redraw),
             "r" => view.start_rename(),
+            "m" => view.start_workspace_rename(),
+            "X" => view.start_workspace_remove(),
+            "g" => view.start_worktree(),
+            "o" => view.selected_workspace_row()
+                .map(|w| Action::OpenEditor { workspace_id: w.id })
+                .unwrap_or(Action::Redraw),
             _ => Action::None,
         }
     } else if view.focus == Focus::Input && !control && !alt {
