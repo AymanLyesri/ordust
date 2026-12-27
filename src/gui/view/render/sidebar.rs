@@ -48,6 +48,7 @@ impl GuiView {
             .min_h(px(0.0))
             .min_w(px(0.0))
             .id("sidebar-rows")
+            .track_scroll(&self.sidebar_scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col();

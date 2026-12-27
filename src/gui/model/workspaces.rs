@@ -41,12 +41,18 @@ impl GuiState {
         }
     }
 
+    pub fn workspace_active_agents(&self, workspace_id: &str) -> usize {
+        self.state.agents.iter()
+            .filter(|a| a.workspace == workspace_id && matches!(a.status.as_str(), "working" | "blocked"))
+            .count()
+    }
+
     pub fn start_workspace_remove(&mut self) -> Action {
         let Some(ws) = self.selected_workspace_row() else { return Action::Redraw };
         self.confirm_workspace_remove = Some(ws.id);
         self.input.clear();
         self.focus = Focus::Sidebar;
-        self.status_line = format!("Remove workspace {}? y/n", ws.name);
+        self.status_line = self.workspace_remove_prompt().unwrap_or_else(|| format!("Remove workspace {}? y/n", ws.name));
         Action::Redraw
     }
 
@@ -63,7 +69,12 @@ impl GuiState {
     pub fn workspace_remove_prompt(&self) -> Option<String> {
         let id = self.confirm_workspace_remove.as_deref()?;
         let name = self.state.workspaces.iter().find(|w| w.id == id).map(|w| w.name.as_str()).unwrap_or(id);
-        Some(format!("Remove workspace {}? y/n", name))
+        let active = self.workspace_active_agents(id);
+        if active > 0 {
+            Some(format!("Remove workspace {} and {} active agent(s)? y/n", name, active))
+        } else {
+            Some(format!("Remove workspace {}? y/n", name))
+        }
     }
 
     pub fn start_worktree(&mut self) -> Action {
@@ -143,6 +154,17 @@ impl GuiState {
         Some(InputAction::NewWorkspace { path })
     }
 
+    pub fn drop_paths(&mut self, paths: &[PathBuf]) -> Vec<Action> {
+        let actions: Vec<Action> = paths.iter()
+            .filter(|p| p.is_dir())
+            .map(|p| Action::NewWorkspace { path: p.clone() })
+            .collect();
+        if actions.is_empty() {
+            self.status_line = "drop a folder to add a workspace".into();
+        }
+        actions
+    }
+
     pub fn arm_workspace_remove(&mut self, row_index: usize) -> Action {
         let Some(TreeRow::Workspace { workspace, .. }) = self.rows.get(row_index).cloned() else {
             return Action::None;
@@ -150,6 +172,11 @@ impl GuiState {
         if self.armed_workspace_remove.as_deref() == Some(workspace.id.as_str()) {
             self.armed_workspace_remove = None;
             self.status_line.clear();
+            if self.workspace_active_agents(&workspace.id) > 0 {
+                self.confirm_workspace_remove = Some(workspace.id);
+                self.status_line = self.workspace_remove_prompt().unwrap_or_default();
+                return Action::Redraw;
+            }
             Action::RemoveWorkspace { workspace_id: workspace.id }
         } else {
             self.armed_workspace_remove = Some(workspace.id.clone());
@@ -168,6 +195,9 @@ impl GuiState {
             self.remove_from_view(&id);
         }
         self.state.workspaces.retain(|w| w.id != workspace_id);
+        if self.confirm_workspace_remove.as_deref() == Some(workspace_id) {
+            self.confirm_workspace_remove = None;
+        }
         self.rebuild_rows();
         while matches!(self.rows.get(self.selected), Some(TreeRow::Gap) | None) && !self.rows.is_empty() {
             self.selected = self.selected.saturating_sub(1);
