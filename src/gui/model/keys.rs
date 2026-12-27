@@ -25,10 +25,47 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         }
     }
     if view.history_open {
+        if view.history_rename.is_some() {
+            return match key.as_str() {
+                "escape" => { view.cancel_history_rename(); Action::Redraw }
+                "enter" => view.handle_history_rename_enter(),
+                "backspace" => { view.history_rename_backspace(); Action::Redraw }
+                _ if !control && !alt && key.chars().count() == 1 => {
+                    view.history_rename_push(&key);
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
+        if view.history_search {
+            return match key.as_str() {
+                "escape" | "enter" => { view.close_history_search(); Action::Redraw }
+                "backspace" => { view.history_query_backspace(); Action::Redraw }
+                _ if !control && !alt && key.chars().count() == 1 => {
+                    view.history_query_push(&key);
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
         return match key.as_str() {
             "escape" => { view.close_history(); Action::Redraw }
             "up" | "k" => { view.move_history(-1); Action::Redraw }
             "down" | "j" => { view.move_history(1); Action::Redraw }
+            "/" => { view.start_history_search(); Action::Redraw }
+            "d" => match view.history_selected_file() {
+                Some(file) => view.selected_agent().map(|a| a.id.clone())
+                    .map(|agent_id| Action::DeleteSession { agent_id, file })
+                    .unwrap_or(Action::Redraw),
+                None => Action::Redraw,
+            },
+            "r" => view.start_history_rename(),
+            "e" => match view.history_selected_file() {
+                Some(file) => view.selected_agent().map(|a| a.id.clone())
+                    .map(|agent_id| Action::ExportSession { agent_id, file })
+                    .unwrap_or(Action::Redraw),
+                None => Action::Redraw,
+            },
             "enter" => match view.history_selected_file() {
                 Some(file) => {
                     let id = view.selected_agent().map(|a| a.id.clone());
@@ -81,6 +118,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         };
     }
     let any_prompt = view.prompt_dir.is_some() || view.prompt_workspace.is_some()
+        || view.prompt_spawn_child.is_some()
         || view.prompt_rename.is_some() || view.prompt_ws_rename.is_some() || view.prompt_worktree
         || view.prompt_acceptance_cmd.is_some() || view.prompt_land.is_some();
     if !control && !alt && !any_prompt {
@@ -201,6 +239,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 Some(super::InputAction::Reply { agent_id, text }) => Action::Reply { agent_id, text },
                 Some(super::InputAction::Approve { agent_id, allow }) => Action::Approve { agent_id, allow },
                 Some(super::InputAction::NewWorkspace { path }) => Action::NewWorkspace { path },
+                Some(super::InputAction::SpawnChild { parent_id, name }) => Action::SpawnChild { parent_id, name },
                 Some(super::InputAction::Slash(action)) => action,
                 None => Action::Redraw,
             };
@@ -231,6 +270,10 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             }
             "q" => Action::Quit,
             "t" => Action::SetTheme { raw: "toggle".into() },
+            "n" => view.start_spawn_child(),
+            "S" => view.selected_agent()
+                .map(|a| Action::CancelSubtree { agent_id: a.id.clone() })
+                .unwrap_or(Action::Redraw),
             "x" => view.selected_agent()
                 .map(|a| Action::Remove { agent_id: a.id.clone() })
                 .unwrap_or(Action::Redraw),

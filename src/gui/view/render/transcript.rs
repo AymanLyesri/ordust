@@ -343,20 +343,36 @@ impl GuiView {
         let c = self.theme.colors;
         let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().px(px(SPACE_MD + SPACE_XS)).py(px(SPACE_MD)).gap_2();
         let name = self.model.selected_agent().map(|a| a.name.clone()).unwrap_or_default();
-        col = col.child(
-            div().text_xs().text_color(c.warn)
-                .child(format!("Sessions — {}   (Up/Down select, Enter load, Esc close)", name)),
-        );
-        for (i, session) in self.model.history_sessions.iter().enumerate() {
+        let visible = self.model.history_visible();
+        let header = if self.model.history_rename.is_some() {
+            format!("Rename session — {}   (Enter save, Esc cancel)", self.model.input)
+        } else if self.model.history_search {
+            format!("Search sessions — {}▏  ({} match, Enter/Esc close)", self.model.history_query, visible.len())
+        } else {
+            format!("Sessions — {}   (Up/Down select, Enter load, / search, d delete, r rename, e export, Esc close)", name)
+        };
+        col = col.child(div().text_xs().text_color(c.warn).child(header));
+        if visible.is_empty() {
+            col = col.child(empty_state("no matching sessions", &c));
+        }
+        for (i, session) in visible.iter().enumerate() {
             let active = i == self.model.history_selected;
-            col = col.child(
-                div().w_full().min_w(px(0.0)).px(px(SPACE_MD)).py(px(SPACE_SM)).rounded(px(RADIUS_MD))
-                    .bg(if active { c.selected } else { c.tool_bg })
-                    .truncate().text_sm().text_color(if active { c.accent } else { c.fg })
-                    .child(format!("{}{}  {} msgs  {}",
-                        if active { "▸ " } else { "  " },
-                        session.name, session.messages, session.preview)),
-            );
+            let current = self.model.history_is_current(&session.file);
+            let meta = crate::gui::model::session_metadata(&session.file);
+            let title = format!("{}{}{}  {} msgs  {}", if active { "▸ " } else { "  " },
+                if current { "● " } else { "" }, session.name, session.messages, meta);
+            let mut tag = String::new();
+            if current { tag.push_str("current"); }
+            let row = div().w_full().min_w(px(0.0)).flex().flex_col().gap_1()
+                .px(px(SPACE_MD)).py(px(SPACE_SM)).rounded(px(RADIUS_MD))
+                .bg(if active { c.selected } else { c.tool_bg })
+                .child(div().flex().items_center().gap_2().min_w(px(0.0)).overflow_hidden()
+                    .child(div().flex_1().min_w(px(0.0)).truncate().text_sm()
+                        .text_color(if active { c.accent } else { c.fg }).child(title))
+                    .child(div().flex_shrink_0().text_xs().text_color(c.muted).child(tag)))
+                .child(div().text_xs().text_color(c.muted).truncate()
+                    .child(shorten(&session.preview, 140)));
+            col = col.child(row);
         }
         div().flex_1().min_h(px(0.0)).overflow_y_scrollbar().child(col)
     }

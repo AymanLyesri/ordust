@@ -12,6 +12,8 @@ pub enum ClickTarget {
     WorkspaceRemoveButton(usize),
     NewWorkspaceButton,
     CancelButton,
+    SpawnChildButton,
+    CancelSubtreeButton,
     SlashItem(usize),
     ThemeButton,
     FontSmallerButton,
@@ -60,6 +62,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
                 }
                 view.switch_selected_agent(old_agent);
                 view.follow_output();
+                view.sync_ui_prefs();
                 view.focus = Focus::Sidebar;
                 return Action::Redraw;
             }
@@ -72,6 +75,10 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
                 Action::Redraw
             }
         }
+        ClickTarget::SpawnChildButton => view.start_spawn_child(),
+        ClickTarget::CancelSubtreeButton => view.selected_agent()
+            .map(|a| Action::CancelSubtree { agent_id: a.id.clone() })
+            .unwrap_or(Action::Redraw),
         ClickTarget::NewWorkspaceButton => Action::PickFolder,
         ClickTarget::SlashItem(index) => view.click_slash_item(index),
         ClickTarget::ThemeButton => Action::SetTheme { raw: "toggle".into() },

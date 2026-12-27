@@ -1,8 +1,9 @@
 mod actions;
 mod render;
+mod transcript_interaction;
 
 use super::model::{
-    at_bottom, clamp_scroll_px, hit_test_slash, page_scroll_delta, send_notification, shorten,
+    hit_test_slash, notification_target, page_scroll_delta, send_notification, shorten,
     Action, Focus, GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
     ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH,
 };
@@ -11,7 +12,7 @@ use crate::{Config, Engine, EngineEvent, State};
 use gpui::{
     point, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle,
     Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
-    ClipboardItem, ScrollEvent, ScrollHandle, Subscription, Window,
+    ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use std::path::PathBuf;
@@ -29,6 +30,8 @@ pub struct GuiView {
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
     transcript_scroll: ScrollHandle,
+    sidebar_scroll: ScrollHandle,
+    sidebar_scroll_restored: bool,
     geometry: LayoutGeometry,
     dragging: bool,
     transcript_click: bool,
@@ -40,6 +43,7 @@ pub struct GuiView {
     pending_picks: Vec<PathBuf>,
     notifier: NotificationTracker,
     notified_state: State,
+    pending_focus: Option<String>,
     _input_subscription: Subscription,
 }
 
@@ -102,6 +106,8 @@ impl GuiView {
             focus_handle: cx.focus_handle(),
             input_state,
             transcript_scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            sidebar_scroll_restored: false,
             geometry: LayoutGeometry {
                 sidebar_width: SIDEBAR_WIDTH,
                 header_height: HEADER_HEIGHT,
@@ -121,6 +127,7 @@ impl GuiView {
             pending_picks: Vec::new(),
             notifier: NotificationTracker::new(config.notifications),
             notified_state: state,
+            pending_focus: None,
             _input_subscription: input_subscription,
         };
         let rx = Arc::clone(&view.rx);
@@ -156,7 +163,7 @@ impl GuiView {
         cx.spawn(async move |this, cx| {
             loop {
                 let working = this.update(cx, |view, cx| {
-                    view.notify_transitions();
+                    view.notify_transitions(cx);
                     let working = view.model.advance_spinner();
                     if working {
                         cx.notify();
@@ -173,8 +180,12 @@ impl GuiView {
         view
     }
 
-    fn notify_transitions(&mut self) {
+    fn notify_transitions(&mut self, cx: &mut Context<Self>) {
         for note in self.notifier.decide(&self.notified_state, &self.model.state) {
+            if let Some(id) = notification_target(&note, &self.model.state) {
+                self.pending_focus = Some(id);
+                cx.notify();
+            }
             std::thread::spawn(move || {
                 let _ = send_notification(&note, None);
             });
@@ -195,8 +206,9 @@ impl GuiView {
             self.model.reload_tokens(&id);
         }
         self.model.sync_queued(self.engine.queued_counts());
+        self.model.sync_queued_prompts(self.engine.queued_prompts());
         self.apply_scroll_offset();
-        self.notify_transitions();
+        self.notify_transitions(cx);
         cx.notify();
     }
 
@@ -205,10 +217,14 @@ impl GuiView {
         let value = value.to_string();
         let placeholder = if self.model.model_picker_open {
             "Search models…".into()
+        } else if self.model.history_rename.is_some() {
+            "Rename session…".into()
         } else if self.model.confirm_workspace_remove.is_some() {
             self.model.workspace_remove_prompt().unwrap_or_default()
         } else if self.model.prompt_ws_rename.is_some() {
             "Rename workspace…".into()
+        } else if self.model.prompt_spawn_child.is_some() {
+            "Child agent name…".into()
         } else if self.model.prompt_worktree {
             "<repo-path> <branch>…".into()
         } else if self.model.prompt_acceptance_cmd.is_some() {
@@ -243,24 +259,6 @@ impl GuiView {
         } else {
             self.focus_handle.focus(window, cx);
         }
-    }
-
-    fn apply_scroll_offset(&self) {
-        if self.model.auto_follow {
-            self.transcript_scroll.scroll_to_bottom();
-            return;
-        }
-        let y = clamp_scroll_px(
-            self.transcript_scroll.offset().y.as_f32(),
-            self.transcript_scroll.max_offset().y.as_f32(),
-        );
-        self.transcript_scroll.set_offset(point(px(0.0), px(y)));
-    }
-
-    fn scroll_by_pixels(&self, delta: f32) {
-        let max = self.transcript_scroll.max_offset().y.as_f32();
-        let y = clamp_scroll_px(self.transcript_scroll.offset().y.as_f32() + delta, max);
-        self.transcript_scroll.set_offset(point(px(0.0), px(y)));
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -301,7 +299,8 @@ impl GuiView {
         let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
-            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
+            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some()
+            || self.model.prompt_spawn_child.is_some();
         let slash = self.model.slash_popover_visible();
         let mention = self.model.mention_popover_visible();
         let history_nav = self.model.in_input() && !modal && !slash && !mention
@@ -317,7 +316,7 @@ impl GuiView {
             || (self.model.model_picker_open && !input.control && !input.alt)
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "/");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "n" | "S" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -334,11 +333,13 @@ impl GuiView {
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
-            | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }
+            | Action::Cancel { .. } | Action::CancelSubtree { .. } | Action::SpawnChild { .. }
+            | Action::Remove { .. } | Action::Approve { .. }
             | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
             | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }
             | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. }
+            | Action::DeleteSession { .. } | Action::RenameSession { .. } | Action::ExportSession { .. }
             | Action::SetTheme { .. } | Action::SetFont { .. })
             || action == Action::Quit {
             self.perform(action, window, cx);
@@ -352,54 +353,31 @@ impl GuiView {
         self.perform(action, window, cx);
     }
 
-    pub(super) fn click_transcript_line(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.dragging = true;
-        self.transcript_click = true;
-        self.pending_click_line = Some(index);
-        self.model.start_selection(index);
-        cx.notify();
-    }
-
-    pub(super) fn drag_over_line(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.dragging {
-            self.model.extend_selection(index);
-            if self.model.selection_range().is_some_and(|(a, b)| a != b) {
-                self.pending_click_line = None;
-            }
+    fn on_drop_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let actions = self.model.drop_paths(paths.paths());
+        if actions.is_empty() {
+            self.sync_input_state(&self.model.input, window, cx);
             cx.notify();
+            return;
+        }
+        for action in actions {
+            self.perform(action, window, cx);
         }
     }
 
-    fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left {
-            self.dragging = true;
-            self.transcript_click = true;
-            self.pending_click_line = None;
+    pub(super) fn sync_sidebar_scroll(&mut self) {
+        if !self.sidebar_scroll_restored {
+            let y = self.model.sidebar_scroll;
+            self.sidebar_scroll.set_offset(point(px(0.0), px(-y)));
+            self.sidebar_scroll_restored = true;
+            return;
         }
-        cx.stop_propagation();
-    }
-
-    fn on_transcript_mouse_move(&mut self, _event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.dragging {
-            cx.notify();
+        let y = -self.sidebar_scroll.offset().y.as_f32();
+        let previous = self.model.sidebar_scroll;
+        self.model.set_sidebar_scroll(y);
+        if (self.model.sidebar_scroll - previous).abs() > 0.01 {
+            self.persist_ui();
         }
-    }
-
-    fn on_transcript_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.dragging = false;
-        if let Some(line) = self.pending_click_line.take() {
-            let text = self.model.copy_line(line);
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.model.status_line = "copied".into();
-            }
-            cx.notify();
-        }
-        cx.stop_propagation();
-    }
-
-    pub(super) fn swallow_mouse_down(&mut self, _event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
     }
 
     fn on_separator_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -458,16 +436,4 @@ impl GuiView {
         self.perform(action, window, cx);
     }
 
-    fn on_scroll(&mut self, _event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let offset = self.transcript_scroll.offset().y.as_f32();
-        let max = self.transcript_scroll.max_offset().y.as_f32();
-        let bottom = at_bottom(offset, max);
-        self.model.auto_follow = bottom;
-        self.model.scroll = if bottom {
-            self.model.transcript_len()
-        } else {
-            self.transcript_scroll.top_item().min(self.model.transcript_len())
-        };
-        cx.notify();
-    }
 }
