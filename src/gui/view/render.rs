@@ -38,7 +38,7 @@ impl Render for GuiView {
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();
         let agent = self.model.selected_agent().cloned();
-        let label = format!("{}/{}", self.model.provider, self.model.effective_model());
+        let label = format!("{}/{}", self.model.effective_provider(), self.model.effective_model());
         let header = match &agent {
             Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph_at(&a.status, self.model.spinner_tick), a.name, shorten(&label, 42), compact_path(&a.cwd, 48)),
             None => format!("ordust  ·  {}", shorten(&label, 42)),
@@ -131,6 +131,8 @@ impl Render for GuiView {
                             })
                             .child(if self.model.history_open {
                                 self.render_history_overlay(cx).into_any_element()
+                            } else if self.model.model_picker_open {
+                                self.render_model_picker(cx).into_any_element()
                             } else {
                                 self.render_transcript(window, cx).into_any_element()
                             })

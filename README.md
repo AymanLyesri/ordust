@@ -92,3 +92,9 @@ State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl`
 - `ordust run --json` prints one JSON object: `ok`, `text`, `error`, `agent_id`, `tool_calls`, `notices`, and `usage` (`prompt_tokens`, `completion_tokens`, `cached_tokens`, `reported_cost`). Failures exit nonzero after printing the JSON.
 - Quit and window close cancel active turns (`Engine::cancel_all`).
 - `scripts/smoke.sh` builds release, checks `--help`, and runs a headless smoke when `ORDUST_SMOKE_CONFIG` points to a config file; otherwise it prints offline/live guidance.
+
+## Providers, fallback chain, cost guard and model picker
+
+- `fallback_models` config array: entries `{provider?, base_url, model, api_key | credential_file, headers?}`. When the primary provider fails after its retries (including 429/5xx/timeout), the next entry is tried; a `provider <a> failed; falling back to <b>` notice appears in the transcript. Errors never include keys.
+- `max_cost_usd` (CLI `--max-cost-usd`, env `ORDUST_MAX_COST_USD`, config key; non-negative, `0` disables): guards each turn before the next request using reported cost when present, else `pricing` estimates. Notices warn at 75% and 90%; the turn stops with `cost budget exceeded (<used>/<limit>); start a new session or raise max_cost_usd`. The status-bar cost level uses the same amber/red thresholds.
+- `/model` without an argument opens a searchable picker of the primary model and every fallback model/provider (`provider/model` label, `default`/`fallback` pill; type to filter, `Up`/`Down`, `Enter` or click selects, `Esc` or click outside closes). Choosing a fallback routes turns to that provider first. `/model <name>` still sets a typed override and `/model default` clears it; the header and status bar show `<provider>/<model>` and the effective provider follows the selected fallback.

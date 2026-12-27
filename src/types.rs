@@ -56,6 +56,16 @@ pub enum WaitReply {
 }
 
 #[derive(Clone, Debug)]
+pub struct FallbackModel {
+    pub provider: Option<String>,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub headers: HashMap<String, String>,
+    pub credential: Arc<Mutex<Option<Credential>>>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Config {
     pub permission_mode: PermissionMode,
     pub base_url: String,
@@ -77,6 +87,8 @@ pub struct Config {
     pub editor_cmd: Option<String>,
     pub notifications: bool,
     pub pricing: HashMap<String, Pricing>,
+    pub fallback_models: Vec<FallbackModel>,
+    pub max_cost_usd: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

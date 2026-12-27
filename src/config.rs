@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--json] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--max-cost-usd X] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--json] [same flags] | ordust tree [--state-dir DIR]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, max_cost_usd, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing, fallback_models)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_MAX_COST_USD, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -30,6 +30,7 @@ pub struct CliOverrides {
     pub acceptance_timeout_s: Option<u64>,
     pub tool_output_cap: Option<usize>,
     pub max_session_tokens: Option<u64>,
+    pub max_cost_usd: Option<f64>,
     pub state_dir: Option<PathBuf>,
     pub json: bool,
 }
@@ -48,6 +49,7 @@ struct ConfigFile {
     provider: Option<String>,
     tool_output_cap: Option<usize>,
     max_session_tokens: Option<u64>,
+    max_cost_usd: Option<f64>,
     system_prompt_file: Option<String>,
     context_cap: Option<usize>,
     max_turns: Option<usize>,
@@ -63,6 +65,7 @@ struct ConfigFile {
     editor_cmd: Option<String>,
     notifications: Option<bool>,
     pricing: Option<Value>,
+    fallback_models: Option<Value>,
 }
 
 fn take_value(inline: Option<String>, args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -110,6 +113,14 @@ pub fn parse_args(
             "--acceptance-timeout-s" => overrides.acceptance_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--tool-output-cap" => overrides.tool_output_cap = Some(parse_usize(inline, &mut args, &flag)?),
             "--max-session-tokens" => overrides.max_session_tokens = Some(parse_nonneg_usize(inline, &mut args, &flag)? as u64),
+            "--max-cost-usd" => {
+                let raw = take_value(inline, &mut args, &flag)?;
+                let n: f64 = raw.trim().parse().map_err(|_| format!("invalid value for {}: expected a non-negative number", flag))?;
+                if !n.is_finite() || n < 0.0 {
+                    return Err(format!("invalid value for {}: expected a non-negative number", flag));
+                }
+                overrides.max_cost_usd = Some(n);
+            }
             "--permission-mode" => {
                 let raw = take_value(inline, &mut args, &flag)?;
                 PermissionMode::parse(&raw).map_err(|e| format!("invalid value for {}: {}", flag, e))?;
@@ -251,8 +262,21 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let editor_cmd = non_empty(file.editor_cmd);
     let notifications = file.notifications.unwrap_or(true);
     let pricing = parse_pricing(file.pricing.as_ref(), &path.to_string())?;
+    let max_cost_usd = match overrides.max_cost_usd {
+        Some(v) => Some(v),
+        None => match env_val("ORDUST_MAX_COST_USD") {
+            Some(raw) => Some(raw.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)
+                .ok_or_else(|| "invalid \"ORDUST_MAX_COST_USD\" in environment: expected a non-negative number".to_string())?),
+            None => match file.max_cost_usd {
+                Some(v) if v.is_finite() && v >= 0.0 => Some(v),
+                Some(_) => return Err(format!("invalid \"max_cost_usd\" in config file {}: expected a non-negative number", path)),
+                None => None,
+            },
+        },
+    };
+    let fallback_models = parse_fallbacks(file.fallback_models, &home, &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
+        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing, fallback_models, max_cost_usd },
         state_dir,
     })
 }
@@ -309,4 +333,51 @@ pub fn warn_if_world_readable(path: &PathBuf, label: &str) {
     if is_world_readable(path) {
         eprintln!("warning: {} {} is world-readable; chmod 600 to protect secrets", label, path.display());
     }
+}
+
+fn parse_fallbacks(value: Option<Value>, home: &std::path::Path, path: &str) -> Result<Vec<crate::types::FallbackModel>, String> {
+    let Some(value) = value.filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+    let Some(entries) = value.as_array() else {
+        return Err(format!("invalid \"fallback_models\" in config file {}: expected an array", path));
+    };
+    let mut out = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(obj) = entry.as_object() else {
+            return Err(format!("invalid \"fallback_models[{}]\" in config file {}: expected an object", i, path));
+        };
+        let non_empty = |key: &str| obj.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let model = non_empty("model")
+            .ok_or_else(|| format!("invalid \"fallback_models[{}]\" in config file {}: missing non-empty \"model\"", i, path))?
+            .to_string();
+        let base_url = non_empty("base_url")
+            .ok_or_else(|| format!("invalid \"fallback_models[{}]\" in config file {}: missing non-empty \"base_url\"", i, path))?
+            .to_string();
+        validate_base_url(&base_url)
+            .map_err(|e| format!("invalid \"fallback_models[{}].base_url\" in config file {}: {}", i, path, e))?;
+        let headers = match obj.get("headers") {
+            None | Some(Value::Null) => HashMap::new(),
+            Some(Value::Object(map)) => map.iter().map(|(k, v)| match v {
+                Value::String(s) => Ok((k.clone(), s.clone())),
+                _ => Err(format!("invalid \"fallback_models[{}].headers\" in config file {}: values must be strings", i, path)),
+            }).collect::<Result<HashMap<String, String>, String>>()?,
+            Some(_) => return Err(format!("invalid \"fallback_models[{}].headers\" in config file {}: expected an object of strings", i, path)),
+        };
+        let (api_key, credential) = match non_empty("credential_file") {
+            Some(raw) => {
+                let cred_path = expand_tilde(raw, home);
+                let cred = Credential::from_file(&cred_path)
+                    .map_err(|e| format!("invalid \"fallback_models[{}].credential_file\" in config file {}: {}", i, path, e))?;
+                warn_if_world_readable(&cred_path, "credential file");
+                (None, Some(cred))
+            }
+            None => {
+                let key = non_empty("api_key")
+                    .ok_or_else(|| format!("invalid \"fallback_models[{}]\" in config file {}: missing \"api_key\" or \"credential_file\"", i, path))?;
+                (Some(key.to_string()), None)
+            }
+        };
+        let provider = non_empty("provider").map(str::to_string);
+        out.push(crate::types::FallbackModel { provider, base_url, model, api_key, headers, credential: Arc::new(Mutex::new(credential)) });
+    }
+    Ok(out)
 }

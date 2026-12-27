@@ -151,14 +151,37 @@ pub fn parse_usage(value: &Value) -> Option<Usage> {
 }
 
 pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: &mut dyn EventSink, cancel: &AtomicBool) -> Result<StreamResult, String> {
-    let body = json!({
-        "model": model,
-        "stream": true,
-        "stream_options": {"include_usage": true},
-        "messages": messages,
-        "tools": tool_schemas()
-    });
-    post_with_retries(config, &body, "text/event-stream", cancel, |reader| parse_sse(reader, sink, cancel))
+    let targets = super::targets::chain(config, model);
+    let total = targets.len();
+    let mut errors: Vec<String> = Vec::new();
+    for (idx, target) in targets.iter().enumerate() {
+        check_cancelled(cancel)?;
+        let body = json!({
+            "model": target.model,
+            "stream": true,
+            "stream_options": {"include_usage": true},
+            "messages": messages,
+            "tools": tool_schemas()
+        });
+        match post_with_retries(&target.config, &body, "text/event-stream", cancel, |reader| parse_sse(reader, sink, cancel)) {
+            Ok(result) => return Ok(result),
+            Err(e) if e.contains(crate::CANCELLED) => return Err(e),
+            Err(e) => {
+                if total == 1 {
+                    return Err(e);
+                }
+                if idx + 1 < total {
+                    let next = &targets[idx + 1];
+                    sink.emit(EngineEvent::Notice(format!(
+                        "provider {} failed; falling back to {}",
+                        target.label, next.label
+                    )));
+                }
+                errors.push(format!("{}: {}", target.label, e));
+            }
+        }
+    }
+    Err(format!("{} (all {} providers failed)", errors.join("; "), total))
 }
 
 pub(crate) fn summary(
@@ -181,8 +204,9 @@ pub(crate) fn summary(
     for m in oldest {
         messages.push(serde_json::to_value(m).map_err(|e| format!("serialize summary message: {}", e))?);
     }
-    let body = json!({"model": model, "stream": false, "messages": messages});
-    let raw = post_with_retries(config, &body, "application/json", cancel, |mut reader| {
+    let target = super::targets::primary(config, model);
+    let body = json!({"model": target.model, "stream": false, "messages": messages});
+    let raw = post_with_retries(&target.config, &body, "application/json", cancel, |mut reader| {
         let mut text = String::new();
         reader.read_to_string(&mut text).map_err(|e| format!("request failed: {}", e))?;
         Ok(text)

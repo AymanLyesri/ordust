@@ -3,6 +3,7 @@ mod display;
 mod events;
 mod input;
 mod keys;
+mod model_picker;
 mod prefs;
 mod remove;
 mod search;
@@ -23,6 +24,7 @@ pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEI
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
+pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
@@ -163,6 +165,11 @@ pub struct GuiState {
     pub theme_mode: ThemeMode,
     pub font_size: f32,
     pub sidebar_width: f32,
+    pub model_picker_open: bool,
+    pub model_picker_query: String,
+    pub model_picker_selected: usize,
+    pub model_choices: Vec<ModelChoice>,
+    pub max_cost_usd: Option<f64>,
     state_dir: PathBuf,
 }
 
@@ -220,6 +227,11 @@ impl GuiState {
             theme_mode,
             font_size,
             sidebar_width,
+            model_picker_open: false,
+            model_picker_query: String::new(),
+            model_picker_selected: 0,
+            model_choices: Vec::new(),
+            max_cost_usd: None,
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -329,6 +341,23 @@ impl GuiState {
         self.selected_agent()
             .and_then(|a| a.model.as_deref())
             .unwrap_or(&self.model)
+    }
+
+    pub fn effective_provider(&self) -> &str {
+        let model = self.effective_model();
+        self.model_choices.iter().find(|c| c.model == model)
+            .map(|c| c.provider.as_str())
+            .unwrap_or(&self.provider)
+    }
+
+    pub fn session_cost(&self, agent: Option<&crate::Agent>) -> f64 {
+        let Some(agent) = agent else { return 0.0 };
+        if agent.reported_cost > 0.0 {
+            return agent.reported_cost;
+        }
+        let model = agent.model.as_deref().unwrap_or(&self.model);
+        crate::pricing::estimate_cost(self.pricing.get(model), agent.prompt_tokens, agent.completion_tokens)
+            .unwrap_or(0.0)
     }
 
     pub fn disarm_workspace_remove(&mut self) {

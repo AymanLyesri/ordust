@@ -3,6 +3,7 @@ mod render;
 
 use super::model::{
     hit_test_slash, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
+    ModelChoice,
     LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
@@ -76,8 +77,19 @@ impl GuiView {
         let (picker_tx, picker_rx) = mpsc::channel();
         let picker_rx = Arc::new(Mutex::new(picker_rx));
         let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
-        model.provider = crate::derive_provider(&config.base_url, config.provider.as_deref());
+        let primary_provider = crate::derive_provider(&config.base_url, config.provider.as_deref());
+        model.provider = primary_provider.clone();
         model.pricing = config.pricing.clone();
+        let mut choices = vec![ModelChoice { provider: primary_provider, model: config.model.clone(), primary: true }];
+        for fallback in &config.fallback_models {
+            choices.push(ModelChoice {
+                provider: crate::derive_provider(&fallback.base_url, fallback.provider.as_deref()),
+                model: fallback.model.clone(),
+                primary: false,
+            });
+        }
+        model.set_model_choices(choices);
+        model.max_cost_usd = config.max_cost_usd;
         let theme = model.theme();
         let view = Self {
             model,
@@ -187,7 +199,9 @@ impl GuiView {
     fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
-        let placeholder = if self.model.confirm_workspace_remove.is_some() {
+        let placeholder = if self.model.model_picker_open {
+            "Search models…".into()
+        } else if self.model.confirm_workspace_remove.is_some() {
             self.model.workspace_remove_prompt().unwrap_or_default()
         } else if self.model.prompt_ws_rename.is_some() {
             "Rename workspace…".into()
@@ -267,7 +281,7 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
-        let modal = self.model.search_open || self.model.history_open
+        let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
             || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
@@ -276,6 +290,7 @@ impl GuiView {
             || (slash && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "=" | "+" | "-" | "0"))
+            || (self.model.model_picker_open && !input.control && !input.alt)
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
             && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "/");
@@ -388,6 +403,13 @@ impl GuiView {
             0
         };
         let target = hit_test_slash(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows, slash_count);
+        if self.model.model_picker_open {
+            self.model.close_model_picker();
+            if matches!(target, crate::gui::model::ClickTarget::Content | crate::gui::model::ClickTarget::None) {
+                cx.notify();
+                return;
+            }
+        }
         let action = self.model.click_target(target);
         self.perform(action, window, cx);
     }

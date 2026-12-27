@@ -17,7 +17,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/new", description: "start a fresh session (alias /clear)", takes_arg: false },
     SlashCommand { name: "/clear", description: "alias for /new", takes_arg: false },
     SlashCommand { name: "/compact", description: "compact conversation history into a summary", takes_arg: false },
-    SlashCommand { name: "/model", description: "/model <name> sets model, /model default clears", takes_arg: true },
+    SlashCommand { name: "/model", description: "/model opens model picker, /model <name> overrides, default clears", takes_arg: true },
     SlashCommand { name: "/export", description: "export transcript to markdown", takes_arg: false },
     SlashCommand { name: "/verify", description: "verify selected workspace (cached)", takes_arg: false },
     SlashCommand { name: "/land", description: "/land [message] verifies and commits workspace", takes_arg: true },
@@ -58,6 +58,7 @@ impl GuiState {
             && !self.history_open
             && self.confirm_workspace_remove.is_none()
             && !self.selected_agent().is_some_and(|a| a.pending_approval.is_some())
+            && !self.model_picker_open
     }
 
     pub fn slash_query(&self) -> Option<&str> {

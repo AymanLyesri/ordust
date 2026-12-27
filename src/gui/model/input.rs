@@ -79,8 +79,12 @@ impl GuiState {
                 }
                 Some(agent_id) => match arg {
                     "" => {
-                        self.status_line = format!("model: {} (use /model <name>, /model default clears)", self.effective_model());
-                        Action::Redraw
+                        if self.open_model_picker() {
+                            Action::Redraw
+                        } else {
+                            self.status_line = format!("model: {} (use /model <name>, /model default clears)", self.effective_model());
+                            Action::Redraw
+                        }
                     }
                     "default" | "reset" => Action::SetModel { agent_id, model: None },
                     name => Action::SetModel { agent_id, model: Some(name.to_string()) },

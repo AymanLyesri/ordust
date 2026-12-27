@@ -161,6 +161,8 @@ fn config(url: &str) -> Config {
         editor_cmd: None,
         notifications: true,
         pricing: std::collections::HashMap::new(),
+        fallback_models: Vec::new(),
+        max_cost_usd: None,
     }
 }
 

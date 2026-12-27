@@ -92,6 +92,32 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             }
         }
     }
+    if view.model_picker_open {
+        match key.as_str() {
+            "escape" => {
+                view.close_model_picker();
+                return Action::Redraw;
+            }
+            "up" => {
+                view.move_model_picker(-1);
+                return Action::Redraw;
+            }
+            "down" => {
+                view.move_model_picker(1);
+                return Action::Redraw;
+            }
+            "enter" => return view.model_picker_choose_selected(),
+            "backspace" => {
+                view.model_picker_backspace();
+                return Action::Redraw;
+            }
+            _ if !control && !alt && key.chars().count() == 1 => {
+                view.model_picker_push(&key);
+                return Action::Redraw;
+            }
+            _ => return Action::None,
+        }
+    }
     if view.slash_popover_visible() && !control && !alt {
         match key.as_str() {
             "up" => {

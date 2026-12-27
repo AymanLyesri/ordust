@@ -130,7 +130,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         .map(|a| compact_path(&a.cwd, 24))
         .unwrap_or_else(|| "no workspace".into());
     let model = view.effective_model();
-    let label = format!("{}/{}", shorten(&view.provider, 12), shorten(model, 24));
+    let label = format!("{}/{}", shorten(view.effective_provider(), 12), shorten(model, 24));
     let left = format!("{} | {} | ctx {}/{} ", label, status_cell, tokens, cap);
     let rate = agent.map(|a| a.last_tok_s).unwrap_or(0.0);
     let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
@@ -145,7 +145,11 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         right.push_str(&format!("  |  approval pending: {} {}", approval.tool,
             shorten(&approval.summary.replace(['\r', '\n'], " "), 36)));
     }
-    (left, bar, right, level)
+    let cost_level = view.max_cost_usd.filter(|limit| *limit > 0.0).map(|limit| {
+        let ratio = view.session_cost(agent) / limit;
+        if ratio >= 0.9 { 2 } else if ratio >= 0.75 { 1 } else { 0 }
+    }).unwrap_or(0);
+    (left, bar, right, level.max(cost_level))
 }
 
 pub fn status_bar_text(view: &GuiState) -> String {

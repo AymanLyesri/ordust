@@ -4,6 +4,7 @@ mod compact;
 pub(crate) mod http;
 mod prompt;
 mod sessions;
+mod targets;
 mod verify;
 mod workspaces;
 
@@ -22,6 +23,7 @@ use std::time::Instant;
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
+use crate::pricing::estimate_cost;
 use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage};
 use crate::MAX_DEPTH;
 
@@ -246,6 +248,9 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
     history.push(Message::new("user", Some(brief.to_string())));
     let mut last_signature: Option<String> = None;
     let mut repeats = 0usize;
+    let cost_limit = config.max_cost_usd.filter(|limit| *limit > 0.0);
+    let mut warned_cost_75 = false;
+    let mut warned_cost_90 = false;
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
@@ -258,6 +263,15 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
         };
         if limit > 0 && used >= limit {
             return Err(format!("token budget exceeded ({}/{} tokens); start a new session or raise max_session_tokens", used, limit));
+        }
+        if let Some(cost_limit) = cost_limit {
+            let cost = rt.state.lock().unwrap().agents.iter()
+                .find(|a| a.id == ctx.id)
+                .map(|a| session_cost(config, a))
+                .unwrap_or(0.0);
+            if cost >= cost_limit {
+                return Err(format!("cost budget exceeded (${:.4}/${:.4}); start a new session or raise max_cost_usd", cost, cost_limit));
+            }
         }
         let (messages, comp_usage, compacted) = compact::compact_history(config, &model, &history, &cancel, ratio)?;
         if compacted {
@@ -273,6 +287,30 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
         let response = request(config, &model, &messages, sink, &cancel)?;
         let elapsed_ms = started.elapsed().as_millis();
         record_usage(rt, &ctx.id, &messages, &response.text, response.usage, Some(elapsed_ms));
+        if let Some(cost_limit) = cost_limit {
+            let cost = rt.state.lock().unwrap().agents.iter()
+                .find(|a| a.id == ctx.id)
+                .map(|a| session_cost(config, a))
+                .unwrap_or(0.0);
+            let ratio = cost / cost_limit;
+            if ratio >= 0.75 {
+                let pct = if ratio >= 0.9 && !warned_cost_90 {
+                    warned_cost_90 = true;
+                    Some(90)
+                } else if !warned_cost_75 {
+                    warned_cost_75 = true;
+                    Some(75)
+                } else {
+                    None
+                };
+                if let Some(pct) = pct {
+                    sink.emit(EngineEvent::Notice(format!(
+                        "cost warning: {}% of max_cost_usd used (${:.4}/${:.4})",
+                        pct, cost, cost_limit
+                    )));
+                }
+            }
+        }
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
@@ -404,4 +442,12 @@ fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &
         }
     }
     let _ = save_state(&rt.state_dir, &state);
+}
+
+fn session_cost(config: &Config, agent: &Agent) -> f64 {
+    if agent.reported_cost > 0.0 {
+        return agent.reported_cost;
+    }
+    let model = agent.model.as_deref().unwrap_or(&config.model);
+    estimate_cost(config.pricing.get(model), agent.prompt_tokens, agent.completion_tokens).unwrap_or(0.0)
 }

@@ -1,5 +1,5 @@
 use super::super::GuiView;
-use crate::gui::components::{empty_state, popover};
+use crate::gui::components::{empty_state, pill, popover};
 use crate::gui::model::{
     is_markdown_line, shorten, soft_break_long_tokens, TranscriptKind, SOFT_BREAK_CAP,
     TRANSCRIPT_LINE_HEIGHT, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
@@ -160,6 +160,54 @@ impl GuiView {
             );
         }
         div().w_full().min_w(px(0.0)).flex_shrink_0().flex().pl(px(SLASH_LEFT)).pb(px(SLASH_PAD)).child(col)
+    }
+
+    pub(super) fn render_model_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = self.theme.colors;
+        let mono = cx.theme().mono_font_family.clone();
+        let items = self.model.model_picker_items();
+        let selected = self.model.model_picker_selected;
+        let name = self.model.selected_agent().map(|a| a.name.clone()).unwrap_or_default();
+        let mut col = div().w_full().min_w(px(0.0)).flex().flex_col()
+            .px(px(SPACE_MD + SPACE_XS)).py(px(SPACE_MD)).gap_2();
+        col = col.child(
+            div().text_xs().text_color(c.muted)
+                .child(format!("Models — {}   (type to filter, Up/Down select, Enter choose, Esc close)", name)),
+        );
+        let query_text = if self.model.model_picker_query.is_empty() {
+            "Search models…".to_string()
+        } else {
+            format!("{}▏", self.model.model_picker_query)
+        };
+        col = col.child(
+            div().w_full().min_w(px(0.0)).px(px(SPACE_MD)).py(px(SPACE_SM)).rounded(px(RADIUS_MD)).bg(c.tool_bg)
+                .text_sm().text_color(if self.model.model_picker_query.is_empty() { c.muted } else { c.fg })
+                .child(query_text),
+        );
+        if items.is_empty() {
+            col = col.child(empty_state("no matching models", &c));
+        }
+        for (i, choice) in items.iter().enumerate() {
+            let active = i == selected;
+            let badge_tone = if choice.primary { "accent" } else { "muted" };
+            let row = div()
+                .id(format!("model-choice-{}", i))
+                .w_full().min_w(px(0.0)).flex().items_center().justify_between().gap_3()
+                .px(px(SPACE_MD)).py(px(SPACE_SM)).rounded(px(RADIUS_MD))
+                .bg(if active { c.selected } else { c.tool_bg })
+                .hover(move |s| s.bg(if active { c.selected } else { c.hover }))
+                .on_click(cx.listener(move |this, _ev, window, cx| {
+                    cx.stop_propagation();
+                    let action = this.model.model_picker_choose(i);
+                    this.perform(action, window, cx);
+                }))
+                .child(div().min_w(px(0.0)).truncate().font_family(mono.clone()).text_sm()
+                    .text_color(if active { c.accent } else { c.fg })
+                    .child(format!("{}{}", if active { "▸ " } else { "  " }, choice.label())))
+                .child(pill(choice.badge(), badge_tone, &c));
+            col = col.child(row);
+        }
+        div().flex_1().min_h(px(0.0)).min_w(px(0.0)).overflow_y_scrollbar().child(col)
     }
 
     pub(super) fn render_history_overlay(&self, _cx: &mut Context<Self>) -> impl IntoElement {

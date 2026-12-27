@@ -259,6 +259,8 @@ pub fn config(url: &str, cap: usize) -> Config {
         editor_cmd: None,
         notifications: true,
         pricing: HashMap::new(),
+        fallback_models: Vec::new(),
+        max_cost_usd: None,
     }
 }
 
