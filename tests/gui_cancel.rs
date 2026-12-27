@@ -27,12 +27,13 @@ fn agent(id: &str, name: &str, parent: Option<&str>, status: &str, created: u64)
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
+        token_ratio: 1.0,
     }
 }
 
 fn fixture() -> State {
     State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None }],
         agents: vec![
             agent("a1", "root", None, "working", 1),
             agent("a2", "sibling", None, "idle", 2),

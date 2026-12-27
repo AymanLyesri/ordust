@@ -19,7 +19,7 @@ const MAX_BASH_OUTPUT: usize = 16_384;
 const MAX_READ_OUTPUT: usize = 32_768;
 
 pub use config::credential::Credential;
-pub use engine::{create_workspace, load_session_history, run_agent_turn, run_loop, run_root, Engine};
+pub use engine::{calibrate_ratio, compact_history, create_workspace, estimate_tokens, load_session_history, message_tokens_with_ratio, run_agent_turn, run_loop, run_root, Engine};
 pub use gui::{gui_main, GuiState};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
-pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, State, StderrWriter, ToolCall, Wait, WaitReply, Workspace};
+pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, State, StderrWriter, ToolCall, Usage, Wait, WaitReply, Workspace};

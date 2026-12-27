@@ -89,7 +89,7 @@ pub fn ensure_workspace(state: &mut State, cwd: &Path) -> Workspace {
         return ws.clone();
     }
     let name = cwd.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
-    let ws = Workspace { id: format!("w{}", state.workspaces.len() + 1), name, path };
+    let ws = Workspace { id: format!("w{}", state.workspaces.len() + 1), name, path, system_prompt: None };
     state.workspaces.push(ws.clone());
     ws
 }
@@ -128,6 +128,7 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
+        token_ratio: 1.0,
     }
 }
 

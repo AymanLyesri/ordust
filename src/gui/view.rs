@@ -125,10 +125,17 @@ impl GuiView {
     }
 
     fn drain_events(&mut self, pending: Vec<(String, EngineEvent)>, cx: &mut Context<Self>) {
+        let compacted: Vec<String> = pending.iter()
+            .filter(|(_, ev)| matches!(ev, EngineEvent::Notice(_)))
+            .map(|(id, _)| id.clone())
+            .collect();
         for (id, ev) in pending {
             self.model.apply_event(&id, &ev);
         }
         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+        for id in compacted {
+            self.model.reload_tokens(&id);
+        }
         self.model.sync_queued(self.engine.queued_counts());
         self.apply_scroll_offset();
         cx.notify();
@@ -137,7 +144,9 @@ impl GuiView {
     fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
-        let placeholder = if self.model.prompt_dir.is_some() {
+        let placeholder = if self.model.prompt_workspace.is_some() {
+            "workspace system prompt (empty clears)…".into()
+        } else if self.model.prompt_dir.is_some() {
             "Directory path…".into()
         } else if self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some()) {
             "y / n to approve…".into()
@@ -225,6 +234,25 @@ impl GuiView {
                 }
                 self.sync_input_state("", window, cx);
             }
+            Action::SetWorkspacePrompt { workspace_id, prompt } => {
+                self.model.set_workspace_prompt(&workspace_id, &prompt);
+                self.model.status_line = if prompt.trim().is_empty() {
+                    "cleared workspace system prompt".into()
+                } else {
+                    "updated workspace system prompt".into()
+                };
+                self.sync_input_state("", window, cx);
+            }
+            Action::Compact { agent_id } => {
+                let status = match self.engine.compact(&agent_id) {
+                    Ok(true) => "compacted history".into(),
+                    Ok(false) => "nothing to compact".into(),
+                    Err(e) => e,
+                };
+                self.model.status_line = status;
+                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                self.model.reload_tokens(&agent_id);
+            }
             Action::Cancel { agent_id } => {
                 self.model.status_line = match self.engine.cancel(&agent_id) {
                     Ok(true) => "cancelled turn".into(),
@@ -266,6 +294,7 @@ impl GuiView {
         }
         let approving = self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some())
             && self.model.prompt_dir.is_none()
+            && self.model.prompt_workspace.is_none()
             && !input.control && !input.alt
             && matches!(input.key.as_str(), "y" | "n");
         if approving {
@@ -276,7 +305,7 @@ impl GuiView {
         }
         let special = matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c");
         if !special && !sidebar_key {
             return;
         }
@@ -284,7 +313,8 @@ impl GuiView {
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
-            | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }) || action == Action::Quit {
+            | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }
+            | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }) || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }

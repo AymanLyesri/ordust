@@ -1,11 +1,10 @@
-use crate::tools::truncate;
 use crate::types::{check_cancelled, Config, Message, Usage};
 use super::http;
 use std::sync::atomic::AtomicBool;
 
 pub(crate) const SUMMARY_PREFIX: &str = "[Conversation summary]\n";
 
-pub(crate) fn message_tokens(m: &Message) -> usize {
+pub(crate) fn base_message_tokens(m: &Message) -> usize {
     let mut chars = m.content.as_deref().unwrap_or("").len()
         + m.tool_call_id.as_deref().unwrap_or("").len()
         + m.name.as_deref().unwrap_or("").len();
@@ -15,6 +14,21 @@ pub(crate) fn message_tokens(m: &Message) -> usize {
         }
     }
     (chars + 3) / 4 + 1
+}
+
+pub fn message_tokens_with_ratio(m: &Message, ratio: f32) -> usize {
+    ((base_message_tokens(m) as f32) * ratio.clamp(0.5, 2.0)).round().max(1.0) as usize
+}
+
+pub fn estimate_tokens(messages: &[Message], ratio: f32) -> usize {
+    messages.iter().map(|m| message_tokens_with_ratio(m, ratio)).sum()
+}
+
+pub fn calibrate_ratio(estimate: usize, prompt_tokens: u64, current: f32) -> f32 {
+    if estimate == 0 || prompt_tokens == 0 {
+        return current.clamp(0.5, 2.0);
+    }
+    (prompt_tokens as f32 / estimate as f32).clamp(0.5, 2.0)
 }
 
 pub(crate) fn is_summary(m: &Message) -> bool {
@@ -63,20 +77,20 @@ fn deterministic_summary(oldest: &[Message], prior: Option<&str>) -> String {
             }
         }
     }
-    truncate(&notes.join(" | "), 1500)
+    crate::tools::truncate(&notes.join(" | "), 1500)
 }
 
-pub(crate) fn compact_history(config: &Config, history: &[Message], cancel: &AtomicBool) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+pub fn compact_history(config: &Config, history: &[Message], cancel: &AtomicBool, ratio: f32) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
     check_cancelled(cancel)?;
     let (system, prior_idx, groups) = group_history(history);
-    let sys_tokens: usize = system.iter().map(message_tokens).sum();
+    let sys_tokens = estimate_tokens(&system, ratio);
     let prior = if prior_idx < history.len() {
         history[prior_idx].content.as_deref()
     } else {
         None
     };
-    let prior_tokens = prior.map(|_| message_tokens(&Message::new("user", Some(prior.unwrap_or("").to_string())))).unwrap_or(0);
-    let group_tokens: Vec<usize> = groups.iter().map(|g| g.iter().map(message_tokens).sum()).collect();
+    let prior_tokens = prior.map(|_| message_tokens_with_ratio(&Message::new("user", Some(prior.unwrap_or("").to_string())), ratio)).unwrap_or(0);
+    let group_tokens: Vec<usize> = groups.iter().map(|g| estimate_tokens(g, ratio)).collect();
     let total = sys_tokens + prior_tokens + group_tokens.iter().sum::<usize>();
     if total <= config.context_cap || groups.len() <= 1 {
         return Ok((history.to_vec(), None, false));

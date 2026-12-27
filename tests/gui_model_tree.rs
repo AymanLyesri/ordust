@@ -28,6 +28,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
+        token_ratio: 1.0,
     }
 }
 
@@ -67,7 +68,7 @@ fn detail_y(rows: &[TreeRow], idx: usize) -> f32 {
 fn tree_geometry_renders_rails_and_connectors_to_depth_three() {
     let state_dir = sandbox("gui-geometry");
     let state = State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
             agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
@@ -104,7 +105,7 @@ fn tree_geometry_renders_rails_and_connectors_to_depth_three() {
 fn sibling_order_uses_status_role_label_then_created() {
     let state_dir = sandbox("gui-order");
     let state = State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("o-x", "other-x", None, "w1", "pending", 7, "/work/wt"),
             agent("w-z", "worker-z", None, "w1", "idle", 1, "/work/wt"),
@@ -148,7 +149,7 @@ fn worktree_detail_shows_home_basename_and_cached_git_branch() {
 
     let home = std::env::var("HOME").unwrap();
     let state = State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: repo_str.into() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: repo_str.into(), system_prompt: None }],
         agents: vec![
             agent("h", "home-root", None, "w1", "idle", 1, &home),
             agent("g", "git-root", None, "w1", "idle", 2, repo_str),
@@ -174,7 +175,7 @@ fn tree_labels_and_worktree_text_truncate_at_80_codepoints() {
     let name = "n".repeat(100);
     let dir = format!("/work/{}", "c".repeat(100));
     let state = State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: dir.clone() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: dir.clone(), system_prompt: None }],
         agents: vec![agent("a", &name, None, "w1", "idle", 1, &dir)],
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
@@ -187,8 +188,8 @@ fn collapse_hides_descendants_and_hit_test_ignores_hidden_and_gap_rows() {
     let state_dir = sandbox("gui-collapse-deep");
     let state = State {
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into() },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None },
         ],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
@@ -224,7 +225,7 @@ fn collapse_hides_descendants_and_hit_test_ignores_hidden_and_gap_rows() {
 fn click_on_agent_title_or_detail_line_selects_that_agent() {
     let state_dir = sandbox("gui-click-lines");
     let state = State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
             agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),

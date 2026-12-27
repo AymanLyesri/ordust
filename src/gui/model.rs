@@ -1,17 +1,18 @@
 mod click;
+mod keys;
 mod remove;
 mod tree;
 mod transcript;
 
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, TreeRow, MAX_TREE_TEXT};
-pub use transcript::{compact_path, context_tokens, messages_to_lines, shorten, status_bar_text, TranscriptKind, TranscriptLine};
-pub use crate::{load_session_history, Agent, EngineEvent, Message, State, Workspace};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, State, Workspace};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | x remove | y/n approve | Enter | Esc cancel turn | Ctrl-C";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc cancel turn | Ctrl-C";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -70,6 +71,8 @@ pub enum Action {
     Cancel { agent_id: String },
     Remove { agent_id: String },
     Approve { agent_id: String, allow: bool },
+    SetWorkspacePrompt { workspace_id: String, prompt: String },
+    Compact { agent_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +93,7 @@ pub struct GuiState {
     pub focus: Focus,
     pub input: String,
     pub prompt_dir: Option<String>,
+    pub prompt_workspace: Option<String>,
     pub scroll: usize,
     pub auto_follow: bool,
     pub status_line: String,
@@ -105,7 +109,7 @@ impl GuiState {
         let mut history_tokens = HashMap::new();
         for agent in &state.agents {
             let history = load_session_history(state_dir, &agent.id);
-            history_tokens.insert(agent.id.clone(), context_tokens(&history));
+            history_tokens.insert(agent.id.clone(), context_tokens_with_ratio(&history, agent.token_ratio));
             transcripts.insert(agent.id.clone(), messages_to_lines(&history));
         }
         let collapsed = HashSet::new();
@@ -121,6 +125,7 @@ impl GuiState {
             focus: Focus::Sidebar,
             input: String::new(),
             prompt_dir: None,
+            prompt_workspace: None,
             scroll: 0,
             auto_follow: true,
             status_line: String::new(),
@@ -163,7 +168,7 @@ impl GuiState {
         for agent in &self.state.agents {
             if !self.transcripts.contains_key(&agent.id) {
                 let history = load_session_history(&self.state_dir, &agent.id);
-                self.history_tokens.insert(agent.id.clone(), context_tokens(&history));
+                self.history_tokens.insert(agent.id.clone(), context_tokens_with_ratio(&history, agent.token_ratio));
                 self.transcripts.insert(agent.id.clone(), messages_to_lines(&history));
             }
         }
@@ -274,9 +279,36 @@ impl GuiState {
 
     pub fn cancel_input(&mut self) {
         self.prompt_dir = None;
+        self.prompt_workspace = None;
         self.input.clear();
         self.status_line.clear();
         self.focus = Focus::Sidebar;
+    }
+
+    pub fn start_workspace_prompt(&mut self) -> Action {
+        let Some(ws_id) = self.selected_workspace() else { return Action::Redraw };
+        let prompt = self.state.workspaces.iter()
+            .find(|w| w.id == ws_id).and_then(|w| w.system_prompt.clone()).unwrap_or_default();
+        self.prompt_workspace = Some(ws_id);
+        self.input = prompt;
+        self.focus = Focus::Input;
+        self.status_line = "workspace system prompt: enter text (empty clears)".into();
+        Action::Redraw
+    }
+
+    pub fn set_workspace_prompt(&mut self, workspace_id: &str, prompt: &str) {
+        let value = if prompt.trim().is_empty() { None } else { Some(prompt.to_string()) };
+        if let Some(ws) = self.state.workspaces.iter_mut().find(|w| w.id == workspace_id) {
+            ws.system_prompt = value;
+        }
+        let _ = save_state(&self.state_dir, &self.state);
+    }
+
+    pub fn reload_tokens(&mut self, agent_id: &str) {
+        let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
+            .map(|a| a.token_ratio).unwrap_or(1.0);
+        let history = load_session_history(&self.state_dir, agent_id);
+        self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));
     }
 
     pub fn set_input(&mut self, text: String) {
@@ -346,6 +378,9 @@ impl GuiState {
                     .map(|a| a.name.as_str()).unwrap_or(agent_id);
                 self.status_line = format!("{}: {}", name, status);
             }
+            EngineEvent::Notice(text) => {
+                lines.push(TranscriptLine { kind: TranscriptKind::Notice, text: text.clone() });
+            }
             EngineEvent::Done(text) => {
                 let name = self.state.agents.iter().find(|a| a.id == agent_id)
                     .map(|a| a.name.as_str()).unwrap_or(agent_id);
@@ -358,6 +393,9 @@ impl GuiState {
                 self.status_line = format!("{}: error {}", name, shorten(err, 80));
             }
         }
+        let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
+            .map(|a| a.token_ratio.clamp(0.5, 2.0)).unwrap_or(1.0);
+        let added = (added as f32 * ratio).round() as usize;
         let total = self.history_tokens.get(agent_id).copied().unwrap_or(0) + added;
         self.history_tokens.insert(agent_id.to_string(), total);
         if self.auto_follow {
@@ -378,100 +416,6 @@ impl GuiState {
     }
 
     pub fn handle_key(&mut self, input: KeyInput) -> Action {
-        let KeyInput { key, control, alt, .. } = input;
-        if control && (key == "c" || key == "d") {
-            return Action::Quit;
-        }
-        if !control && !alt && self.prompt_dir.is_none() {
-            if let Some(a) = self.selected_agent().filter(|a| a.pending_approval.is_some()) {
-                match key.as_str() {
-                    "y" => return Action::Approve { agent_id: a.id.clone(), allow: true },
-                    "n" => return Action::Approve { agent_id: a.id.clone(), allow: false },
-                    _ => {}
-                }
-            }
-        }
-        match key.as_str() {
-            "tab" => {
-                self.toggle_focus();
-                return Action::Redraw;
-            }
-            "pageup" => {
-                self.scroll_transcript(-5);
-                return Action::Redraw;
-            }
-            "pagedown" => {
-                self.scroll_transcript(5);
-                return Action::Redraw;
-            }
-            "escape" => {
-                if self.focus == Focus::Input || self.prompt_dir.is_some() {
-                    self.cancel_input();
-                    return Action::Redraw;
-                }
-                return self.selected_agent()
-                    .filter(|a| a.status == "working" || a.status == "blocked")
-                    .map(|a| Action::Cancel { agent_id: a.id.clone() })
-                    .unwrap_or(Action::Redraw);
-            }
-            "enter" => {
-                return match self.handle_input_enter() {
-                    Some(InputAction::Submit { agent_id, prompt }) => Action::Submit { agent_id, prompt },
-                    Some(InputAction::Reply { agent_id, text }) => Action::Reply { agent_id, text },
-                    Some(InputAction::Approve { agent_id, allow }) => Action::Approve { agent_id, allow },
-                    Some(InputAction::NewWorkspace { path }) => Action::NewWorkspace { path },
-                    None => Action::Redraw,
-                };
-            }
-            _ => {}
-        }
-        if self.focus == Focus::Sidebar && !control && !alt {
-            match key.as_str() {
-                "up" | "k" => {
-                    self.move_selection(-1);
-                    Action::Redraw
-                }
-                "down" | "j" => {
-                    self.move_selection(1);
-                    Action::Redraw
-                }
-                "left" => {
-                    if let Some(ws) = self.selected_workspace() {
-                        self.collapse_workspace(&ws);
-                    }
-                    Action::Redraw
-                }
-                "right" => {
-                    if let Some(ws) = self.selected_workspace() {
-                        self.expand_workspace(&ws);
-                    }
-                    Action::Redraw
-                }
-                "q" => Action::Quit,
-                "x" => self.selected_agent()
-                    .map(|a| Action::Remove { agent_id: a.id.clone() })
-                    .unwrap_or(Action::Redraw),
-                "w" => {
-                    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                    self.start_new_workspace(&cwd);
-                    Action::Redraw
-                }
-                _ => Action::None,
-            }
-        } else if self.focus == Focus::Input && !control && !alt {
-            match key.as_str() {
-                "backspace" => {
-                    self.input.pop();
-                    Action::Redraw
-                }
-                _ if key.chars().count() == 1 => {
-                    self.input.push_str(&key);
-                    Action::Redraw
-                }
-                _ => Action::None,
-            }
-        } else {
-            Action::None
-        }
+        keys::handle_key(self, input)
     }
 }

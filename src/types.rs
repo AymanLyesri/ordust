@@ -121,6 +121,8 @@ pub struct Agent {
     pub pending_question: Option<String>,
     #[serde(default)]
     pub pending_approval: Option<PendingApproval>,
+    #[serde(default)]
+    pub token_ratio: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -128,6 +130,8 @@ pub struct Workspace {
     pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -205,6 +209,7 @@ pub enum EngineEvent {
     ToolCall { name: String, arguments: String },
     ToolResult { name: String, result: String },
     Status(String),
+    Notice(String),
     Done(String),
     Error(String),
 }
@@ -227,6 +232,9 @@ impl<W: Write, E: Write> EventSink for IoEventSink<'_, W, E> {
             }
             EngineEvent::ToolCall { name, arguments } => {
                 let _ = writeln!(self.err, "tool {}: {}", name, truncate(&arguments, 200));
+            }
+            EngineEvent::Notice(text) => {
+                let _ = writeln!(self.err, "{}", text);
             }
             _ => {}
         }
@@ -253,9 +261,9 @@ pub(crate) struct AgentCtx {
     pub(crate) depth: usize,
 }
 
-pub(crate) struct Usage {
-    pub(crate) prompt_tokens: Option<u64>,
-    pub(crate) completion_tokens: Option<u64>,
+pub struct Usage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
 }
 
 pub(crate) struct StreamResult {

@@ -278,12 +278,13 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
+        token_ratio: 1.0,
     }
 }
 
 pub fn state_with(root: &Path, state: &Path) -> State {
     State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string() }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None }],
         agents: vec![agent("a1", "root", root, state)],
     }
 }

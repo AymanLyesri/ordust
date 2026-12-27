@@ -1,22 +1,23 @@
+mod api;
 mod approval;
 mod compact;
 mod http;
+mod prompt;
 
+pub use api::Engine;
+pub use compact::{calibrate_ratio, compact_history, estimate_tokens, message_tokens_with_ratio};
 use approval::{check_approval, Approval};
-use compact::{compact_history, message_tokens};
 use http::request;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex};
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
-use crate::types::{check_cancelled, Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage, Wait, WaitReply};
+use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage};
 use crate::MAX_DEPTH;
 
 pub fn run_loop<W: Write, E: Write>(
@@ -102,217 +103,6 @@ fn agent_depth(state: &State, agent: &Agent) -> usize {
     depth
 }
 
-#[derive(Default)]
-struct QueueState {
-    pending: HashMap<String, VecDeque<String>>,
-    active: HashSet<String>,
-    removed: HashSet<String>,
-    done: Arc<Condvar>,
-}
-
-pub struct Engine {
-    pub rt: Arc<Runtime>,
-    tx: mpsc::Sender<(String, EngineEvent)>,
-    queue: Arc<Mutex<QueueState>>,
-}
-
-impl Engine {
-    pub fn new(config: Config, state: State, state_dir: PathBuf) -> (Self, mpsc::Receiver<(String, EngineEvent)>) {
-        let (tx, rx) = mpsc::channel();
-        let rt = Arc::new(Runtime {
-            state: Mutex::new(state), config, state_dir, events: Some(tx.clone()),
-            asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
-            cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
-        });
-        (Self { rt, tx, queue: Arc::new(Mutex::new(QueueState::default())) }, rx)
-    }
-
-    pub fn submit(&self, agent_id: &str, prompt: &str) -> Result<bool, String> {
-        if prompt.trim().is_empty() {
-            return Err("prompt must not be empty".into());
-        }
-        let agent = {
-            let state = self.rt.state.lock().unwrap();
-            state.agents.iter().find(|a| a.id == agent_id).cloned()
-                .ok_or_else(|| format!("unknown agent {}", agent_id))?
-        };
-        if agent.status == "blocked" && agent.pending_question.is_some() {
-            return self.reply(agent_id, prompt);
-        }
-        if agent.status == "blocked" && agent.pending_approval.is_some() {
-            return Err(format!("approval pending for agent {} (use approve)", agent_id));
-        }
-        let started = {
-            let mut q = self.queue.lock().unwrap();
-            if q.active.contains(agent_id) {
-                q.pending.entry(agent_id.to_string()).or_default().push_back(prompt.to_string());
-                false
-            } else {
-                q.active.insert(agent_id.to_string());
-                true
-            }
-        };
-        if started {
-            let rt = Arc::clone(&self.rt);
-            let tx = self.tx.clone();
-            let queue = Arc::clone(&self.queue);
-            let mut next_prompt = prompt.to_string();
-            rt.active.lock().unwrap().insert(agent.id.clone());
-            rt.cancel_token(&agent.id).store(false, Ordering::SeqCst);
-            thread::spawn(move || {
-                loop {
-                    rt.active.lock().unwrap().insert(agent.id.clone());
-                    let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
-                    let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
-                    let next = {
-                        let mut q = queue.lock().unwrap();
-                        let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());
-                        if next.is_none() || q.removed.contains(&agent.id) {
-                            q.active.remove(&agent.id);
-                            q.done.notify_all();
-                            None
-                        } else {
-                            next
-                        }
-                    };
-                    match next {
-                        Some(p) => {
-                            rt.cancel_token(&agent.id).store(false, Ordering::SeqCst);
-                            next_prompt = p;
-                        }
-                        None => break,
-                    }
-                }
-                let mut active = rt.active.lock().unwrap();
-                active.remove(&agent.id);
-                rt.active_condvar.notify_all();
-            });
-        }
-        Ok(started)
-    }
-
-    pub fn reply(&self, agent_id: &str, text: &str) -> Result<bool, String> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err("reply must not be empty".into());
-        }
-        let mut asks = self.rt.asks.lock().unwrap();
-        let wait = asks.get(agent_id).map(|(w, d)| (w.clone(), d.is_some())).unwrap_or((Wait::Question, true));
-        if !matches!(wait.0, Wait::Question) || wait.1 {
-            return Err(format!("agent {} is not waiting for a reply", agent_id));
-        }
-        {
-            let mut state = self.rt.state.lock().unwrap();
-            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
-                a.status = "working".into();
-                a.pending_question = None;
-            }
-            let _ = save_state(&self.rt.state_dir, &state);
-        }
-        asks.insert(agent_id.to_string(), (Wait::Question, Some(WaitReply::Question(text.to_string()))));
-        if let Some(tx) = &self.rt.events {
-            let _ = tx.send((agent_id.to_string(), EngineEvent::Status("working".into())));
-        }
-        self.rt.ask_condvar.notify_all();
-        Ok(true)
-    }
-
-    pub fn approve(&self, agent_id: &str, allow: bool) -> Result<bool, String> {
-        let mut asks = self.rt.asks.lock().unwrap();
-        let wait = asks.get(agent_id).map(|(w, d)| (w.clone(), d.is_some())).unwrap_or((Wait::Question, true));
-        let Wait::Approval(approval) = wait.0 else {
-            return Err(format!("agent {} is not waiting for approval", agent_id));
-        };
-        if wait.1 {
-            return Err(format!("agent {} is not waiting for approval", agent_id));
-        }
-        {
-            let mut state = self.rt.state.lock().unwrap();
-            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
-                a.status = "working".into();
-                a.pending_approval = None;
-            }
-            let _ = save_state(&self.rt.state_dir, &state);
-        }
-        asks.insert(agent_id.to_string(), (Wait::Approval(approval), Some(WaitReply::Approval(allow))));
-        if let Some(tx) = &self.rt.events {
-            let _ = tx.send((agent_id.to_string(), EngineEvent::Status("working".into())));
-        }
-        self.rt.ask_condvar.notify_all();
-        Ok(true)
-    }
-
-    pub fn cancel(&self, agent_id: &str) -> Result<bool, String> {
-        let exists = self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id);
-        if !exists {
-            return Err(format!("unknown agent {}", agent_id));
-        }
-        let asked = self.rt.asks.lock().unwrap().contains_key(agent_id);
-        let active = self.rt.is_active(agent_id);
-        self.rt.cancel_token(agent_id).store(true, Ordering::SeqCst);
-        self.rt.ask_condvar.notify_all();
-        Ok(active || asked)
-    }
-
-    pub fn remove(&self, agent_id: &str) -> Result<(), String> {
-        if !self.rt.state.lock().unwrap().agents.iter().any(|a| a.id == agent_id) {
-            return Err(format!("unknown agent {}", agent_id));
-        }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let ids = loop {
-            let ids = descendants(&self.rt.state.lock().unwrap(), agent_id);
-            for id in &ids {
-                let _ = self.cancel(id);
-            }
-            {
-                let mut q = self.queue.lock().unwrap();
-                for id in &ids {
-                    q.pending.remove(id);
-                    q.removed.insert(id.clone());
-                }
-            }
-            if self.rt.wait_inactive(&ids, deadline) {
-                let current = descendants(&self.rt.state.lock().unwrap(), agent_id);
-                if current == ids {
-                    break ids;
-                }
-            } else {
-                break descendants(&self.rt.state.lock().unwrap(), agent_id);
-            }
-        };
-        for id in &ids {
-            self.rt.cancels.lock().unwrap().remove(id);
-            self.rt.asks.lock().unwrap().remove(id);
-        }
-        self.rt.ask_condvar.notify_all();
-        {
-            let mut q = self.queue.lock().unwrap();
-            for id in &ids {
-                q.active.remove(id);
-                q.removed.insert(id.clone());
-            }
-            while ids.iter().any(|id| q.active.contains(id)) {
-                let done = Arc::clone(&q.done);
-                let (guard, _) = done.wait_timeout(q, Duration::from_millis(50)).unwrap();
-                q = guard;
-            }
-        }
-        let mut state = self.rt.state.lock().unwrap();
-        state.agents.retain(|a| !ids.contains(&a.id));
-        save_state(&self.rt.state_dir, &state)
-    }
-
-    pub fn is_active(&self, agent_id: &str) -> bool {
-        self.queue.lock().unwrap().active.contains(agent_id) || self.rt.is_active(agent_id)
-    }
-
-    pub fn queued_counts(&self) -> HashMap<String, usize> {
-        self.queue.lock().unwrap().pending.iter()
-            .filter_map(|(id, q)| (!q.is_empty()).then_some((id.clone(), q.len())))
-            .collect()
-    }
-}
-
 struct ActiveGuard<'a>(&'a Runtime, &'a str);
 impl Drop for ActiveGuard<'_> {
     fn drop(&mut self) {
@@ -322,7 +112,7 @@ impl Drop for ActiveGuard<'_> {
     }
 }
 
-fn descendants(state: &State, root: &str) -> Vec<String> {
+pub(crate) fn descendants(state: &State, root: &str) -> Vec<String> {
     let mut ids = vec![root.to_string()];
     let mut i = 0;
     while i < ids.len() {
@@ -362,18 +152,26 @@ pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &m
 fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
     let config = &rt.config;
     let cancel = rt.cancel_token(&ctx.id);
+    let ratio = rt.state.lock().unwrap().agents.iter()
+        .find(|a| a.id == ctx.id).map(|a| a.token_ratio.clamp(0.5, 2.0)).unwrap_or(1.0);
     let mut history = load_session_history(&rt.state_dir, &ctx.id);
-    if history.is_empty() && !config.system_prompt.is_empty() {
-        history.push(Message::new("system", Some(config.system_prompt.clone())));
+    while history.first().is_some_and(|m| m.role == "system") {
+        history.remove(0);
+    }
+    let sys = prompt::compose_system_prompt(rt, ctx);
+    if !sys.is_empty() {
+        history.insert(0, Message::new("system", Some(sys)));
     }
     history.push(Message::new("user", Some(brief.to_string())));
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
-        let (messages, comp_usage, compacted) = compact_history(config, &history, &cancel)?;
+        let (messages, comp_usage, compacted) = compact::compact_history(config, &history, &cancel, ratio)?;
         if compacted {
+            let removed = history.len() - messages.len();
             history = messages.clone();
             append_session(rt, &ctx.id, &history);
+            sink.emit(EngineEvent::Notice(format!("compacted {} messages -> summary", removed)));
             if let Some(u) = comp_usage {
                 record_usage(rt, &ctx.id, &[], "", Some(u));
             }
@@ -454,15 +252,18 @@ fn execute_calls(
 }
 
 fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &str, usage: Option<Usage>) {
-    let prompt = usage.as_ref().and_then(|u| u.prompt_tokens)
-        .unwrap_or_else(|| messages.iter().map(message_tokens).sum::<usize>() as u64);
-    let completion = usage.as_ref().and_then(|u| u.completion_tokens)
-        .unwrap_or_else(|| message_tokens(&Message::new("assistant", Some(text.to_string()))) as u64);
     let mut state = rt.state.lock().unwrap();
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+        let ratio = a.token_ratio.clamp(0.5, 2.0);
+        let prompt = usage.as_ref().and_then(|u| u.prompt_tokens)
+            .unwrap_or_else(|| estimate_tokens(messages, ratio) as u64);
+        let completion = usage.as_ref().and_then(|u| u.completion_tokens)
+            .unwrap_or_else(|| message_tokens_with_ratio(&Message::new("assistant", Some(text.to_string())), ratio) as u64);
+        if let Some(actual) = usage.as_ref().and_then(|u| u.prompt_tokens) {
+            a.token_ratio = calibrate_ratio(estimate_tokens(messages, 1.0), actual, ratio);
+        }
         a.prompt_tokens = a.prompt_tokens.saturating_add(prompt);
         a.completion_tokens = a.completion_tokens.saturating_add(completion);
     }
     let _ = save_state(&rt.state_dir, &state);
 }
-

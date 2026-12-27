@@ -1,5 +1,5 @@
 use super::GuiState;
-use crate::Message;
+use crate::{estimate_tokens, Message};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptKind {
@@ -7,6 +7,7 @@ pub enum TranscriptKind {
     Assistant,
     ToolCall,
     ToolResult,
+    Notice,
     Error,
 }
 
@@ -46,18 +47,30 @@ pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
     lines
 }
 
+pub fn context_tokens_with_ratio(messages: &[Message], ratio: f32) -> usize {
+    estimate_tokens(messages, ratio)
+}
+
 pub fn context_tokens(messages: &[Message]) -> usize {
-    messages.iter().map(|m| {
-        let mut chars = m.content.as_deref().unwrap_or("").len()
-            + m.tool_call_id.as_deref().unwrap_or("").len()
-            + m.name.as_deref().unwrap_or("").len();
-        if let Some(calls) = &m.tool_calls {
-            for c in calls {
-                chars += c.id.len() + c.function.name.len() + c.function.arguments.len();
-            }
-        }
-        (chars + 3) / 4 + 1
-    }).sum()
+    context_tokens_with_ratio(messages, 1.0)
+}
+
+pub fn context_bar_level(tokens: usize, cap: usize) -> u8 {
+    if cap == 0 {
+        return 0;
+    }
+    let pct = tokens as f32 / cap as f32;
+    if pct >= 0.9 { 2 } else if pct >= 0.75 { 1 } else { 0 }
+}
+
+pub fn context_bar(tokens: usize, cap: usize) -> (String, u8) {
+    let level = context_bar_level(tokens, cap);
+    let filled = if cap == 0 {
+        0
+    } else {
+        (tokens.saturating_mul(10) / cap).min(10)
+    };
+    (format!("[{}{}]", "█".repeat(filled), "░".repeat(10 - filled)), level)
 }
 
 pub fn shorten(s: &str, max: usize) -> String {
@@ -80,8 +93,9 @@ pub fn compact_path(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-pub fn status_bar_text(view: &GuiState) -> String {
+pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let (tokens, cap) = view.context_usage();
+    let (bar, level) = context_bar(tokens, cap);
     let agent = view.selected_agent();
     let status = agent.map(|a| a.status.as_str()).unwrap_or("idle");
     let prompt = agent.map(|a| a.prompt_tokens).unwrap_or(0);
@@ -92,13 +106,19 @@ pub fn status_bar_text(view: &GuiState) -> String {
     let cwd = agent
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
-    let mut text = format!("{}  |  {}  |  ctx {}/{}  |  ↑{} ↓{}  |  {} queued  |  {}", view.model, status, tokens, cap, prompt, completion, queued, cwd);
+    let left = format!("{}  |  {}  |  ctx {}/{} ", view.model, status, tokens, cap);
+    let mut right = format!("  |  ↑{} ↓{}  |  {} queued  |  {}", prompt, completion, queued, cwd);
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
-        text.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
+        right.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
     }
     if let Some(approval) = agent.and_then(|a| a.pending_approval.as_ref()) {
-        text.push_str(&format!("  |  approval pending: {} {}", approval.tool,
+        right.push_str(&format!("  |  approval pending: {} {}", approval.tool,
             shorten(&approval.summary.replace(['\r', '\n'], " "), 60)));
     }
-    text
+    (left, bar, right, level)
+}
+
+pub fn status_bar_text(view: &GuiState) -> String {
+    let (left, bar, right, _) = status_bar_parts(view);
+    format!("{}{}{}", left, bar, right)
 }

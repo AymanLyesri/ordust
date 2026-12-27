@@ -170,6 +170,7 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
+        token_ratio: 1.0,
     }
 }
 
@@ -208,7 +209,7 @@ fn queued_prompt_delivered_at_turn_boundary() {
         sse_response(&[text_frame("SECOND", Some("stop"))]),
     ], true);
     let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     };
     let (engine, rx) = Engine::new(config(&server.url), state, sb.state.clone());
@@ -235,7 +236,7 @@ fn engine_emits_events_for_tool_turn() {
         sse_response(&[text_frame("ALL DONE", Some("stop"))]),
     ], false);
     let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     };
     let rt = Arc::new(Runtime {
@@ -284,7 +285,7 @@ fn continue_in_gui_loads_session_context() {
     fs::create_dir_all(sb.state.join("sessions")).unwrap();
     fs::write(sb.state.join("sessions/a1.jsonl"), serde_json::to_string(&prior).unwrap() + "\n").unwrap();
     let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "done")],
     };
     let rt = Arc::new(Runtime {
@@ -347,7 +348,7 @@ fn run_root_reconciles_stale_working_agents() {
     let server = FakeServer::start(vec![sse_response(&[text_frame("OK", Some("stop"))])], false);
     let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
     let state = State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string() }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
         agents: vec![stale],
     };
     ordust::save_state(&sb.state, &state).unwrap();

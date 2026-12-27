@@ -4,7 +4,7 @@ use super::{
     SIDEBAR_WIDTH, STATUS_HEIGHT, TOOL_BG, USER_BG, WORKING,
 };
 use crate::gui::model::{
-    compact_path, format_tree_row, shorten, status_bar_text, status_glyph, tree_detail_line,
+    compact_path, format_tree_row, shorten, status_bar_parts, status_glyph, tree_detail_line,
     AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
 };
 use gpui::{div, prelude::*, px, Context, Render, Window};
@@ -146,6 +146,7 @@ impl super::GuiView {
                 TranscriptKind::Assistant => ("", color(FG), None),
                 TranscriptKind::ToolCall => ("tool ", color(ACCENT), Some(color(TOOL_BG))),
                 TranscriptKind::ToolResult => ("result ", color(MUTED), Some(color(TOOL_BG))),
+                TranscriptKind::Notice => ("notice ", color(MUTED), Some(color(TOOL_BG))),
                 TranscriptKind::Error => ("error ", color(ERROR), Some(color(TOOL_BG))),
             };
             let mut item = div().text_sm().whitespace_normal().font_family(mono.clone())
@@ -194,8 +195,19 @@ impl Render for super::GuiView {
         };
         let header_color = agent.as_ref().map(|a| status_color(&a.status)).unwrap_or_else(|| color(MUTED));
         let cancellable = agent.as_ref().is_some_and(|a| a.status == "working" || a.status == "blocked");
-        let prompt_prefix = if self.model.prompt_dir.is_some() { "dir> " } else { "❯  " };
-        let status = status_bar_text(&self.model);
+        let prompt_prefix = if self.model.prompt_workspace.is_some() {
+            "sys> "
+        } else if self.model.prompt_dir.is_some() {
+            "dir> "
+        } else {
+            "❯  "
+        };
+        let (status_left, status_bar, status_right, status_level) = status_bar_parts(&self.model);
+        let status_bar_color = match status_level {
+            2 => color(ERROR),
+            1 => color(WORKING),
+            _ => color(MUTED),
+        };
         div()
             .size_full()
             .flex()
@@ -283,7 +295,9 @@ impl Render for super::GuiView {
                             .font_family(mono)
                             .text_xs()
                             .text_color(color(MUTED))
-                            .child(status),
+                            .child(status_left)
+                            .child(div().text_color(status_bar_color).child(status_bar))
+                            .child(status_right),
                     ),
             )
     }

@@ -187,12 +187,12 @@ fn config_file(path: &Path, credential: &Path, extra: Value) {
 fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String> {
     let root = state_dir.parent().unwrap();
     let state = ordust::State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string() }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None }],
         agents: vec![ordust::Agent {
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),
             session_file: state_dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None,
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None, token_ratio: 1.0,
         }],
     };
     let rt = Arc::new(ordust::Runtime {
