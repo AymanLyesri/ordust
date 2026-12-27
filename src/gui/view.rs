@@ -1,9 +1,10 @@
 mod actions;
 mod input;
 mod render;
+mod transcript_interaction;
 
 use super::model::{
-    notification_target, send_notification, shorten, sidebar_keys, Action, Focus,
+    notification_target, page_scroll_delta, send_notification, shorten, sidebar_keys, Action, Focus,
     GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
     ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH,
 };
@@ -34,6 +35,7 @@ pub struct GuiView {
     geometry: LayoutGeometry,
     dragging: bool,
     transcript_click: bool,
+    pending_click_line: Option<usize>,
     separator_click: bool,
     resizing_sidebar: Option<f32>,
     picker_tx: mpsc::Sender<PathBuf>,
@@ -118,6 +120,7 @@ impl GuiView {
             },
             dragging: false,
             transcript_click: false,
+            pending_click_line: None,
             separator_click: false,
             resizing_sidebar: None,
             picker_tx,
@@ -259,17 +262,6 @@ impl GuiView {
         }
     }
 
-    fn apply_scroll_offset(&self) {
-        if self.model.auto_follow {
-            self.transcript_scroll.scroll_to_bottom();
-            return;
-        }
-        let max_y = self.transcript_scroll.max_offset().y;
-        let lines = self.model.scroll as f32 * 18.0;
-        let y = (-px(lines)).max(-max_y).min(px(0.0));
-        self.transcript_scroll.set_offset(point(px(0.0), y));
-    }
-
     fn apply_help_scroll(&self) {
         let max_y = self.help_scroll.max_offset().y;
         let lines = self.model.help_scroll as f32 * crate::gui::model::HELP_ROW_HEIGHT;
@@ -344,6 +336,15 @@ impl GuiView {
             return;
         }
         window.prevent_default();
+        if matches!(input.key.as_str(), "pageup" | "pagedown") && !modal && !slash && !mention {
+            let delta = page_scroll_delta(
+                self.transcript_scroll.bounds().size.height.as_f32(),
+                input.key == "pagedown",
+            );
+            self.scroll_by_pixels(delta);
+            cx.notify();
+            return;
+        }
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }

@@ -4,7 +4,7 @@ mod transcript;
 
 use super::GuiView;
 use crate::gui::model::{
-    status_bar_parts, window_title, Action, LayoutGeometry, ROW_HEIGHT, ARROW_WIDTH,
+    shorten, status_bar_parts, window_title, Action, LayoutGeometry, ROW_HEIGHT, ARROW_WIDTH,
     HEADER_HEIGHT, STATUS_HEIGHT,
 };
 use crate::gui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD};
@@ -190,6 +190,11 @@ impl Render for GuiView {
                             .text_xs()
                             .text_color(c.muted)
                             .child(div().flex_1().min_w(px(0.0)).overflow_hidden().truncate().child(status_left))
+                            .when(!self.model.status_line.is_empty(), |s| s.child(
+                                div().flex_shrink_0().overflow_hidden().truncate()
+                                    .text_color(if self.model.status_line == "copied" { c.done } else { c.accent })
+                                    .child(shorten(&self.model.status_line, 40)),
+                            ))
                             .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar))
                             .child(div().min_w(px(0.0)).flex_shrink_1().overflow_hidden().truncate().child(status_right)),
                     ),

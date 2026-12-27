@@ -1,12 +1,12 @@
 use super::super::GuiView;
 use crate::gui::components::{button, empty_state, pill, popover, ButtonKind};
 use crate::gui::model::{
-    is_destructive_command, is_markdown_line, shorten, soft_break_long_tokens, tool_needs_toggle,
-    tool_preview, Action, TranscriptKind, SOFT_BREAK_CAP, TRANSCRIPT_LINE_HEIGHT, SLASH_LEFT,
-    SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
+    is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
+    soft_break_long_tokens, tool_needs_toggle, tool_preview, Action, TranscriptKind,
+    SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
 use crate::gui::theme::{RADIUS_MD, SPACE_MD, SPACE_SM, SPACE_XS};
-use gpui::{div, prelude::*, px, Context, MouseButton, Window};
+use gpui::{div, prelude::*, px, Context, MouseButton, MouseMoveEvent, Window};
 use gpui_component::{
     scroll::{ScrollableElement, Scrollbar},
     text::TextView,
@@ -23,16 +23,11 @@ fn markdown_id(text: &str) -> String {
 }
 
 impl GuiView {
-    pub(super) fn render_transcript(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_transcript(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();
-        let viewport = self.transcript_viewport_lines(window);
-        let total = self.model.transcript_len();
-        let (start, lines) = self.model.transcript_window(viewport);
+        let lines = self.model.transcript_lines();
         let mut body = div().w_full().min_w(px(0.0)).flex().flex_col().px(px(SPACE_MD - SPACE_XS)).py(px(SPACE_MD)).gap_2();
-        if start > 0 {
-            body = body.child(div().h(px(start as f32 * TRANSCRIPT_LINE_HEIGHT)).flex_shrink_0());
-        }
         let banner = |text: String| {
             div()
                 .w_full().min_w(px(0.0)).overflow_hidden().px(px(SPACE_MD)).py(px(SPACE_XS))
@@ -105,23 +100,42 @@ impl GuiView {
         let selection = self.model.selection_range();
         let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
         let current_match = self.model.current_match();
-        for (i, line) in lines.iter().enumerate() {
-            let index = start + i;
+        for (index, line) in lines.iter().enumerate() {
             let is_tool = matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult);
+            let is_user = is_right_aligned(line.kind);
             let result_error = line.kind == TranscriptKind::ToolResult && line.text.starts_with("error:");
-            let (prefix, text_color, block_bg) = match line.kind {
-                TranscriptKind::User => ("you  ", c.fg, Some(c.user_bg)),
-                TranscriptKind::Assistant => ("", c.fg, None),
-                TranscriptKind::ToolCall => ("tool ", c.accent, Some(c.tool_bg)),
-                TranscriptKind::ToolResult => ("result ", if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
-                TranscriptKind::Notice => ("notice ", c.muted, Some(c.tool_bg)),
-                TranscriptKind::Error => ("error ", c.error, Some(c.tool_bg)),
+            let (text_color, block_bg) = match line.kind {
+                TranscriptKind::User => (c.fg, None),
+                TranscriptKind::Assistant => (c.fg, None),
+                TranscriptKind::ToolCall => (c.accent, Some(c.tool_bg)),
+                TranscriptKind::ToolResult => (if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
+                TranscriptKind::Notice => (c.muted, Some(c.tool_bg)),
+                TranscriptKind::Error => (c.error, Some(c.tool_bg)),
             };
             let expanded = self.model.is_tool_expanded(index);
             let (display, _) = if is_tool { tool_preview(&line.text, expanded) } else { (line.text.clone(), false) };
             let toggle_needed = is_tool && tool_needs_toggle(&line.text);
             let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm().flex().flex_col().gap_1();
-            if is_markdown_line(line.kind) {
+            if is_user {
+                item = item.items_end().on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
+                    cx.stop_propagation();
+                    this.click_transcript_line(index, cx);
+                })).on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
+                    if ev.dragging() {
+                        this.drag_over_line(index, cx);
+                    }
+                }));
+                item = item.child(
+                    div().w_full().flex().justify_end()
+                        .child(
+                            div().max_w(px(USER_BUBBLE_MAX_WIDTH)).min_w(px(0.0))
+                                .rounded(px(RADIUS_MD)).border_1().border_color(c.border).bg(c.user_bg)
+                                .px(px(SPACE_MD)).py(px(SPACE_XS))
+                                .font_family(mono.clone()).text_color(text_color).whitespace_normal()
+                                .child(soft_break_long_tokens(&display, SOFT_BREAK_CAP)),
+                        ),
+                );
+            } else if is_markdown_line(line.kind) {
                 item = item.child(
                     TextView::markdown(markdown_id(&line.text), line.text.clone())
                         .selectable(false)
@@ -132,8 +146,20 @@ impl GuiView {
                 item = item.child(
                     div().font_family(mono.clone()).text_color(text_color)
                         .whitespace_normal()
-                        .child(soft_break_long_tokens(&format!("{}{}", prefix, display), SOFT_BREAK_CAP)),
+                        .child(soft_break_long_tokens(&format!("{}{}", message_prefix(line.kind), display), SOFT_BREAK_CAP)),
                 );
+            }
+            if !is_user {
+                item = item
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
+                        cx.stop_propagation();
+                        this.click_transcript_line(index, cx);
+                    }))
+                    .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
+                        if ev.dragging() {
+                            this.drag_over_line(index, cx);
+                        }
+                    }));
             }
             if is_tool {
                 let mut actions = div().flex().items_center().gap_2().px(px(SPACE_XS));
@@ -173,10 +199,6 @@ impl GuiView {
                 item = item.px(px(SPACE_MD)).py(px(SPACE_XS)).rounded(px(RADIUS_MD)).bg(bg);
             }
             body = body.child(item);
-        }
-        let below = total.saturating_sub(start + lines.len());
-        if below > 0 {
-            body = body.child(div().h(px(below as f32 * TRANSCRIPT_LINE_HEIGHT)).flex_shrink_0());
         }
         div()
             .flex_1()
