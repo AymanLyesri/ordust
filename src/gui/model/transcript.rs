@@ -82,12 +82,15 @@ pub fn compact_path(s: &str, max: usize) -> String {
 
 pub fn status_bar_text(view: &GuiState) -> String {
     let (tokens, cap) = view.context_usage();
-    let status = view.selected_agent().map(|a| a.status.as_str()).unwrap_or("idle");
-    let queued = view.selected_agent()
+    let agent = view.selected_agent();
+    let status = agent.map(|a| a.status.as_str()).unwrap_or("idle");
+    let prompt = agent.map(|a| a.prompt_tokens).unwrap_or(0);
+    let completion = agent.map(|a| a.completion_tokens).unwrap_or(0);
+    let queued = agent
         .map(|a| view.queued.get(&a.id).copied().unwrap_or(0))
         .unwrap_or(0);
-    let cwd = view.selected_agent()
+    let cwd = agent
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
-    format!("{}  |  {}  |  ctx {}/{}  |  {} queued  |  {}", view.model, status, tokens, cap, queued, cwd)
+    format!("{}  |  {}  |  ctx {}/{}  |  ↑{} ↓{}  |  {} queued  |  {}", view.model, status, tokens, cap, prompt, completion, queued, cwd)
 }

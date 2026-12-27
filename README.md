@@ -1,0 +1,58 @@
+# ordust
+
+A Rust CLI + GPUI GUI agent harness that talks directly to an OpenAI-compatible streaming chat completions endpoint. All agent turns run in-process threads.
+
+## Quickstart
+
+```bash
+cargo build --release
+mkdir -p ~/.config/ordust
+cat > ~/.config/ordust/config.json <<'JSON'
+{
+  "base_url": "https://api.openai.com/v1",
+  "api_key": "YOUR_API_KEY",
+  "model": "gpt-4o-mini",
+  "system_prompt_file": null,
+  "context_cap": 60000,
+  "max_turns": 25,
+  "max_retries": 3,
+  "retry_base_ms": 250,
+  "request_timeout_s": 120,
+  "headers": {}
+}
+JSON
+./target/release/ordust
+```
+
+`ordust` and `ordust gui` launch the GUI. `ordust run [--name NAME]` runs one headless root turn reading its brief from stdin and prints the answer to stdout (tool lines to stderr). `ordust tree [--state-dir DIR]` prints the agent tree read-only. `-h`/`--help` prints usage without opening a window.
+
+## Configuration
+
+Precedence for every field: CLI flag > environment > `${ORDUST_CONFIG:-~/.config/ordust/config.json}` > built-in default.
+
+- JSON keys: `base_url`, `api_key`, `model`, `system_prompt_file`, `context_cap`, `max_turns`, `max_retries` (3), `retry_base_ms` (250), `request_timeout_s` (120), `state_dir`, `headers` (string -> string sent on every model request; configured headers win on conflict).
+- Environment: `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ORDUST_MODEL`, `ORDUST_STATE_DIR`, `ORDUST_MAX_RETRIES`, `ORDUST_RETRY_BASE_MS`, `ORDUST_REQUEST_TIMEOUT_S`.
+- CLI flags: `--state-dir`, `--model`, `--system-prompt-file`, `--context-cap`, `--max-turns`, `--max-retries`, `--retry-base-ms`, `--request-timeout-s`.
+- Missing key or model errors name both the env var and the config file path; bad JSON or non-positive integer keys exit nonzero.
+
+State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl` under `state_dir` (default `~/.local/state/ordust`).
+
+## GUI controls
+
+- Sidebar: 300 px "Workspaces" list with a `+` button, collapsible workspace rows (status dot, compact path, agent count, `error` badge) and indented agent trees with status glyphs, `N queued` and `error` badges.
+- Mouse: click the arrow to collapse/expand a workspace, click a workspace row to select its first agent, click an agent row to select it, click `+` to add a workspace, click the input to type, wheel over the transcript to scroll. Auto-follow sticks to the newest output until you scroll up; scrolling back to the bottom re-engages it.
+- Keys: `Tab` toggle sidebar/input focus, `Left`/`Right` collapse/expand, `Up`/`Down` or `j`/`k` move, `PgUp`/`PgDn` scroll, `w` or `+` new workspace (type a path, default cwd), `Enter` submit or confirm, `Esc` cancel, `q` (sidebar focused) or `Ctrl-C` quit; closing the window quits.
+- Startup selects the first workspace's first agent and restores its transcript (including tool lines) from its session JSONL.
+- Bottom status bar (single line): `model | status | ctx <tokens>/<cap> | ↑<prompt> ↓<completion> | <n> queued | <compact cwd>`. `ctx` is the chars/4 estimate of the selected agent's current history; `↑`/`↓` are cumulative prompt/completion tokens recorded on the agent.
+
+## Agent loop pillars
+
+- Tools: `bash`, `read`, `write`, `edit`, `grep`, `glob`, `spawn_agent` (child limits `MAX_CHILDREN` = 5, `MAX_DEPTH` = 3). All tool calls in one assistant message execute in order; tool errors are returned to the model so the loop can recover. `grep` and `glob` are literal/bounded (file:line output, ~200 matches / 1 MiB / binary skip).
+- Context compaction before every request: system prompt first, one summary message, kept recent turns; atomic assistant/tool_call/tool_result groups are never split; compacted history is persisted to the session JSONL.
+- Retries: exponential backoff on 429/5xx/transport errors plus request timeout; non-streaming summary calls share the same reliability path.
+- Resume: session JSONL snapshots resume across processes with tool pairs intact; stale `working` statuses are reset to `idle` on run/GUI start.
+- Usage: provider `usage` when sent, else chars/4 estimate, accumulated per agent.
+
+## Development
+
+`cargo test` and `cargo build --release`. Tests use local fake SSE servers and `/tmp/ordust-scratch`; they never write the real config or state dirs.

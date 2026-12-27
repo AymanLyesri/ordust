@@ -26,15 +26,9 @@ impl super::GuiView {
     }
 
     fn workspace_attention(&self, ws_id: &str) -> Option<&'static str> {
-        let statuses: Vec<&str> = self.model.state.agents.iter()
-            .filter(|a| a.workspace == ws_id).map(|a| a.status.as_str()).collect();
-        if statuses.contains(&"error") {
-            Some("error")
-        } else if statuses.contains(&"idle") {
-            Some("needs you")
-        } else {
-            None
-        }
+        let has_error = self.model.state.agents.iter()
+            .any(|a| a.workspace == ws_id && a.status == "error");
+        if has_error { Some("error") } else { None }
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -85,7 +79,7 @@ impl super::GuiView {
                         .child(div().text_xs().text_color(color(MUTED)).child(format!("{}", agent_count)));
                     if let Some(text) = badge {
                         el = el.child(div().px_1().rounded_sm()
-                            .bg(if text == "error" { color(ERROR) } else { color(WORKING) })
+                            .bg(color(ERROR))
                             .text_color(color(BG)).text_xs().child(text));
                     }
                     el
@@ -116,7 +110,7 @@ impl super::GuiView {
                     }
                     if let Some(badge) = needs_attention(&agent.status) {
                         el = el.child(div().px_1().rounded_sm()
-                            .bg(if badge == "error" { color(ERROR) } else { color(WORKING) })
+                            .bg(color(ERROR))
                             .text_color(color(BG)).text_xs().child(badge));
                     }
                     el

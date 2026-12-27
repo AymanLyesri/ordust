@@ -80,8 +80,9 @@ fn sidebar_rows_show_workspaces_indented_agents_status_and_queued() {
     assert_eq!(status_glyph("error"), "✗");
     assert_eq!(status_glyph("idle"), "○");
     assert_eq!(needs_attention("error"), Some("error"));
-    assert_eq!(needs_attention("idle"), Some("needs you"));
+    assert_eq!(needs_attention("idle"), None);
     assert_eq!(needs_attention("working"), None);
+    assert_eq!(needs_attention("done"), None);
     assert_eq!(format_tree_row(&view.rows[0], 0), "▾ proj (2)");
     assert_eq!(format_tree_row(&view.rows[1], 0), "  ✓ root-name");
     assert_eq!(format_tree_row(&view.rows[2], 3), "    ⟳ kid-name  3 queued");
@@ -330,4 +331,70 @@ fn keyboard_navigation_focus_and_bounded_scroll() {
     }
     let bound = view.transcript_lines().len();
     assert_eq!(view.scroll, bound, "scroll must stay bounded by transcript length");
+}
+
+#[test]
+fn startup_selects_first_agent_and_restores_session_transcript() {
+    let state_dir = sandbox("gui-startup");
+    fs::create_dir_all(state_dir.join("sessions")).unwrap();
+    let older = vec![Message { role: "user".into(), content: Some("old prompt".into()), tool_calls: None, tool_call_id: None, name: None }];
+    let latest = vec![
+        Message { role: "user".into(), content: Some("resume me".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message {
+            role: "assistant".into(),
+            content: Some("running tool".into()),
+            tool_calls: Some(vec![ordust::ToolCall {
+                id: "c1".into(),
+                kind: "function".into(),
+                function: ordust::FunctionCall { name: "bash".into(), arguments: "{\"command\":\"echo hi\"}".into() },
+            }]),
+            tool_call_id: None,
+            name: None,
+        },
+        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()) },
+    ];
+    let jsonl = format!("{}\n{}\n{{broken\n", serde_json::to_string(&older).unwrap(), serde_json::to_string(&latest).unwrap());
+    fs::write(state_dir.join("sessions").join("a1.jsonl"), jsonl).unwrap();
+
+    let view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
+    assert_eq!(view.selected_agent().unwrap().id, "a1");
+    let lines = view.transcript_lines();
+    assert_eq!(lines.len(), 4, "{:?}", lines);
+    assert!(lines.iter().any(|l| l.kind == TranscriptKind::User && l.text == "resume me"));
+    assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolCall && l.text.starts_with("bash ")));
+    assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolResult && l.text == "bash hi"));
+    assert_eq!(view.context_usage().0, context_tokens(&latest));
+    assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
+    assert!(matches!(&view.rows[3], TreeRow::Workspace { agent_count: 1, .. }));
+}
+
+#[test]
+fn status_bar_reports_usage_and_badges_stay_error_only() {
+    let state_dir = sandbox("gui-usage");
+    let mut state = fixture();
+    state.agents[0].prompt_tokens = 120;
+    state.agents[0].completion_tokens = 34;
+    state.agents[0].status = "idle".into();
+    state.agents[1].prompt_tokens = 900;
+    state.agents[1].completion_tokens = 77;
+    let mut view = GuiState::with_model(state, &state_dir, "real-model", 400);
+    view.sync_queued([("a1".into(), 2)].into_iter().collect());
+    let text = status_bar_text(&view);
+    assert!(text.contains("real-model"), "{}", text);
+    assert!(text.contains("idle"), "{}", text);
+    assert!(text.contains("↑120 ↓34"), "{}", text);
+    assert!(text.contains("ctx ") && text.contains("/400"), "{}", text);
+    assert!(text.contains("2 queued"), "{}", text);
+    assert!(text.contains("/work/proj"), "{}", text);
+    assert!(!text.contains('\n'));
+
+    assert_eq!(format_tree_row(&view.rows[1], 2), "  ○ root-name  2 queued");
+    assert_eq!(needs_attention("idle"), None);
+    assert_eq!(format_tree_row(&view.rows[4], 0), "  ✗ other-root  error");
+    view.toggle_collapse("w1");
+    assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
+    view.toggle_collapse("w1");
+    view.refresh_state(view.state.clone());
+    assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
+    assert!(matches!(&view.rows[3], TreeRow::Workspace { agent_count: 1, .. }));
 }

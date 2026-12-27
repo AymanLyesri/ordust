@@ -19,11 +19,7 @@ pub fn status_glyph(status: &str) -> &'static str {
 }
 
 pub fn needs_attention(status: &str) -> Option<&'static str> {
-    match status {
-        "error" => Some("error"),
-        "idle" => Some("needs you"),
-        _ => None,
-    }
+    if status == "error" { Some("error") } else { None }
 }
 
 pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {

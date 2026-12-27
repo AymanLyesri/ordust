@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -281,7 +281,8 @@ pub fn assert_no_orphans(messages: &[Value]) {
 }
 
 pub fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> (bool, String, String) {
-    let state = sandbox("cli-state");
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let state = sandbox(&format!("cli-state-{}", SEQ.fetch_add(1, Ordering::Relaxed)));
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env_remove("ORDUST_CONFIG")
