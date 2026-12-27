@@ -117,8 +117,10 @@ impl GuiState {
                     }
                 }
             }
+            "/theme" => Action::SetTheme { raw: arg.to_string() },
+            "/font" => Action::SetFont { raw: arg.to_string() },
             "/help" => {
-                self.status_line = "commands: /new /clear /compact /model <name> /export /verify /land [message] /help".into();
+                self.status_line = "commands: /new /clear /compact /model <name> /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /help".into();
                 Action::Redraw
             }
             other => {

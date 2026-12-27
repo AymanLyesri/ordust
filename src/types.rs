@@ -183,12 +183,43 @@ pub struct Workspace {
     pub verify: Option<VerifyResult>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UiPrefs {
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub font_size: Option<f32>,
+    #[serde(default)]
+    pub sidebar_width: Option<f32>,
+    #[serde(default)]
+    pub collapsed: Vec<String>,
+    #[serde(default)]
+    pub selected_agent: Option<String>,
+    #[serde(default)]
+    pub sidebar_scroll: f32,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            theme: "dark".into(),
+            font_size: None,
+            sidebar_width: None,
+            collapsed: Vec::new(),
+            selected_agent: None,
+            sidebar_scroll: 0.0,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct State {
     #[serde(default)]
     pub agents: Vec<Agent>,
     #[serde(default)]
     pub workspaces: Vec<Workspace>,
+    #[serde(default)]
+    pub ui: UiPrefs,
 }
 
 pub struct StderrWriter;

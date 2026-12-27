@@ -33,6 +33,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, status: &str, created: u64)
 
 fn fixture() -> State {
     State {
+        ui: Default::default(),
         workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![
             agent("a1", "root", None, "working", 1),

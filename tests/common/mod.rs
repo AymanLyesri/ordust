@@ -296,6 +296,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
 
 pub fn state_with(root: &Path, state: &Path) -> State {
     State {
+        ui: Default::default(),
         workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", root, state)],
     }

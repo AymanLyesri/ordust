@@ -49,6 +49,9 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
         }
         ClickTarget::NewWorkspaceButton => Action::PickFolder,
         ClickTarget::SlashItem(index) => view.click_slash_item(index),
+        ClickTarget::ThemeButton => Action::SetTheme { raw: "toggle".into() },
+        ClickTarget::FontSmallerButton => Action::SetFont { raw: "-".into() },
+        ClickTarget::FontLargerButton => Action::SetFont { raw: "+".into() },
         ClickTarget::Input => {
             view.focus = Focus::Input;
             Action::Redraw

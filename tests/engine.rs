@@ -217,6 +217,7 @@ fn queued_prompt_delivered_at_turn_boundary() {
         sse_response(&[text_frame("SECOND", Some("stop"))]),
     ], true);
     let state = State {
+        ui: Default::default(),
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     };
@@ -244,6 +245,7 @@ fn engine_emits_events_for_tool_turn() {
         sse_response(&[text_frame("ALL DONE", Some("stop"))]),
     ], false);
     let state = State {
+        ui: Default::default(),
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     };
@@ -293,6 +295,7 @@ fn continue_in_gui_loads_session_context() {
     fs::create_dir_all(sb.state.join("sessions")).unwrap();
     fs::write(sb.state.join("sessions/a1.jsonl"), serde_json::to_string(&prior).unwrap() + "\n").unwrap();
     let state = State {
+        ui: Default::default(),
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "done")],
     };
@@ -356,6 +359,7 @@ fn run_root_reconciles_stale_working_agents() {
     let server = FakeServer::start(vec![sse_response(&[text_frame("OK", Some("stop"))])], false);
     let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
     let state = State {
+        ui: Default::default(),
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![stale],
     };

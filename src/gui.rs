@@ -1,35 +1,27 @@
+pub mod components;
 pub mod model;
 pub mod notify;
+pub mod theme;
 mod view;
 
 pub use model::GuiState;
+pub use theme::{Theme, ThemeMode};
 pub use view::GuiView;
 
 use crate::{reconcile_stale_status, Config, Engine};
-use gpui::{px, rgb, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub fn gui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
     let state = reconcile_stale_status(&state_dir)?;
+    let ui_theme = Theme::from_prefs(&state.ui.theme, state.ui.font_size);
     let (engine, rx) = Engine::new(config.clone(), state.clone(), state_dir.clone());
     let engine = Arc::new(engine);
     let rx = Arc::new(Mutex::new(rx));
 
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
-        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-        let theme = gpui_component::Theme::global_mut(cx);
-        theme.colors.background = rgb(0x0d0f12).into();
-        theme.colors.foreground = rgb(0xe6e8eb).into();
-        theme.colors.border = rgb(0x272c34).into();
-        theme.colors.secondary = rgb(0x111317).into();
-        theme.colors.accent = rgb(0x252b35).into();
-        theme.colors.muted_foreground = rgb(0x8b929c).into();
-        theme.colors.input = rgb(0x15181d).into();
-        theme.colors.sidebar = rgb(0x111317).into();
-        theme.colors.sidebar_accent = rgb(0x252b35).into();
-        theme.colors.sidebar_border = rgb(0x272c34).into();
         cx.on_window_closed(|cx, _window| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -48,6 +40,7 @@ pub fn gui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
                 ..Default::default()
             },
             move |window, cx| {
+                ui_theme.apply(window, cx);
                 cx.new(|cx| GuiView::new(
                     window,
                     cx,

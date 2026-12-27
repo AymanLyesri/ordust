@@ -9,6 +9,9 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
         match key.as_str() {
             "c" => return Action::Copy,
             "d" => return Action::Quit,
+            "=" | "+" => return Action::SetFont { raw: "+".into() },
+            "-" => return Action::SetFont { raw: "-".into() },
+            "0" => return Action::SetFont { raw: "reset".into() },
             "f" => {
                 view.open_search();
                 return Action::Redraw;
@@ -192,6 +195,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
                 Action::Redraw
             }
             "q" => Action::Quit,
+            "t" => Action::SetTheme { raw: "toggle".into() },
             "x" => view.selected_agent()
                 .map(|a| Action::Remove { agent_id: a.id.clone() })
                 .unwrap_or(Action::Redraw),

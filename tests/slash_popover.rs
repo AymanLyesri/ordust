@@ -36,6 +36,7 @@ fn agent(id: &str, name: &str, status: &str) -> Agent {
 
 fn state() -> State {
     State {
+        ui: Default::default(),
         workspaces: vec![Workspace {
             id: "w1".into(),
             name: "proj".into(),

@@ -56,7 +56,7 @@ fn state_for(ws: Workspace, state_dir: &Path) -> State {
         created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
         pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
     };
-    State { workspaces: vec![ws], agents: vec![agent] }
+    State { ui: Default::default(), workspaces: vec![ws], agents: vec![agent]  }
 }
 
 fn engine_for(cfg: &Config, state: State, state_dir: &Path) -> (Engine, std::sync::mpsc::Receiver<(String, ordust::EngineEvent)>) {

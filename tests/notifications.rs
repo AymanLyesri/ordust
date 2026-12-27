@@ -40,6 +40,7 @@ fn agent(status: &str, question: Option<&str>, approval: Option<(&str, &str)>) -
 
 fn state(a: ordust::Agent) -> ordust::State {
     ordust::State {
+        ui: Default::default(),
         agents: vec![a],
         workspaces: vec![ordust::Workspace {
             id: "w1".into(),

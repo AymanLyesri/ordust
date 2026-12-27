@@ -6,9 +6,10 @@ use super::model::{
     LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
+use super::theme::Theme;
 use crate::{Config, Engine, EngineEvent, State};
 use gpui::{
-    point, prelude::*, px, rgb, App, ClickEvent, Context, Entity, FocusHandle,
+    point, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle,
     Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
     ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
 };
@@ -17,38 +18,12 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-pub(super) const BG: u32 = 0x0d0f12;
-pub(super) const SIDEBAR_BG: u32 = 0x111317;
-pub(super) const CARD_BG: u32 = 0x15181d;
 pub(super) const CARD_HEADER_HEIGHT: f32 = 40.0;
 pub(super) const CARD_MARGIN: f32 = 10.0;
-pub(super) const BORDER: u32 = 0x272c34;
-pub(super) const FG: u32 = 0xe6e8eb;
-pub(super) const MUTED: u32 = 0x8b929c;
-pub(super) const SELECTED: u32 = 0x252b35;
-pub(super) const WORKING: u32 = 0xe5a93c;
-pub(super) const DONE: u32 = 0x4ec98b;
-pub(super) const ERROR: u32 = 0xf06a6a;
-pub(super) const ACCENT: u32 = 0x6ea8fe;
-pub(super) const USER_BG: u32 = 0x1b2028;
-pub(super) const TOOL_BG: u32 = 0x181c23;
-
-pub(super) fn color(hex: u32) -> gpui::Hsla {
-    rgb(hex).into()
-}
-
-pub(super) fn status_color(status: &str) -> gpui::Hsla {
-    match status {
-        "working" => color(ACCENT),
-        "done" => color(DONE),
-        "error" => color(ERROR),
-        "blocked" => color(WORKING),
-        _ => color(MUTED),
-    }
-}
 
 pub struct GuiView {
     pub model: GuiState,
+    pub(super) theme: Theme,
     engine: Arc<Engine>,
     rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
     focus_handle: FocusHandle,
@@ -57,6 +32,8 @@ pub struct GuiView {
     geometry: LayoutGeometry,
     dragging: bool,
     transcript_click: bool,
+    separator_click: bool,
+    resizing_sidebar: Option<f32>,
     picker_tx: mpsc::Sender<PathBuf>,
     picker_rx: Arc<Mutex<mpsc::Receiver<PathBuf>>>,
     pending_picks: Vec<PathBuf>,
@@ -101,8 +78,10 @@ impl GuiView {
         let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
         model.provider = crate::derive_provider(&config.base_url, config.provider.as_deref());
         model.pricing = config.pricing.clone();
+        let theme = model.theme();
         let view = Self {
             model,
+            theme,
             engine,
             rx,
             focus_handle: cx.focus_handle(),
@@ -119,6 +98,8 @@ impl GuiView {
             },
             dragging: false,
             transcript_click: false,
+            separator_click: false,
+            resizing_sidebar: None,
             picker_tx,
             picker_rx,
             pending_picks: Vec::new(),
@@ -294,10 +275,10 @@ impl GuiView {
         let special = modal
             || (slash && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
-            || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d"))
+            || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "=" | "+" | "-" | "0"))
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "/");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -309,7 +290,8 @@ impl GuiView {
             | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
             | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }
-            | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. })
+            | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. }
+            | Action::SetTheme { .. } | Action::SetFont { .. })
             || action == Action::Quit {
             self.perform(action, window, cx);
             return;
@@ -366,9 +348,37 @@ impl GuiView {
         cx.stop_propagation();
     }
 
+    fn on_separator_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.resizing_sidebar = Some(self.model.sidebar_width - event.position.x.as_f32());
+            self.separator_click = true;
+        }
+        cx.stop_propagation();
+    }
+
+    fn on_root_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(offset) = self.resizing_sidebar {
+            if event.dragging() {
+                let width = self.model.set_sidebar_width(event.position.x.as_f32() - offset);
+                self.geometry.sidebar_width = width;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_root_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.resizing_sidebar.take().is_some() {
+            self.perform(Action::SaveUi, _window, cx);
+        }
+    }
+
     fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.transcript_click {
             self.transcript_click = false;
+            return;
+        }
+        if self.separator_click {
+            self.separator_click = false;
             return;
         }
         let pos = event.position();

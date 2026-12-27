@@ -3,6 +3,7 @@ mod display;
 mod events;
 mod input;
 mod keys;
+mod prefs;
 mod remove;
 mod search;
 mod selection;
@@ -23,12 +24,12 @@ pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_gl
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
-
+use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -54,6 +55,9 @@ pub enum ClickTarget {
     NewWorkspaceButton,
     CancelButton,
     SlashItem(usize),
+    ThemeButton,
+    FontSmallerButton,
+    FontLargerButton,
     Input,
     Content,
     None,
@@ -107,6 +111,9 @@ pub enum Action {
     SetAcceptanceCmd { workspace_id: String, cmd: String },
     VerifyWorkspace { workspace_id: String },
     LandWorkspace { workspace_id: String, message: String },
+    SetTheme { raw: String },
+    SetFont { raw: String },
+    SaveUi,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +160,9 @@ pub struct GuiState {
     pub prompt_land: Option<String>,
     pub spinner_tick: usize,
     pub pricing: HashMap<String, Pricing>,
+    pub theme_mode: ThemeMode,
+    pub font_size: f32,
+    pub sidebar_width: f32,
     state_dir: PathBuf,
 }
 
@@ -168,6 +178,9 @@ impl GuiState {
         let collapsed = HashSet::new();
         let rows = tree_rows(&state, &collapsed);
         let selected = rows.iter().position(|r| matches!(r, TreeRow::Agent { .. })).unwrap_or(0);
+        let theme_mode = ThemeMode::parse(&state.ui.theme).unwrap_or_default();
+        let font_size = clamp_font_size(state.ui.font_size.unwrap_or(FONT_DEFAULT));
+        let sidebar_width = clamp_sidebar_width(state.ui.sidebar_width.unwrap_or(SIDEBAR_WIDTH));
         Self {
             state,
             transcripts,
@@ -204,6 +217,9 @@ impl GuiState {
             prompt_land: None,
             spinner_tick: 0,
             pricing: HashMap::new(),
+            theme_mode,
+            font_size,
+            sidebar_width,
             state_dir: state_dir.to_path_buf(),
         }
     }

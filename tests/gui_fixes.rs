@@ -42,6 +42,7 @@ fn two_ws_state() -> ordust::State {
         pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
     };
     ordust::State {
+        ui: Default::default(),
         workspaces: vec![
             ordust::Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None },
             ordust::Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None, acceptance_cmd: None, verify: None },

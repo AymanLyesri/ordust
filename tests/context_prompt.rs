@@ -12,6 +12,7 @@ fn key(c: &str) -> KeyInput {
 
 fn fixture(root: &std::path::Path, state: &std::path::Path) -> State {
     State {
+        ui: Default::default(),
         workspaces: vec![Workspace {
             id: "w1".into(),
             name: "proj".into(),
@@ -38,6 +39,7 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let agents_md = format!("AGENTS_HEAD{}AGENTS_TAIL", "a".repeat(20_000));
     fs::write(cwd.join("AGENTS.md"), &agents_md).unwrap();
     fs::write(sb.state.join("state.json"), serde_json::to_string(&State {
+        ui: Default::default(),
         workspaces: vec![Workspace {
             id: "w1".into(),
             name: "proj".into(),

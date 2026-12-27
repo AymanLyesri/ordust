@@ -4,6 +4,19 @@ use gpui::{ClipboardItem, Context, Window};
 use std::thread;
 
 impl super::GuiView {
+    pub(super) fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme = self.model.theme();
+        self.theme.apply(window, cx);
+        self.persist_ui();
+    }
+
+    pub(super) fn persist_ui(&mut self) {
+        if let Ok(mut st) = self.engine.rt.state.lock() {
+            st.ui = self.model.state.ui.clone();
+            let _ = crate::save_state(&self.engine.rt.state_dir, &st);
+        }
+    }
+
     pub(super) fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::None | Action::Redraw => {}
@@ -272,6 +285,21 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::SetTheme { raw } => {
+                self.model.status_line = match self.model.set_theme_mode(&raw) {
+                    Ok(mode) => format!("theme: {}", mode.as_str()),
+                    Err(e) => format!("theme: {}", e),
+                };
+                self.apply_theme(window, cx);
+            }
+            Action::SetFont { raw } => {
+                self.model.status_line = match self.model.set_font_raw(&raw) {
+                    Ok(size) => format!("font size: {:.0}", size),
+                    Err(e) => format!("font: {}", e),
+                };
+                self.apply_theme(window, cx);
+            }
+            Action::SaveUi => self.persist_ui(),
         }
         self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();

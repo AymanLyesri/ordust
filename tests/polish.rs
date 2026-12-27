@@ -26,6 +26,7 @@ fn sandbox(name: &str) -> Sandbox {
 
 fn state() -> ordust::State {
     ordust::State {
+        ui: Default::default(),
         agents: vec![ordust::Agent {
             id: "a1".into(),
             name: "root".into(),

@@ -9,6 +9,7 @@ const ZWSP: char = '\u{200b}';
 
 fn state_with_long_fields() -> State {
     State {
+        ui: Default::default(),
         agents: vec![Agent {
             id: "a1".into(),
             name: "root".into(),

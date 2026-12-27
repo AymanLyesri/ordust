@@ -21,6 +21,8 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/export", description: "export transcript to markdown", takes_arg: false },
     SlashCommand { name: "/verify", description: "verify selected workspace (cached)", takes_arg: false },
     SlashCommand { name: "/land", description: "/land [message] verifies and commits workspace", takes_arg: true },
+    SlashCommand { name: "/theme", description: "/theme [dark|light] switches theme, empty toggles", takes_arg: true },
+    SlashCommand { name: "/font", description: "/font [size|+|-|reset] sets root font size", takes_arg: true },
     SlashCommand { name: "/help", description: "list slash commands and key help", takes_arg: false },
 ];
 

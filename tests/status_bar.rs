@@ -34,6 +34,7 @@ fn view(a: Agent, model: &str) -> GuiState {
     let dir = std::path::PathBuf::from("/tmp/ordust-scratch");
     let _ = std::fs::create_dir_all(&dir);
     let state = State {
+        ui: Default::default(),
         agents: vec![a],
         workspaces: vec![Workspace {
             id: "w1".into(),
@@ -184,6 +185,7 @@ fn fake_server_turn_records_rate_cache_and_reported_cost() {
     root.prompt_tokens = 0;
     root.completion_tokens = 0;
     let state = State {
+        ui: Default::default(),
         agents: vec![root],
         workspaces: vec![Workspace {
             id: "w1".into(),
