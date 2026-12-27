@@ -35,9 +35,10 @@ pub(super) fn color(hex: u32) -> gpui::Hsla {
 
 pub(super) fn status_color(status: &str) -> gpui::Hsla {
     match status {
-        "working" => color(WORKING),
+        "working" => color(ACCENT),
         "done" => color(DONE),
         "error" => color(ERROR),
+        "blocked" => color(WORKING),
         _ => color(MUTED),
     }
 }

@@ -1,8 +1,8 @@
 use ordust::gui::model::{
-    compact_path, context_tokens, format_tree_row, hit_test, messages_to_lines, needs_attention,
-    status_glyph,
-    status_bar_text, ClickTarget, EngineEvent, Focus, GuiState, KeyInput, LayoutGeometry, Message,
-    State, TranscriptKind, TreeRow, Workspace,
+    compact_path, context_tokens, format_tree_row, hit_test, messages_to_lines,
+    needs_attention, status_bar_text, status_glyph, tree_detail_line, AGENT_ROW_HEIGHT, ClickTarget,
+    EngineEvent, Focus, GuiState, KeyInput, LayoutGeometry, Message, State, TranscriptKind, TreeRow,
+    Workspace,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -61,32 +61,47 @@ fn key(k: &str) -> KeyInput {
     KeyInput { key: k.into(), control: false, alt: false, shift: false }
 }
 
+fn row_y(rows: &[TreeRow], idx: usize) -> f32 {
+    let mut y = 44.0;
+    for r in rows.iter().take(idx) {
+        y += match r { TreeRow::Agent { .. } => AGENT_ROW_HEIGHT, _ => 30.0 };
+    }
+    y + 5.0
+}
+
 #[test]
 fn sidebar_rows_show_workspaces_indented_agents_status_and_queued() {
     let state_dir = sandbox("gui-rows");
     let mut view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
     view.sync_queued([("a2".into(), 3)].into_iter().collect());
 
-    assert_eq!(view.rows.len(), 5);
+    assert_eq!(view.rows.len(), 6);
     assert!(matches!(&view.rows[0], TreeRow::Workspace { workspace, collapsed: false, agent_count: 2 } if workspace.id == "w1"));
-    assert!(matches!(&view.rows[1], TreeRow::Agent { agent, depth: 0 } if agent.id == "a1"));
-    assert!(matches!(&view.rows[2], TreeRow::Agent { agent, depth: 1 } if agent.id == "a2"));
-    assert!(matches!(&view.rows[3], TreeRow::Workspace { workspace, collapsed: false, agent_count: 1 } if workspace.id == "w2"));
-    assert!(matches!(&view.rows[4], TreeRow::Agent { agent, depth: 0 } if agent.id == "b1"));
+    assert!(matches!(&view.rows[1], TreeRow::Agent { agent, depth: 0, .. } if agent.id == "a1"));
+    assert!(matches!(&view.rows[2], TreeRow::Agent { agent, depth: 1, .. } if agent.id == "a2"));
+    assert!(matches!(&view.rows[3], TreeRow::Gap));
+    assert!(matches!(&view.rows[4], TreeRow::Workspace { workspace, collapsed: false, agent_count: 1 } if workspace.id == "w2"));
+    assert!(matches!(&view.rows[5], TreeRow::Agent { agent, depth: 0, .. } if agent.id == "b1"));
     assert_eq!(view.selected_agent().unwrap().id, "a1");
 
-    assert_eq!(status_glyph("working"), "⟳");
+    assert_eq!(status_glyph("working"), "●");
     assert_eq!(status_glyph("done"), "✓");
     assert_eq!(status_glyph("error"), "✗");
     assert_eq!(status_glyph("idle"), "○");
+    assert_eq!(status_glyph("blocked"), "?");
+    assert_eq!(status_glyph("unknown"), "◌");
     assert_eq!(needs_attention("error"), Some("error"));
+    assert_eq!(needs_attention("blocked"), Some("blocked"));
     assert_eq!(needs_attention("idle"), None);
     assert_eq!(needs_attention("working"), None);
     assert_eq!(needs_attention("done"), None);
     assert_eq!(format_tree_row(&view.rows[0], 0), "▾ proj (2)");
-    assert_eq!(format_tree_row(&view.rows[1], 0), "  ✓ root-name");
-    assert_eq!(format_tree_row(&view.rows[2], 3), "    ⟳ kid-name  3 queued");
-    assert_eq!(format_tree_row(&view.rows[4], 0), "  ✗ other-root  error");
+    assert_eq!(format_tree_row(&view.rows[1], 0), "✓ root-name");
+    assert_eq!(format_tree_row(&view.rows[2], 3), "    ● └─ kid-name  3 queued");
+    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
+    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), "    │ proj");
+    assert_eq!(tree_detail_line(&view.rows[2]).unwrap(), "          proj");
+    assert_eq!(tree_detail_line(&view.rows[0]), None);
 }
 
 #[test]
@@ -97,24 +112,25 @@ fn collapse_expand_hides_and_shows_child_rows_and_updates_selection() {
     assert_eq!(view.selected, 2);
 
     view.toggle_collapse("w1");
-    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.rows.len(), 4);
     assert!(matches!(&view.rows[0], TreeRow::Workspace { workspace, collapsed: true, agent_count: 2 } if workspace.id == "w1"));
-    assert!(matches!(&view.rows[1], TreeRow::Workspace { workspace, .. } if workspace.id == "w2"));
-    assert!(matches!(&view.rows[2], TreeRow::Agent { agent, .. } if agent.id == "b1"));
+    assert!(matches!(&view.rows[1], TreeRow::Gap));
+    assert!(matches!(&view.rows[2], TreeRow::Workspace { workspace, .. } if workspace.id == "w2"));
+    assert!(matches!(&view.rows[3], TreeRow::Agent { agent, .. } if agent.id == "b1"));
     assert_eq!(format_tree_row(&view.rows[0], 0), "▸ proj (2)");
     assert_eq!(view.selected, 0, "selection must fall back to collapsed workspace row");
     assert!(view.selected_agent().is_none());
 
     view.toggle_collapse("w1");
-    assert_eq!(view.rows.len(), 5);
+    assert_eq!(view.rows.len(), 6);
     assert!(matches!(&view.rows[0], TreeRow::Workspace { collapsed: false, .. }));
 
     view.select_agent("a2");
     assert_eq!(view.handle_key(key("left")), ordust::gui::model::Action::Redraw);
-    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.rows.len(), 4);
     assert_eq!(view.selected, 0);
     assert_eq!(view.handle_key(key("right")), ordust::gui::model::Action::Redraw);
-    assert_eq!(view.rows.len(), 5);
+    assert_eq!(view.rows.len(), 6);
     assert!(matches!(&view.rows[2], TreeRow::Agent { agent, .. } if agent.id == "a2"));
 }
 
@@ -125,26 +141,27 @@ fn hit_test_and_click_follows_collapsed_rows_and_arrow_zone() {
     let g = geom(view.rows.len());
 
     assert_eq!(hit_test(20.0, 10.0, &g, &view.rows), ClickTarget::NewWorkspaceButton);
-    assert_eq!(hit_test(10.0, 44.0 + 5.0, &g, &view.rows), ClickTarget::ToggleCollapse(0));
-    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 3.0 + 5.0, &g, &view.rows), ClickTarget::SidebarRow(3));
-    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 2.0 + 5.0, &g, &view.rows), ClickTarget::SidebarRow(2));
+    assert_eq!(hit_test(10.0, row_y(&view.rows, 0), &g, &view.rows), ClickTarget::ToggleCollapse(0));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 4), &g, &view.rows), ClickTarget::SidebarRow(4));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 2), &g, &view.rows), ClickTarget::SidebarRow(2));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 3), &g, &view.rows), ClickTarget::None);
     assert_eq!(hit_test(400.0, 670.0, &g, &view.rows), ClickTarget::Input);
     assert_eq!(hit_test(400.0, 100.0, &g, &view.rows), ClickTarget::Content);
-    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 9.0, &g, &view.rows), ClickTarget::None);
+    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 15.0, &g, &view.rows), ClickTarget::None);
 
-    assert_eq!(view.click_target(ClickTarget::SidebarRow(3)), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.click_target(ClickTarget::SidebarRow(4)), ordust::gui::model::Action::Redraw);
     assert_eq!(view.selected_agent().unwrap().id, "b1");
-    assert_eq!(view.selected, 4);
+    assert_eq!(view.selected, 5);
     assert_eq!(view.focus, Focus::Sidebar);
 
     assert_eq!(view.click_target(ClickTarget::SidebarRow(2)), ordust::gui::model::Action::Redraw);
     assert_eq!(view.selected_agent().unwrap().id, "a2");
 
     assert_eq!(view.click_target(ClickTarget::ToggleCollapse(0)), ordust::gui::model::Action::Redraw);
-    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.rows.len(), 4);
     let g2 = geom(view.rows.len());
-    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 2.0 + 5.0, &g2, &view.rows), ClickTarget::SidebarRow(2));
-    assert_eq!(hit_test(100.0, 44.0 + 30.0 * 4.0 + 5.0, &g2, &view.rows), ClickTarget::None);
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 2), &g2, &view.rows), ClickTarget::SidebarRow(2));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 4), &g2, &view.rows), ClickTarget::None);
     assert_eq!(view.click_target(ClickTarget::SidebarRow(2)), ordust::gui::model::Action::Redraw);
     assert_eq!(view.selected_agent().unwrap().id, "b1");
     assert_eq!(view.click_target(ClickTarget::SidebarRow(0)), ordust::gui::model::Action::Redraw);
@@ -365,7 +382,7 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
     assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolResult && l.text == "bash hi"));
     assert_eq!(view.context_usage().0, context_tokens(&latest));
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
-    assert!(matches!(&view.rows[3], TreeRow::Workspace { agent_count: 1, .. }));
+    assert!(matches!(&view.rows[4], TreeRow::Workspace { agent_count: 1, .. }));
 }
 
 #[test]
@@ -388,13 +405,13 @@ fn status_bar_reports_usage_and_badges_stay_error_only() {
     assert!(text.contains("/work/proj"), "{}", text);
     assert!(!text.contains('\n'));
 
-    assert_eq!(format_tree_row(&view.rows[1], 2), "  ○ root-name  2 queued");
+    assert_eq!(format_tree_row(&view.rows[1], 2), "○ root-name  2 queued");
     assert_eq!(needs_attention("idle"), None);
-    assert_eq!(format_tree_row(&view.rows[4], 0), "  ✗ other-root  error");
+    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
     view.toggle_collapse("w1");
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
     view.toggle_collapse("w1");
     view.refresh_state(view.state.clone());
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
-    assert!(matches!(&view.rows[3], TreeRow::Workspace { agent_count: 1, .. }));
+    assert!(matches!(&view.rows[4], TreeRow::Workspace { agent_count: 1, .. }));
 }

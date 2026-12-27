@@ -1,0 +1,243 @@
+use ordust::gui::model::{
+    format_tree_row, git_branch, hit_test, tree_detail_line, AGENT_ROW_HEIGHT, ClickTarget, GuiState,
+    KeyInput, LayoutGeometry, State, TreeRow, Workspace,
+};
+use std::fs;
+use std::path::PathBuf;
+
+const CAP: usize = 60_000;
+
+fn sandbox(name: &str) -> PathBuf {
+    let root = PathBuf::from("/tmp/ordust-scratch").join(format!("{}-{}", name, std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("sessions")).unwrap();
+    root
+}
+
+fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, created: u64, cwd: &str) -> ordust::Agent {
+    ordust::Agent {
+        id: id.into(),
+        name: name.into(),
+        parent_id: parent.map(str::to_string),
+        workspace: ws.into(),
+        cwd: cwd.into(),
+        status: status.into(),
+        session_file: format!("/tmp/ordust-scratch/sessions/{}.jsonl", id),
+        created,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+    }
+}
+
+fn geom(rows: usize) -> LayoutGeometry {
+    LayoutGeometry {
+        sidebar_width: 300.0,
+        header_height: 44.0,
+        row_height: 30.0,
+        arrow_width: 26.0,
+        row_count: rows,
+        input_top: 650.0,
+        footer_top: 690.0,
+    }
+}
+
+fn key(k: &str) -> KeyInput {
+    KeyInput { key: k.into(), control: false, alt: false, shift: false }
+}
+
+fn row_y(rows: &[TreeRow], idx: usize) -> f32 {
+    let mut y = 44.0;
+    for r in rows.iter().take(idx) {
+        y += match r { TreeRow::Agent { .. } => AGENT_ROW_HEIGHT, _ => 30.0 };
+    }
+    y + 5.0
+}
+
+fn detail_y(rows: &[TreeRow], idx: usize) -> f32 {
+    let mut y = 44.0;
+    for r in rows.iter().take(idx) {
+        y += match r { TreeRow::Agent { .. } => AGENT_ROW_HEIGHT, _ => 30.0 };
+    }
+    y + AGENT_ROW_HEIGHT - 6.0
+}
+
+#[test]
+fn tree_geometry_renders_rails_and_connectors_to_depth_three() {
+    let state_dir = sandbox("gui-geometry");
+    let state = State {
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        agents: vec![
+            agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
+            agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
+            agent("z", "worker-z", Some("a"), "w1", "idle", 3, "/work/wt"),
+            agent("c", "worker-c", Some("b"), "w1", "idle", 4, "/work/wt"),
+            agent("y", "worker-y", Some("b"), "w1", "idle", 5, "/work/wt"),
+            agent("d", "worker-d", Some("c"), "w1", "idle", 6, "/work/wt"),
+        ],
+    };
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let titles: Vec<String> = view.rows.iter().map(|r| format_tree_row(r, 0)).collect();
+    assert_eq!(titles, vec![
+        "▾ proj (6)",
+        "○ worker-a",
+        "    ○ ├─ worker-b",
+        "      │ ○ ├─ worker-c",
+        "      │   │ ○ └─ worker-d",
+        "      │ ○ └─ worker-y",
+        "    ○ └─ worker-z",
+    ]);
+    let details: Vec<String> = view.rows.iter()
+        .filter_map(tree_detail_line).collect();
+    assert_eq!(details, vec![
+        "    │ wt",
+        "    │   │ wt",
+        "    │   │   │ wt",
+        "    │   │         wt",
+        "    │         wt",
+        "          wt",
+    ]);
+}
+
+#[test]
+fn sibling_order_uses_status_role_label_then_created() {
+    let state_dir = sandbox("gui-order");
+    let state = State {
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        agents: vec![
+            agent("o-x", "other-x", None, "w1", "pending", 7, "/work/wt"),
+            agent("w-z", "worker-z", None, "w1", "idle", 1, "/work/wt"),
+            agent("s-a", "scout-a", None, "w1", "done", 2, "/work/wt"),
+            agent("w-a2", "worker-a", None, "w1", "working", 20, "/work/wt"),
+            agent("w-a1", "Worker-A", None, "w1", "working", 10, "/work/wt"),
+            agent("r-b", "reviewer-b", None, "w1", "error", 4, "/work/wt"),
+            agent("f-b", "foreman-b", None, "w1", "blocked", 5, "/work/wt"),
+            agent("f-a", "foreman-a", None, "w1", "blocked", 6, "/work/wt"),
+            agent("p-a", "planner-a", None, "w1", "working", 8, "/work/wt"),
+            agent("w-b", "worker-b", None, "w1", "working", 3, "/work/wt"),
+        ],
+    };
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let ids: Vec<&str> = view.rows.iter().filter_map(|r| match r {
+        TreeRow::Agent { agent, .. } => Some(agent.id.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(ids, vec!["f-a", "f-b", "r-b", "p-a", "w-a1", "w-a2", "w-b", "s-a", "w-z", "o-x"]);
+}
+
+#[test]
+fn worktree_detail_shows_home_basename_and_cached_git_branch() {
+    use std::process::Command;
+    let state_dir = sandbox("gui-worktree");
+    let repo = sandbox("gui-git");
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["symbolic-ref", "HEAD", "refs/heads/feature-tree"])
+        .current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["config", "user.email", "test@example.com"])
+        .current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["config", "user.name", "Test"])
+        .current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "--allow-empty", "-q", "-m", "init"])
+        .current_dir(&repo).status().unwrap().success());
+    let repo_str = repo.to_str().unwrap();
+    assert_eq!(git_branch(repo_str), Some("feature-tree".into()));
+    assert!(Command::new("git").args(["symbolic-ref", "HEAD", "refs/heads/other"])
+        .current_dir(&repo).status().unwrap().success());
+    assert_eq!(git_branch(repo_str), Some("feature-tree".into()), "branch lookup must be cached per cwd");
+
+    let home = std::env::var("HOME").unwrap();
+    let state = State {
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: repo_str.into() }],
+        agents: vec![
+            agent("h", "home-root", None, "w1", "idle", 1, &home),
+            agent("g", "git-root", None, "w1", "idle", 2, repo_str),
+            agent("p", "plain-root", None, "w1", "idle", 3, "/work/wt"),
+        ],
+    };
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let details: Vec<String> = view.rows.iter().filter_map(tree_detail_line).collect();
+    let home_detail = match git_branch(&home) {
+        Some(b) => format!("      ~ · {}", b),
+        None => "      ~".into(),
+    };
+    assert_eq!(details, vec![
+        format!("      {} · feature-tree", repo.file_name().unwrap().to_str().unwrap()),
+        home_detail,
+        "      wt".into(),
+    ]);
+}
+
+#[test]
+fn tree_labels_and_worktree_text_truncate_at_80_codepoints() {
+    let state_dir = sandbox("gui-truncate");
+    let name = "n".repeat(100);
+    let dir = format!("/work/{}", "c".repeat(100));
+    let state = State {
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: dir.clone() }],
+        agents: vec![agent("a", &name, None, "w1", "idle", 1, &dir)],
+    };
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    assert_eq!(format_tree_row(&view.rows[1], 0), format!("○ {}", "n".repeat(80)));
+    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), format!("      {}", "c".repeat(80)));
+}
+
+#[test]
+fn collapse_hides_descendants_and_hit_test_ignores_hidden_and_gap_rows() {
+    let state_dir = sandbox("gui-collapse-deep");
+    let state = State {
+        workspaces: vec![
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into() },
+        ],
+        agents: vec![
+            agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
+            agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
+            agent("c", "worker-c", Some("b"), "w1", "idle", 3, "/work/wt"),
+            agent("x", "worker-x", None, "w2", "idle", 4, "/work/wt"),
+        ],
+    };
+    let mut view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let expanded = view.rows.len();
+    assert_eq!(expanded, 7);
+    let g = geom(expanded);
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 3), &g, &view.rows), ClickTarget::SidebarRow(3));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 4), &g, &view.rows), ClickTarget::None);
+
+    view.toggle_collapse("w1");
+    assert_eq!(view.rows.len(), 4);
+    assert!(matches!(&view.rows[0], TreeRow::Workspace { collapsed: true, .. }));
+    assert!(matches!(&view.rows[1], TreeRow::Gap));
+    let g2 = geom(view.rows.len());
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 2), &g2, &view.rows), ClickTarget::SidebarRow(2));
+    assert_eq!(hit_test(100.0, row_y(&view.rows, 1), &g2, &view.rows), ClickTarget::None);
+    assert_eq!(hit_test(100.0, 44.0 + 30.0 + 30.0 + 30.0 + AGENT_ROW_HEIGHT + 5.0, &g2, &view.rows), ClickTarget::None);
+    assert_eq!(view.click_target(ClickTarget::SidebarRow(2)), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.selected_agent().unwrap().id, "x");
+    assert_eq!(view.handle_key(key("up")), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.selected, 2);
+    assert_eq!(view.handle_key(key("up")), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.selected, 0, "keyboard navigation skips gap rows");
+}
+
+#[test]
+fn click_on_agent_title_or_detail_line_selects_that_agent() {
+    let state_dir = sandbox("gui-click-lines");
+    let state = State {
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into() }],
+        agents: vec![
+            agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
+            agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
+            agent("c", "worker-c", Some("b"), "w1", "idle", 3, "/work/wt"),
+        ],
+    };
+    let mut view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let g = geom(view.rows.len());
+    let idx = 3;
+    assert_eq!(hit_test(100.0, row_y(&view.rows, idx), &g, &view.rows), ClickTarget::SidebarRow(idx));
+    assert_eq!(view.click_target(ClickTarget::SidebarRow(idx)), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.selected_agent().unwrap().id, "c");
+
+    view.select_agent("a");
+    assert_eq!(hit_test(100.0, detail_y(&view.rows, idx), &g, &view.rows), ClickTarget::SidebarRow(idx));
+    assert_eq!(view.click_target(ClickTarget::SidebarRow(idx)), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.selected_agent().unwrap().id, "c");
+}

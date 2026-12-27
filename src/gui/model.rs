@@ -1,7 +1,7 @@
 mod tree;
 mod transcript;
 
-pub use tree::{format_tree_row, hit_test, needs_attention, status_glyph, tree_rows, TreeRow};
+pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, TreeRow, MAX_TREE_TEXT};
 pub use transcript::{compact_path, context_tokens, messages_to_lines, shorten, status_bar_text, TranscriptKind, TranscriptLine};
 pub use crate::{load_session_history, Agent, EngineEvent, Message, State, Workspace};
 
@@ -14,6 +14,7 @@ pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn |
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
 pub const ROW_HEIGHT: f32 = 30.0;
+pub const AGENT_ROW_HEIGHT: f32 = 42.0;
 pub const ARROW_WIDTH: f32 = 26.0;
 pub const CARD_HEADER_HEIGHT: f32 = 40.0;
 pub const CARD_MARGIN: f32 = 10.0;
@@ -130,6 +131,7 @@ impl GuiState {
         let keep_ws = self.rows.get(self.selected).and_then(|r| match r {
             TreeRow::Workspace { workspace, .. } => Some(workspace.id.clone()),
             TreeRow::Agent { agent, .. } => Some(agent.workspace.clone()),
+            TreeRow::Gap => None,
         });
         self.rows = tree_rows(&self.state, &self.collapsed);
         if let Some(id) = keep {
@@ -180,7 +182,7 @@ impl GuiState {
         match self.rows.get(self.selected) {
             Some(TreeRow::Workspace { workspace, .. }) => Some(workspace.id.clone()),
             Some(TreeRow::Agent { agent, .. }) => Some(agent.workspace.clone()),
-            None => None,
+            _ => None,
         }
     }
 
@@ -211,7 +213,15 @@ impl GuiState {
         if self.rows.is_empty() {
             return;
         }
-        let next = (self.selected as isize).saturating_add(delta).clamp(0, self.rows.len() as isize - 1);
+        let mut next = (self.selected as isize).saturating_add(delta).clamp(0, self.rows.len() as isize - 1);
+        while matches!(self.rows.get(next as usize), Some(TreeRow::Gap)) {
+            let step = if delta < 0 { -1 } else { 1 };
+            let candidate = next + step;
+            if candidate < 0 || candidate >= self.rows.len() as isize {
+                break;
+            }
+            next = candidate;
+        }
         self.selected = next as usize;
         self.follow_output();
     }
@@ -345,6 +355,7 @@ impl GuiState {
             ClickTarget::SidebarRow(index) => {
                 if let Some(row) = self.rows.get(index).cloned() {
                     match row {
+                        TreeRow::Gap => return Action::None,
                         TreeRow::Workspace { workspace, collapsed, .. } => {
                             if !collapsed {
                                 if let Some(i) = self.rows.iter().position(|r| matches!(r,

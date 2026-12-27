@@ -4,8 +4,8 @@ use super::{
     SIDEBAR_WIDTH, STATUS_HEIGHT, TOOL_BG, USER_BG, WORKING,
 };
 use crate::gui::model::{
-    compact_path, needs_attention, status_bar_text, status_glyph, LayoutGeometry, TranscriptKind,
-    TreeRow,
+    compact_path, format_tree_row, status_bar_text, status_glyph, tree_detail_line, AGENT_ROW_HEIGHT,
+    LayoutGeometry, TranscriptKind, TreeRow,
 };
 use gpui::{div, prelude::*, px, Context, Render, Window};
 use gpui_component::{input::Input, scroll::Scrollbar, ActiveTheme, StyledExt as _};
@@ -84,37 +84,29 @@ impl super::GuiView {
                     }
                     el
                 }
-                TreeRow::Agent { agent, depth } => {
+                TreeRow::Agent { agent, .. } => {
                     let queued = self.model.queued.get(&agent.id).copied().unwrap_or(0);
-                    let mut el = div()
-                        .h(px(ROW_HEIGHT))
+                    let mono = cx.theme().mono_font_family.clone();
+                    div()
+                        .h(px(AGENT_ROW_HEIGHT))
                         .flex_shrink_0()
                         .flex()
-                        .items_center()
-                        .gap_1()
+                        .flex_col()
+                        .justify_center()
                         .px_2()
                         .mx_1()
                         .rounded_md()
                         .bg(bg)
-                        .child(div().font_family(cx.theme().mono_font_family.clone())
-                            .text_xs().text_color(color(BORDER))
-                            .child(format!("{}{}", "│  ".repeat(*depth), if *depth > 0 { "└ " } else { "" })))
-                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full()
-                            .bg(status_color(&agent.status)))
-                        .child(div().flex_1().overflow_hidden().text_ellipsis()
-                            .text_sm().text_color(status_color(&agent.status))
-                            .child(format!("{} {}", status_glyph(&agent.status), agent.name)));
-                    if queued > 0 {
-                        el = el.child(div().px_1().rounded_sm().bg(color(SELECTED))
-                            .text_color(color(ACCENT)).text_xs().child(format!("{} queued", queued)));
-                    }
-                    if let Some(badge) = needs_attention(&agent.status) {
-                        el = el.child(div().px_1().rounded_sm()
-                            .bg(color(ERROR))
-                            .text_color(color(BG)).text_xs().child(badge));
-                    }
-                    el
+                        .child(div().font_family(mono.clone())
+                            .text_xs().text_color(status_color(&agent.status))
+                            .overflow_hidden().text_ellipsis().whitespace_nowrap()
+                            .child(format_tree_row(row, queued)))
+                        .child(div().font_family(mono)
+                            .text_xs().text_color(color(MUTED))
+                            .overflow_hidden().text_ellipsis().whitespace_nowrap()
+                            .child(tree_detail_line(row).unwrap_or_default()))
                 }
+                TreeRow::Gap => div().h(px(ROW_HEIGHT)).flex_shrink_0(),
             };
             col = col.child(row_el);
         }
