@@ -303,6 +303,14 @@ impl super::GuiView {
                 self.apply_theme(window, cx);
             }
             Action::SaveUi => self.persist_ui(),
+            Action::CopyText(text) => {
+                if text.trim().is_empty() {
+                    self.model.status_line = "nothing to copy".into();
+                } else {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.model.status_line = "copied tool result".into();
+                }
+            }
         }
         self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();

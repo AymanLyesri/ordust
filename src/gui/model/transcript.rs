@@ -131,7 +131,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         .unwrap_or_else(|| "no workspace".into());
     let model = view.effective_model();
     let label = format!("{}/{}", shorten(view.effective_provider(), 12), shorten(model, 24));
-    let left = format!("{} | {} | ctx {}/{} ", label, status_cell, tokens, cap);
+    let left = format!("{} | {} | {} | ctx {}/{} ", label, view.permission_mode, status_cell, tokens, cap);
     let rate = agent.map(|a| a.last_tok_s).unwrap_or(0.0);
     let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
     let reported_cost = agent.map(|a| a.reported_cost).unwrap_or(0.0);

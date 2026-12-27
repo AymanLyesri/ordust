@@ -90,6 +90,7 @@ impl GuiView {
         }
         model.set_model_choices(choices);
         model.max_cost_usd = config.max_cost_usd;
+        model.permission_mode = config.permission_mode.as_str().to_string();
         let theme = model.theme();
         let view = Self {
             model,
@@ -360,6 +361,10 @@ impl GuiView {
 
     fn on_transcript_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.dragging = false;
+        cx.stop_propagation();
+    }
+
+    pub(super) fn swallow_mouse_down(&mut self, _event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
     }
 

@@ -2,7 +2,7 @@ mod sidebar;
 mod transcript;
 
 use super::GuiView;
-use crate::gui::components::{button, ButtonKind};
+use crate::gui::components::{button, pill, ButtonKind};
 use crate::gui::model::{
     compact_path, shorten, status_bar_parts, status_glyph_at, Action, LayoutGeometry, ROW_HEIGHT,
     ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, STATUS_HEIGHT,
@@ -127,7 +127,13 @@ impl Render for GuiView {
                                         button("stop-turn", "■ Stop", ButtonKind::Danger, &c),
                                     );
                                 }
-                                header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)))
+                                header_row = header_row.child(div().flex_1().min_w(px(0.0)).truncate().child(shorten(&header, 120)));
+                                let mode_tone = match self.model.permission_mode.as_str() {
+                                    "auto" => "accent",
+                                    "strict" => "done",
+                                    _ => "warn",
+                                };
+                                header_row.child(pill(format!("mode:{}", self.model.permission_mode), mode_tone, &c))
                             })
                             .child(if self.model.history_open {
                                 self.render_history_overlay(cx).into_any_element()

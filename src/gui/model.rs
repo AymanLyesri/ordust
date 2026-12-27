@@ -11,6 +11,7 @@ mod selection;
 mod sessions;
 mod slash;
 mod spinner;
+mod tool_ux;
 mod tree;
 mod transcript;
 mod virtual_window;
@@ -23,6 +24,7 @@ pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FR
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
@@ -116,6 +118,7 @@ pub enum Action {
     SetTheme { raw: String },
     SetFont { raw: String },
     SaveUi,
+    CopyText(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +173,8 @@ pub struct GuiState {
     pub model_picker_selected: usize,
     pub model_choices: Vec<ModelChoice>,
     pub max_cost_usd: Option<f64>,
+    pub permission_mode: String,
+    pub expanded_lines: HashSet<usize>,
     state_dir: PathBuf,
 }
 
@@ -232,6 +237,8 @@ impl GuiState {
             model_picker_selected: 0,
             model_choices: Vec::new(),
             max_cost_usd: None,
+            permission_mode: "yolo".into(),
+            expanded_lines: HashSet::new(),
             state_dir: state_dir.to_path_buf(),
         }
     }

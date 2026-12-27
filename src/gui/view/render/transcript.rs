@@ -1,8 +1,9 @@
 use super::super::GuiView;
-use crate::gui::components::{empty_state, pill, popover};
+use crate::gui::components::{button, empty_state, pill, popover, ButtonKind};
 use crate::gui::model::{
-    is_markdown_line, shorten, soft_break_long_tokens, TranscriptKind, SOFT_BREAK_CAP,
-    TRANSCRIPT_LINE_HEIGHT, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
+    is_destructive_command, is_markdown_line, shorten, soft_break_long_tokens, tool_needs_toggle,
+    tool_preview, Action, TranscriptKind, SOFT_BREAK_CAP, TRANSCRIPT_LINE_HEIGHT, SLASH_LEFT,
+    SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
 };
 use crate::gui::theme::{RADIUS_MD, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context, MouseButton, Window};
@@ -35,19 +36,68 @@ impl GuiView {
         let banner = |text: String| {
             div()
                 .w_full().min_w(px(0.0)).overflow_hidden().px(px(SPACE_MD)).py(px(SPACE_XS))
-                .rounded(px(RADIUS_MD)).bg(c.tool_bg).text_sm().whitespace_normal()
-                .font_family(mono.clone()).text_color(c.warn)
+                .rounded(px(RADIUS_MD)).border_1().border_color(c.border).bg(c.tool_bg).text_sm()
+                .whitespace_normal().font_family(mono.clone()).text_color(c.warn)
                 .child(soft_break_long_tokens(&text, SOFT_BREAK_CAP))
         };
         if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.clone()) {
-            body = body.child(banner(format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400))));
+            let label = if self.model.input.trim().is_empty() { "Answer below" } else { "Submit answer" };
+            body = body.child(
+                div().w_full().min_w(px(0.0)).flex().flex_col().gap_2().px(px(SPACE_MD)).py(px(SPACE_SM))
+                    .rounded(px(RADIUS_MD)).border_1().border_color(c.warn).bg(c.tool_bg)
+                    .child(div().text_xs().text_color(c.warn).child("needs you"))
+                    .child(div().text_sm().whitespace_normal().font_family(mono.clone()).text_color(c.warn)
+                        .child(soft_break_long_tokens(&shorten(&question.replace(['\r', '\n'], " "), 400), SOFT_BREAK_CAP)))
+                    .child(
+                        div().flex().items_center().gap_2()
+                            .child(button("answer-card-btn", label, ButtonKind::Primary, &c)
+                                .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                .on_click(cx.listener(|this, _ev, window, cx| {
+                                    cx.stop_propagation();
+                                    let action = this.model.answer_button();
+                                    this.perform(action, window, cx);
+                                })))
+                            .child(div().text_xs().text_color(c.muted).child("type in the input below; Enter submits")),
+                    ),
+            );
         }
         if let Some(prompt) = self.model.workspace_remove_prompt() {
             body = body.child(banner(prompt));
         }
         if let Some(approval) = self.model.selected_agent().and_then(|a| a.pending_approval.clone()) {
-            body = body.child(banner(format!("Approve {} {}? y/n", approval.tool,
-                shorten(&approval.summary.replace(['\r', '\n'], " "), 300))));
+            let destructive = is_destructive_command(&approval.tool, &approval.summary);
+            let card_border = if destructive { c.error } else { c.warn };
+            let text_color = if destructive { c.error } else { c.warn };
+            body = body.child(
+                div().w_full().min_w(px(0.0)).flex().flex_col().gap_2().px(px(SPACE_MD)).py(px(SPACE_SM))
+                    .rounded(px(RADIUS_MD)).border_1().border_color(card_border).bg(c.tool_bg)
+                    .child(
+                        div().flex().items_center().gap_2()
+                            .child(pill(if destructive { "destructive" } else { "approval" },
+                                if destructive { "error" } else { "warn" }, &c))
+                            .child(div().font_family(mono.clone()).text_xs().text_color(c.fg).child(approval.tool.clone())),
+                    )
+                    .child(div().font_family(mono.clone()).text_sm().whitespace_normal().text_color(text_color)
+                        .child(soft_break_long_tokens(&shorten(&approval.summary.replace(['\r', '\n'], " "), 300), SOFT_BREAK_CAP)))
+                    .child(
+                        div().flex().items_center().gap_2()
+                            .child(button("approve-card-btn", "Approve (y)", ButtonKind::Primary, &c)
+                                .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                .on_click(cx.listener(|this, _ev, window, cx| {
+                                    cx.stop_propagation();
+                                    let action = this.model.approval_decision(true);
+                                    this.perform(action, window, cx);
+                                })))
+                            .child(button("deny-card-btn", "Deny (n)", ButtonKind::Danger, &c)
+                                .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                                .on_click(cx.listener(|this, _ev, window, cx| {
+                                    cx.stop_propagation();
+                                    let action = this.model.approval_decision(false);
+                                    this.perform(action, window, cx);
+                                })))
+                            .child(div().text_xs().text_color(c.muted).child("y / n also work")),
+                    ),
+            );
         }
         if lines.is_empty() {
             body = body.child(empty_state("No messages yet. Press w or + to add a workspace, then Enter to send a prompt.", &c));
@@ -57,15 +107,20 @@ impl GuiView {
         let current_match = self.model.current_match();
         for (i, line) in lines.iter().enumerate() {
             let index = start + i;
+            let is_tool = matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult);
+            let result_error = line.kind == TranscriptKind::ToolResult && line.text.starts_with("error:");
             let (prefix, text_color, block_bg) = match line.kind {
                 TranscriptKind::User => ("you  ", c.fg, Some(c.user_bg)),
                 TranscriptKind::Assistant => ("", c.fg, None),
                 TranscriptKind::ToolCall => ("tool ", c.accent, Some(c.tool_bg)),
-                TranscriptKind::ToolResult => ("result ", c.muted, Some(c.tool_bg)),
+                TranscriptKind::ToolResult => ("result ", if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
                 TranscriptKind::Notice => ("notice ", c.muted, Some(c.tool_bg)),
                 TranscriptKind::Error => ("error ", c.error, Some(c.tool_bg)),
             };
-            let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm();
+            let expanded = self.model.is_tool_expanded(index);
+            let (display, _) = if is_tool { tool_preview(&line.text, expanded) } else { (line.text.clone(), false) };
+            let toggle_needed = is_tool && tool_needs_toggle(&line.text);
+            let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm().flex().flex_col().gap_1();
             if is_markdown_line(line.kind) {
                 item = item.child(
                     TextView::markdown(markdown_id(&line.text), line.text.clone())
@@ -74,9 +129,37 @@ impl GuiView {
                         .min_w(px(0.0)),
                 );
             } else {
-                item = item.font_family(mono.clone()).text_color(text_color)
-                    .whitespace_normal()
-                    .child(soft_break_long_tokens(&format!("{}{}", prefix, line.text), SOFT_BREAK_CAP));
+                item = item.child(
+                    div().font_family(mono.clone()).text_color(text_color)
+                        .whitespace_normal()
+                        .child(soft_break_long_tokens(&format!("{}{}", prefix, display), SOFT_BREAK_CAP)),
+                );
+            }
+            if is_tool {
+                let mut actions = div().flex().items_center().gap_2().px(px(SPACE_XS));
+                if toggle_needed {
+                    actions = actions.child(
+                        button(format!("tool-toggle-{}", index), if expanded { "Show less" } else { "Show more" }, ButtonKind::Ghost, &c)
+                            .h(px(18.0))
+                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                cx.stop_propagation();
+                                this.model.toggle_tool_expand(index);
+                                cx.notify();
+                            })),
+                    );
+                }
+                let raw = line.text.clone();
+                actions = actions.child(
+                    button(format!("tool-copy-{}", index), "Copy", ButtonKind::Ghost, &c)
+                        .h(px(18.0))
+                        .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                        .on_click(cx.listener(move |this, _ev, window, cx| {
+                            cx.stop_propagation();
+                            this.perform(Action::CopyText(raw.clone()), window, cx);
+                        })),
+                );
+                item = item.child(actions);
             }
             let selected = selection.is_some_and(|(a, b)| index >= a && index <= b);
             let matched = matches.contains(&index);
