@@ -1,5 +1,5 @@
 use super::{ClickTarget, LayoutGeometry};
-use crate::{Agent, State, Workspace};
+use crate::{Agent, State, VerifyResult, Workspace};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::Path;
@@ -31,6 +31,18 @@ pub fn needs_attention(status: &str) -> Option<&'static str> {
         "error" => Some("error"),
         "blocked" => Some("needs you"),
         _ => None,
+    }
+}
+
+pub fn verify_badge(verify: Option<&VerifyResult>) -> (&'static str, &'static str) {
+    match verify {
+        None => ("—", "muted"),
+        Some(v) => match v.status.as_str() {
+            "running" => ("⟳", "working"),
+            "passed" => if v.cached { ("✓ cached", "done") } else { ("✓", "done") },
+            "failed" => ("✗", "error"),
+            _ => ("—", "muted"),
+        },
     }
 }
 

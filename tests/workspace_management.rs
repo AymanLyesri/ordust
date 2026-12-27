@@ -25,8 +25,8 @@ fn type_text(view: &mut GuiState, text: &str) {
 fn seed_state(state_dir: &Path) -> State {
     let state = State {
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "alpha".into(), path: "/tmp/ordust-scratch/alpha".into(), system_prompt: None },
-            Workspace { id: "w2".into(), name: "beta".into(), path: "/tmp/ordust-scratch/beta".into(), system_prompt: None },
+            Workspace { id: "w1".into(), name: "alpha".into(), path: "/tmp/ordust-scratch/alpha".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w2".into(), name: "beta".into(), path: "/tmp/ordust-scratch/beta".into(), system_prompt: None, acceptance_cmd: None, verify: None },
         ],
         agents: vec![
             Agent {

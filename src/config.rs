@@ -1,6 +1,6 @@
 pub mod credential;
 
-use crate::{Config, PermissionMode, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
+use crate::{Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
 use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
     "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -26,6 +26,7 @@ pub struct CliOverrides {
     pub max_retries: Option<usize>,
     pub retry_base_ms: Option<u64>,
     pub request_timeout_s: Option<u64>,
+    pub acceptance_timeout_s: Option<u64>,
     pub state_dir: Option<PathBuf>,
 }
 
@@ -46,6 +47,7 @@ struct ConfigFile {
     max_retries: Option<usize>,
     retry_base_ms: Option<u64>,
     request_timeout_s: Option<u64>,
+    acceptance_timeout_s: Option<u64>,
     state_dir: Option<String>,
     headers: Option<Value>,
     credential_file: Option<String>,
@@ -89,6 +91,7 @@ pub fn parse_args(
             "--max-retries" => overrides.max_retries = Some(parse_usize(inline, &mut args, &flag)?),
             "--retry-base-ms" => overrides.retry_base_ms = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--request-timeout-s" => overrides.request_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
+            "--acceptance-timeout-s" => overrides.acceptance_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--permission-mode" => {
                 let raw = take_value(inline, &mut args, &flag)?;
                 PermissionMode::parse(&raw).map_err(|e| format!("invalid value for {}: {}", flag, e))?;
@@ -156,6 +159,9 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let request_timeout_s = overrides.request_timeout_s
         .or(positive_u64("ORDUST_REQUEST_TIMEOUT_S", "request_timeout_s", file.request_timeout_s)?)
         .unwrap_or(DEFAULT_REQUEST_TIMEOUT_S);
+    let acceptance_timeout_s = overrides.acceptance_timeout_s
+        .or(positive_u64("ORDUST_ACCEPTANCE_TIMEOUT_S", "acceptance_timeout_s", file.acceptance_timeout_s)?)
+        .unwrap_or(DEFAULT_ACCEPTANCE_TIMEOUT_S);
     let (api_key, credential): (String, Option<Credential>) = match non_empty(file.credential_file) {
         Some(raw) => {
             let cred_path = expand_tilde(&raw, &home);
@@ -205,7 +211,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         .unwrap_or_else(|| home.join(".worktrees"));
     let editor_cmd = non_empty(file.editor_cmd);
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd },
+        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd },
         state_dir,
     })
 }

@@ -187,7 +187,7 @@ fn config_file(path: &Path, credential: &Path, extra: Value) {
 fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String> {
     let root = state_dir.parent().unwrap();
     let state = ordust::State {
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![ordust::Agent {
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),

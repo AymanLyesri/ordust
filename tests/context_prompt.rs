@@ -17,6 +17,8 @@ fn fixture(root: &std::path::Path, state: &std::path::Path) -> State {
             name: "proj".into(),
             path: root.display().to_string(),
             system_prompt: Some("BASE_WS".into()),
+            acceptance_cmd: None,
+            verify: None,
         }],
         agents: vec![agent("a1", "root", root, state)],
     }
@@ -41,6 +43,8 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
             name: "proj".into(),
             path: cwd.display().to_string(),
             system_prompt: Some("WORKSPACE_SYSTEM".into()),
+            acceptance_cmd: None,
+            verify: None,
         }],
         agents: vec![],
     }).unwrap()).unwrap();

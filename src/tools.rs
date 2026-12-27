@@ -215,7 +215,7 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
     }
 }
 
-fn terminate_child(child: &mut Child) {
+pub(crate) fn terminate_child(child: &mut Child) {
     #[cfg(unix)]
     {
         unsafe extern "C" {

@@ -250,6 +250,7 @@ pub fn config(url: &str, cap: usize) -> Config {
         max_retries: 3,
         retry_base_ms: 10,
         request_timeout_s: 30,
+        acceptance_timeout_s: 600,
         credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
         worktree_root: PathBuf::from("/tmp/ordust-scratch/worktrees"),
         editor_cmd: None,
@@ -286,7 +287,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
 
 pub fn state_with(root: &Path, state: &Path) -> State {
     State {
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", root, state)],
     }
 }

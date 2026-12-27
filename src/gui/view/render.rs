@@ -5,7 +5,7 @@ use super::{
 };
 use crate::gui::model::{
     compact_path, format_tree_row, shorten, status_bar_parts, status_glyph, tree_detail_line,
-    Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
+    verify_badge, Action, AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
 };
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::{input::Input, scroll::{ScrollableElement, Scrollbar}, ActiveTheme, StyledExt as _};
@@ -22,6 +22,15 @@ impl super::GuiView {
             color(MUTED)
         } else {
             color(DONE)
+        }
+    }
+
+    fn badge_color(level: &str) -> gpui::Hsla {
+        match level {
+            "done" => color(DONE),
+            "error" => color(ERROR),
+            "working" => color(WORKING),
+            _ => color(MUTED),
         }
     }
 
@@ -77,6 +86,10 @@ impl super::GuiView {
                             .text_sm().text_color(color(FG))
                             .child(format!("{}  {}", workspace.name, compact_path(&workspace.path, 22))))
                         .child(div().text_xs().text_color(color(MUTED)).child(format!("{}", agent_count)));
+                    let (verify_text, verify_level) = verify_badge(workspace.verify.as_ref());
+                    el = el.child(div().px_1().rounded_sm().bg(color(TOOL_BG))
+                        .text_color(Self::badge_color(verify_level))
+                        .text_xs().child(verify_text));
                     if let Some(text) = badge {
                         el = el.child(div().px_1().rounded_sm()
                             .bg(color(ERROR))

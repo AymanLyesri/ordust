@@ -176,6 +176,10 @@ impl GuiView {
             "Rename workspace…".into()
         } else if self.model.prompt_worktree {
             "<repo-path> <branch>…".into()
+        } else if self.model.prompt_acceptance_cmd.is_some() {
+            "acceptance command (empty clears)…".into()
+        } else if self.model.prompt_land.is_some() {
+            "land commit message…".into()
         } else if self.model.prompt_workspace.is_some() {
             "workspace system prompt (empty clears)…".into()
         } else if self.model.prompt_dir.is_some() {
@@ -248,13 +252,14 @@ impl GuiView {
         }
         let modal = self.model.search_open || self.model.history_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
-            || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some();
+            || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
+            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
         let special = modal
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d"))
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "/");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -265,7 +270,9 @@ impl GuiView {
             | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }
             | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
-            | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }) || action == Action::Quit {
+            | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }
+            | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. })
+            || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }

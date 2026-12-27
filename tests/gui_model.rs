@@ -37,8 +37,8 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
 fn fixture() -> State {
     State {
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None, acceptance_cmd: None, verify: None },
         ],
         agents: vec![
             agent("a1", "root-name", None, "w1", "done", 1, "/work/proj"),

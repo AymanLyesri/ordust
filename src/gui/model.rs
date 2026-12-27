@@ -9,15 +9,15 @@ mod transcript;
 mod workspaces;
 
 pub use search::matching_lines;
-pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, TreeRow, MAX_TREE_TEXT};
+pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
-pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, SessionInfo, State, Workspace};
+pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, SessionInfo, State, VerifyResult, Workspace};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | + pick folder | m rename workspace | X remove workspace | g worktree | o open editor | s workspace prompt | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | r rename | e export | w new | + pick folder | m rename workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -89,6 +89,9 @@ pub enum Action {
     RemoveWorkspace { workspace_id: String },
     WorktreeWorkspace { repo: String, branch: String },
     OpenEditor { workspace_id: String },
+    SetAcceptanceCmd { workspace_id: String, cmd: String },
+    VerifyWorkspace { workspace_id: String },
+    LandWorkspace { workspace_id: String, message: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +130,8 @@ pub struct GuiState {
     pub prompt_ws_rename: Option<String>,
     pub confirm_workspace_remove: Option<String>,
     pub prompt_worktree: bool,
+    pub prompt_acceptance_cmd: Option<String>,
+    pub prompt_land: Option<String>,
     state_dir: PathBuf,
 }
 
@@ -170,6 +175,8 @@ impl GuiState {
             prompt_ws_rename: None,
             confirm_workspace_remove: None,
             prompt_worktree: false,
+            prompt_acceptance_cmd: None,
+            prompt_land: None,
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -322,6 +329,8 @@ impl GuiState {
         self.prompt_ws_rename = None;
         self.confirm_workspace_remove = None;
         self.prompt_worktree = false;
+        self.prompt_acceptance_cmd = None;
+        self.prompt_land = None;
         self.input.clear();
         self.status_line.clear();
         self.focus = Focus::Sidebar;

@@ -4,6 +4,7 @@ mod compact;
 mod http;
 mod prompt;
 mod sessions;
+mod verify;
 mod workspaces;
 
 pub use api::Engine;

@@ -66,6 +66,7 @@ pub struct Config {
     pub max_retries: usize,
     pub retry_base_ms: u64,
     pub request_timeout_s: u64,
+    pub acceptance_timeout_s: u64,
     pub headers: HashMap<String, String>,
     pub credential: Arc<Mutex<Option<Credential>>>,
     pub worktree_root: PathBuf,
@@ -135,6 +136,26 @@ pub struct SessionInfo {
     pub preview: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct VerifyResult {
+    pub cmd: String,
+    pub exit: Option<i32>,
+    pub status: String,
+    pub head: String,
+    pub ts: u64,
+    pub output_tail: String,
+    #[serde(default)]
+    pub cached: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct VerifyCacheEntry {
+    pub path: String,
+    pub head: String,
+    pub cmd: String,
+    pub passed: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Workspace {
     pub id: String,
@@ -142,6 +163,10 @@ pub struct Workspace {
     pub path: String,
     #[serde(default)]
     pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub acceptance_cmd: Option<String>,
+    #[serde(default)]
+    pub verify: Option<VerifyResult>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
