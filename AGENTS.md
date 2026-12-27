@@ -3,7 +3,7 @@
 ## Rules
 
 - Shared Cargo target is mandatory: every worktree uses `/home/ayman/Projects/ordust/target` via checked-in `.cargo/config.toml` (`[build] target-dir`) and its `target` symlink. Never create per-worktree/tmp target dirs (`/tmp/ordust-*-target`). Before running Cargo, verify `readlink -f target` points at the main target.
-- Compile budget: iterate with targeted tests (`cargo test --test <suite>`) and run full `cargo test` + `cargo build --release` once as the final gate. When many workers run, set `CARGO_BUILD_JOBS=2` to `4` and do not run parallel release builds on the shared target. Never override `CARGO_TARGET_DIR` away from the shared target.
+- Compile budget: `.cargo/config.toml` sets `jobs = 1` on the shared target; keep it. Iterate with targeted tests (`cargo test --test <suite>`) and run full `cargo test` + `cargo build --release` once as the final serial gate on `master`; parallel slice workers run only their targeted suite + `cargo build --release` and use the targeted suite as `orq` acceptance instead of rerunning full `cargo test`. Never run heavy Cargo builds from multiple worktrees concurrently, never run parallel release builds on the shared target, and never override `CARGO_TARGET_DIR` away from the shared target.
 - No comments in code (`//`, `///`, `/* */`) in `src/` or `tests/`.
 - Any source or test file over 500 lines must be split into submodules; keep the public API re-exported from the crate root so `main.rs` and tests keep compiling unchanged.
 - Green gate before each commit: `cargo test` exit 0, `cargo build --release` exit 0, `grep -rnE '^\s*(//|/\*|\*)' src tests` empty, every `.rs` file <= 500 lines, and `AGENTS.md` + `README.md` updated.
