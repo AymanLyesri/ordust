@@ -4,8 +4,8 @@ use super::{
     SIDEBAR_WIDTH, STATUS_HEIGHT, TOOL_BG, USER_BG, WORKING,
 };
 use crate::gui::model::{
-    compact_path, format_tree_row, status_bar_text, status_glyph, tree_detail_line, AGENT_ROW_HEIGHT,
-    LayoutGeometry, TranscriptKind, TreeRow,
+    compact_path, format_tree_row, shorten, status_bar_text, status_glyph, tree_detail_line,
+    AGENT_ROW_HEIGHT, LayoutGeometry, TranscriptKind, TreeRow,
 };
 use gpui::{div, prelude::*, px, Context, Render, Window};
 use gpui_component::{input::Input, scroll::Scrollbar, ActiveTheme, StyledExt as _};
@@ -16,7 +16,7 @@ impl super::GuiView {
             .filter(|a| a.workspace == ws_id).map(|a| a.status.as_str()).collect();
         if statuses.contains(&"error") {
             color(ERROR)
-        } else if statuses.contains(&"working") {
+        } else if statuses.contains(&"working") || statuses.contains(&"blocked") {
             color(WORKING)
         } else if statuses.contains(&"idle") {
             color(MUTED)
@@ -117,6 +117,14 @@ impl super::GuiView {
         let mono = cx.theme().mono_font_family.clone();
         let lines = self.model.transcript_lines();
         let mut body = div().flex().flex_col().px_4().py_3().gap_2();
+        if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.clone()) {
+            body = body.child(
+                div().px_3().py_1().rounded_md().bg(color(TOOL_BG))
+                    .text_sm().whitespace_normal().font_family(mono.clone())
+                    .text_color(color(WORKING))
+                    .child(format!("needs you  {}", shorten(&question.replace(['\r', '\n'], " "), 400))),
+            );
+        }
         if lines.is_empty() {
             body = body.child(
                 div().text_color(color(MUTED)).text_sm().font_family(mono.clone())

@@ -47,6 +47,12 @@ pub(crate) fn tool_schemas() -> Value {
             "parameters": {"type": "object", "properties": {
                 "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"}
             }, "required": ["prompt"]}
+        }},
+        {"type": "function", "function": {
+            "name": "ask_user", "description": "Ask the human user a question and pause this turn until they reply.",
+            "parameters": {"type": "object", "properties": {
+                "question": {"type": "string"}
+            }, "required": ["question"]}
         }}
     ])
 }

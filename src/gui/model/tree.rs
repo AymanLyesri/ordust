@@ -29,7 +29,7 @@ pub fn status_glyph(status: &str) -> &'static str {
 pub fn needs_attention(status: &str) -> Option<&'static str> {
     match status {
         "error" => Some("error"),
-        "blocked" => Some("blocked"),
+        "blocked" => Some("needs you"),
         _ => None,
     }
 }

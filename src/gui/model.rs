@@ -51,6 +51,7 @@ pub struct LayoutGeometry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputAction {
     Submit { agent_id: String, prompt: String },
+    Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },
 }
 
@@ -60,6 +61,7 @@ pub enum Action {
     Quit,
     Redraw,
     Submit { agent_id: String, prompt: String },
+    Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },
 }
 
@@ -288,7 +290,13 @@ impl GuiState {
             return None;
         }
         self.input.clear();
-        self.selected_agent().map(|a| InputAction::Submit { agent_id: a.id.clone(), prompt })
+        self.selected_agent().map(|a| {
+            if a.status == "blocked" {
+                InputAction::Reply { agent_id: a.id.clone(), text: prompt }
+            } else {
+                InputAction::Submit { agent_id: a.id.clone(), prompt }
+            }
+        })
     }
 
     pub fn apply_event(&mut self, agent_id: &str, event: &EngineEvent) {
@@ -418,6 +426,7 @@ impl GuiState {
             "enter" => {
                 return match self.handle_input_enter() {
                     Some(InputAction::Submit { agent_id, prompt }) => Action::Submit { agent_id, prompt },
+                    Some(InputAction::Reply { agent_id, text }) => Action::Reply { agent_id, text },
                     Some(InputAction::NewWorkspace { path }) => Action::NewWorkspace { path },
                     None => Action::Redraw,
                 };

@@ -209,7 +209,9 @@ fn streamed_text_answer() {
     assert_eq!(req["messages"][0]["content"], "SYSTEM_MARKER");
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(req["tools"].as_array().unwrap().len(), 7);
+    let tools = req["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 8);
+    assert!(tools.iter().any(|t| t["function"]["name"] == "ask_user"));
     let hdrs = server.headers();
     assert_eq!(hdrs.len(), 1);
     assert_eq!(hdrs[0].get("authorization").map(String::as_str), Some("Bearer test-key"));

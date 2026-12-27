@@ -1,7 +1,7 @@
 mod render;
 
 use super::model::{
-    hit_test, Action, Focus, GuiState, KeyInput, LayoutGeometry, ARROW_WIDTH, HEADER_HEIGHT,
+    hit_test, shorten, Action, Focus, GuiState, KeyInput, LayoutGeometry, ARROW_WIDTH, HEADER_HEIGHT,
     INPUT_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT,
 };
 use crate::{create_workspace, Config, Engine, EngineEvent, State};
@@ -137,9 +137,15 @@ impl GuiView {
     fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
-        let is_dir = self.model.prompt_dir.is_some();
+        let placeholder = if self.model.prompt_dir.is_some() {
+            "Directory path…".into()
+        } else if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.as_deref()) {
+            format!("answer: {}", shorten(&question.replace(['\r', '\n'], " "), 60))
+        } else {
+            "Ask the selected agent…".into()
+        };
         input.update(cx, |state, cx| {
-            state.set_placeholder(if is_dir { "Directory path…" } else { "Ask the selected agent…" }, window, cx);
+            state.set_placeholder(placeholder, window, cx);
             state.set_value(value, window, cx);
         });
     }
@@ -178,6 +184,15 @@ impl GuiView {
                 self.model.status_line = status;
                 self.sync_input_state("", window, cx);
             }
+            Action::Reply { agent_id, text } => {
+                let status = match self.engine.reply(&agent_id, &text) {
+                    Ok(_) => format!("replied to {}", self.model.state.agents.iter()
+                        .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
+                    Err(e) => e,
+                };
+                self.model.status_line = status;
+                self.sync_input_state("", window, cx);
+            }
             Action::NewWorkspace { path } => {
                 let mut state = self.engine.rt.state.lock().unwrap();
                 let status = match create_workspace(&self.state_dir, &mut state, &path) {
@@ -196,6 +211,7 @@ impl GuiView {
                 self.sync_input_state("", window, cx);
             }
         }
+        self.sync_input_state(&self.model.input, window, cx);
         self.apply_scroll_offset();
         self.sync_focus(window, cx);
         cx.notify();
@@ -223,7 +239,7 @@ impl GuiView {
         window.prevent_default();
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
-        if matches!(action, Action::Submit { .. } | Action::NewWorkspace { .. }) || action == Action::Quit {
+        if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }) || action == Action::Quit {
             self.perform(action, window, cx);
             return;
         }
@@ -232,9 +248,6 @@ impl GuiView {
         {
             self.apply_scroll_offset();
         }
-        if action == Action::Redraw && self.model.prompt_dir.is_some() {
-            self.sync_input_state(&self.model.input, window, cx);
-        }
         self.perform(action, window, cx);
     }
 
@@ -242,9 +255,6 @@ impl GuiView {
         let pos = event.position();
         let target = hit_test(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows);
         let action = self.model.click_target(target);
-        if action == Action::Redraw && self.model.prompt_dir.is_some() {
-            self.sync_input_state(&self.model.input, window, cx);
-        }
         self.perform(action, window, cx);
     }
 

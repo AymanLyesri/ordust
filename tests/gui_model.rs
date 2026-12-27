@@ -28,6 +28,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         created,
         prompt_tokens: 0,
         completion_tokens: 0,
+        pending_question: None,
     }
 }
 
@@ -91,7 +92,7 @@ fn sidebar_rows_show_workspaces_indented_agents_status_and_queued() {
     assert_eq!(status_glyph("blocked"), "?");
     assert_eq!(status_glyph("unknown"), "◌");
     assert_eq!(needs_attention("error"), Some("error"));
-    assert_eq!(needs_attention("blocked"), Some("blocked"));
+    assert_eq!(needs_attention("blocked"), Some("needs you"));
     assert_eq!(needs_attention("idle"), None);
     assert_eq!(needs_attention("working"), None);
     assert_eq!(needs_attention("done"), None);
@@ -383,6 +384,35 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
     assert_eq!(view.context_usage().0, context_tokens(&latest));
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
     assert!(matches!(&view.rows[4], TreeRow::Workspace { agent_count: 1, .. }));
+}
+
+#[test]
+fn blocked_agent_shows_needs_you_badge_status_hint_and_reply_action() {
+    let state_dir = sandbox("gui-blocked");
+    let mut state = fixture();
+    state.agents[2].status = "blocked".into();
+    state.agents[2].pending_question = Some("Which branch should I merge?\n(yes/no)".into());
+    let mut view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    assert_eq!(status_glyph("blocked"), "?");
+    assert_eq!(needs_attention("blocked"), Some("needs you"));
+    assert_eq!(needs_attention("error"), Some("error"));
+    let row = format_tree_row(&view.rows[5], 0);
+    assert!(row.contains("?") && row.contains("needs you"), "{}", row);
+    view.select_agent("b1");
+    let status = status_bar_text(&view);
+    assert!(status.contains("blocked"), "{}", status);
+    assert!(status.contains("Which branch should I merge?"), "{}", status);
+    assert!(!status.contains('\n'));
+
+    assert_eq!(view.click_target(ClickTarget::Input), ordust::gui::model::Action::Redraw);
+    for c in "main".chars() {
+        view.handle_key(KeyInput { key: c.to_string(), control: false, alt: false, shift: false });
+    }
+    assert_eq!(view.handle_key(key("enter")), ordust::gui::model::Action::Reply {
+        agent_id: "b1".into(),
+        text: "main".into(),
+    });
+    assert_eq!(view.input, "");
 }
 
 #[test]

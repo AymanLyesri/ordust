@@ -2,14 +2,14 @@ mod search;
 
 use serde_json::Value;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
-use crate::state::{new_agent, save_state};
-use crate::types::{AgentCtx, ChannelEventSink, IoEventSink, Runtime, StderrWriter};
+use crate::state::{new_agent, save_state, set_blocked};
+use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, Runtime, StderrWriter};
 use crate::{MAX_BASH_OUTPUT, MAX_CHILDREN, MAX_DEPTH, MAX_READ_OUTPUT};
 use crate::engine::run_agent;
 
@@ -80,7 +80,33 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
         "grep" => search::tool_grep(&args, &ctx.cwd),
         "glob" => search::tool_glob(&args, &ctx.cwd),
         "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
+        "ask_user" => tool_ask_user(&args, rt, ctx),
         _ => format!("error: unknown tool {}", name),
+    }
+}
+
+fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
+    let Some(question) = args["question"].as_str().map(str::trim).filter(|q| !q.is_empty()) else {
+        return "error: ask_user requires a non-empty question".into();
+    };
+    let question = question.to_string();
+    if rt.events.is_none() {
+        let mut err = StderrWriter;
+        let _ = writeln!(err, "{}", question);
+        return "error: no interactive user (headless)".into();
+    }
+    let mut asks = rt.asks.lock().unwrap();
+    asks.insert(ctx.id.clone(), None);
+    set_blocked(rt, &ctx.id, &question);
+    if let Some(tx) = &rt.events {
+        let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
+    }
+    loop {
+        if let Some(reply) = asks.get_mut(&ctx.id).and_then(|r| r.take()) {
+            asks.remove(&ctx.id);
+            return reply;
+        }
+        asks = rt.ask_condvar.wait(asks).unwrap();
     }
 }
 

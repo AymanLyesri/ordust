@@ -166,6 +166,7 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         created: 1,
         prompt_tokens: 0,
         completion_tokens: 0,
+        pending_question: None,
     }
 }
 
@@ -239,6 +240,8 @@ fn engine_emits_events_for_tool_turn() {
         config: config(&server.url),
         state_dir: sb.state.clone(),
         events: None,
+        asks: Mutex::new(std::collections::HashMap::new()),
+        ask_condvar: std::sync::Condvar::new(),
     });
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();
@@ -283,6 +286,8 @@ fn continue_in_gui_loads_session_context() {
         config: config(&server.url),
         state_dir: sb.state.clone(),
         events: None,
+        asks: Mutex::new(std::collections::HashMap::new()),
+        ask_condvar: std::sync::Condvar::new(),
     });
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();

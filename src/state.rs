@@ -31,11 +31,52 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
             agent.status = "idle".into();
             dirty = true;
         }
+        if agent.status == "blocked" {
+            agent.status = "idle".into();
+            agent.pending_question = None;
+            dirty = true;
+            repair_ask_session(state_dir, &agent.id)?;
+        }
     }
     if dirty {
         save_state(state_dir, &state)?;
     }
     Ok(state)
+}
+
+fn repair_ask_session(state_dir: &Path, agent_id: &str) -> Result<(), String> {
+    let path = state_dir.join("sessions").join(format!("{}.jsonl", agent_id));
+    let Ok(raw) = fs::read_to_string(&path) else { return Ok(()) };
+    let Some(mut history) = raw.lines().rev()
+        .find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok()) else { return Ok(()) };
+    let mut unanswered = Vec::new();
+    for m in &history {
+        if let Some(calls) = &m.tool_calls {
+            for c in calls {
+                if c.function.name == "ask_user"
+                    && !history.iter().any(|t| t.role == "tool" && t.tool_call_id.as_deref() == Some(c.id.as_str()))
+                {
+                    unanswered.push(c.id.clone());
+                }
+            }
+        }
+    }
+    if unanswered.is_empty() {
+        return Ok(());
+    }
+    for id in unanswered {
+        history.push(Message {
+            role: "tool".into(),
+            content: Some("user did not reply (interrupted)".into()),
+            tool_calls: None,
+            tool_call_id: Some(id),
+            name: Some("ask_user".into()),
+        });
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)
+        .map_err(|e| format!("cannot open {}: {}", path.display(), e))?;
+    let line = serde_json::to_string(&history).map_err(|e| format!("serialize session: {}", e))?;
+    writeln!(file, "{}", line).map_err(|e| format!("write session: {}", e))
 }
 
 pub fn save_state(state_dir: &Path, state: &State) -> Result<(), String> {
@@ -89,7 +130,17 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         created: next_created(state),
         prompt_tokens: 0,
         completion_tokens: 0,
+        pending_question: None,
     }
+}
+
+pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str) {
+    let mut state = rt.state.lock().unwrap();
+    if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
+        a.status = "blocked".into();
+        a.pending_question = Some(question.to_string());
+    }
+    let _ = save_state(&rt.state_dir, &state);
 }
 
 pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {

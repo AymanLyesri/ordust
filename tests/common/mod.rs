@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 #[allow(unused_imports)]
-pub use ordust::{load_session_history, load_state, run_agent_turn, run_root, Agent, Config, Engine, EngineEvent, EventSink, Message, Runtime, State, Workspace};
+pub use ordust::{load_session_history, load_state, run_agent_turn, run_root, save_state, Agent, Config, Engine, EngineEvent, EventSink, Message, Runtime, State, Workspace};
 pub use serde_json::{json, Value};
 pub use std::fs;
 pub use std::io::Write;
@@ -234,6 +234,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         created: 1,
         prompt_tokens: 0,
         completion_tokens: 0,
+        pending_question: None,
     }
 }
 
@@ -245,7 +246,10 @@ pub fn state_with(root: &Path, state: &Path) -> State {
 }
 
 pub fn runtime(url: &str, s: State, state_dir: &Path, cap: usize) -> Arc<Runtime> {
-    Arc::new(Runtime { state: Mutex::new(s), config: config(url, cap), state_dir: state_dir.to_path_buf(), events: None })
+    Arc::new(Runtime {
+        state: Mutex::new(s), config: config(url, cap), state_dir: state_dir.to_path_buf(),
+        events: None, asks: Mutex::new(HashMap::new()), ask_condvar: std::sync::Condvar::new(),
+    })
 }
 
 #[derive(Default)]

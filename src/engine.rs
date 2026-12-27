@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_status};
@@ -40,7 +40,10 @@ pub fn run_root<W: Write, E: Write>(
     let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
     state.agents.push(agent.clone());
     save_state(state_dir, &state)?;
-    let runtime = Arc::new(Runtime { state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(), events: None });
+    let runtime = Arc::new(Runtime {
+        state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(),
+        events: None, asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
+    });
     let ctx = AgentCtx {
         id: agent.id, name: agent.name, workspace: agent.workspace, cwd, depth: 0,
     };
@@ -109,7 +112,10 @@ pub struct Engine {
 impl Engine {
     pub fn new(config: Config, state: State, state_dir: PathBuf) -> (Self, mpsc::Receiver<(String, EngineEvent)>) {
         let (tx, rx) = mpsc::channel();
-        let rt = Arc::new(Runtime { state: Mutex::new(state), config, state_dir, events: Some(tx.clone()) });
+        let rt = Arc::new(Runtime {
+            state: Mutex::new(state), config, state_dir, events: Some(tx.clone()),
+            asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
+        });
         (Self { rt, tx, queue: Arc::new(Mutex::new(QueueState::default())) }, rx)
     }
 
@@ -122,6 +128,9 @@ impl Engine {
             state.agents.iter().find(|a| a.id == agent_id).cloned()
                 .ok_or_else(|| format!("unknown agent {}", agent_id))?
         };
+        if agent.status == "blocked" && agent.pending_question.is_some() {
+            return self.reply(agent_id, prompt);
+        }
         let started = {
             let mut q = self.queue.lock().unwrap();
             if q.active.contains(agent_id) {
@@ -155,6 +164,31 @@ impl Engine {
             });
         }
         Ok(started)
+    }
+
+    pub fn reply(&self, agent_id: &str, text: &str) -> Result<bool, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("reply must not be empty".into());
+        }
+        let mut asks = self.rt.asks.lock().unwrap();
+        if !asks.contains_key(agent_id) {
+            return Err(format!("agent {} is not waiting for a reply", agent_id));
+        }
+        {
+            let mut state = self.rt.state.lock().unwrap();
+            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+                a.status = "working".into();
+                a.pending_question = None;
+            }
+            let _ = save_state(&self.rt.state_dir, &state);
+        }
+        asks.insert(agent_id.to_string(), Some(text.to_string()));
+        if let Some(tx) = &self.rt.events {
+            let _ = tx.send((agent_id.to_string(), EngineEvent::Status("working".into())));
+        }
+        self.rt.ask_condvar.notify_all();
+        Ok(true)
     }
 
     pub fn is_active(&self, agent_id: &str) -> bool {

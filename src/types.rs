@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Condvar, Mutex};
 use crate::tools::truncate;
 
 #[derive(Clone, Debug)]
@@ -66,6 +66,8 @@ pub struct Agent {
     pub prompt_tokens: u64,
     #[serde(default)]
     pub completion_tokens: u64,
+    #[serde(default)]
+    pub pending_question: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -98,6 +100,8 @@ pub struct Runtime {
     pub config: Config,
     pub state_dir: PathBuf,
     pub events: Option<mpsc::Sender<(String, EngineEvent)>>,
+    pub asks: Mutex<HashMap<String, Option<String>>>,
+    pub ask_condvar: Condvar,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

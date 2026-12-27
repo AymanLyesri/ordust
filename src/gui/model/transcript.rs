@@ -92,5 +92,9 @@ pub fn status_bar_text(view: &GuiState) -> String {
     let cwd = agent
         .map(|a| compact_path(&a.cwd, 40))
         .unwrap_or_else(|| "no workspace".into());
-    format!("{}  |  {}  |  ctx {}/{}  |  ↑{} ↓{}  |  {} queued  |  {}", view.model, status, tokens, cap, prompt, completion, queued, cwd)
+    let mut text = format!("{}  |  {}  |  ctx {}/{}  |  ↑{} ↓{}  |  {} queued  |  {}", view.model, status, tokens, cap, prompt, completion, queued, cwd);
+    if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
+        text.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
+    }
+    text
 }
