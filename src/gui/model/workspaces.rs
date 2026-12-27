@@ -49,6 +49,18 @@ impl GuiState {
 
     pub fn start_workspace_remove(&mut self) -> Action {
         let Some(ws) = self.selected_workspace_row() else { return Action::Redraw };
+        self.start_workspace_remove_for(&ws.id)
+    }
+
+    pub fn start_workspace_remove_for(&mut self, workspace_id: &str) -> Action {
+        let Some(ws) = self.state.workspaces.iter().find(|w| w.id == workspace_id).cloned() else {
+            return Action::Redraw;
+        };
+        if let Some(i) = self.rows.iter().position(|r| matches!(r,
+            TreeRow::Workspace { workspace, .. } if workspace.id == workspace_id))
+        {
+            self.selected = i;
+        }
         self.confirm_workspace_remove = Some(ws.id);
         self.input.clear();
         self.focus = Focus::Sidebar;

@@ -1,3 +1,4 @@
+mod context_menu;
 mod sidebar;
 mod transcript;
 
@@ -76,6 +77,7 @@ impl Render for GuiView {
             .capture_key_down(cx.listener(GuiView::on_key_down))
             .id("ordust-root")
             .on_click(cx.listener(GuiView::on_click))
+            .on_aux_click(cx.listener(GuiView::on_aux_click))
             .on_mouse_move(cx.listener(GuiView::on_root_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(GuiView::on_root_mouse_up))
             .on_drop(cx.listener(GuiView::on_drop_paths))
@@ -275,5 +277,6 @@ impl Render for GuiView {
                             .child(div().min_w(px(0.0)).flex_shrink_1().overflow_hidden().truncate().child(status_right)),
                     ),
             )
+            .child(self.render_context_menu(window, cx))
     }
 }

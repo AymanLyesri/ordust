@@ -1,10 +1,12 @@
 mod actions;
+mod context_menu;
 mod render;
+mod scroll;
 
 use super::model::{
     hit_test_slash, notification_target, send_notification, shorten, wheel_scroll_lines,
     Action, Focus, GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
-    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
+    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT,
 };
 use super::theme::Theme;
 use crate::{Config, Engine, EngineEvent, State};
@@ -258,19 +260,11 @@ impl GuiView {
         }
     }
 
-    fn apply_scroll_offset(&self) {
-        if self.model.auto_follow {
-            self.transcript_scroll.scroll_to_bottom();
-            return;
-        }
-        let max_y = self.transcript_scroll.max_offset().y;
-        let lines = self.model.scroll as f32 * 18.0;
-        let y = (-px(lines)).max(-max_y).min(px(0.0));
-        self.transcript_scroll.set_offset(point(px(0.0), y));
-    }
-
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.handle_context_menu_key(k.key.as_str(), window, cx) {
+            return;
+        }
         let input = KeyInput {
             key: k.key.clone(),
             control: k.modifiers.control,
@@ -350,24 +344,6 @@ impl GuiView {
             self.apply_scroll_offset();
         }
         self.perform(action, window, cx);
-    }
-
-    fn transcript_y(&self, y: f32) -> f32 {
-        y - (CARD_MARGIN + CARD_HEADER_HEIGHT + 12.0)
-    }
-
-    fn transcript_viewport_lines(&self, window: &Window) -> usize {
-        let available = window.bounds().size.height.as_f32()
-            - CARD_MARGIN * 2.0 - CARD_HEADER_HEIGHT - self.model.input_row_height() - STATUS_HEIGHT - 40.0;
-        ((available / TRANSCRIPT_LINE_HEIGHT).ceil() as usize).max(1)
-    }
-
-    fn visible_line_at(&self, y: f32, window: &Window) -> Option<usize> {
-        self.model.visible_line_at_y(
-            self.transcript_y(y),
-            TRANSCRIPT_LINE_HEIGHT,
-            self.transcript_viewport_lines(window),
-        )
     }
 
     fn on_transcript_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -452,6 +428,17 @@ impl GuiView {
     }
 
     fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let size = window.bounds().size;
+        if self.handle_context_menu_click(
+            event.position().x.as_f32(),
+            event.position().y.as_f32(),
+            size.width.as_f32(),
+            size.height.as_f32(),
+            window,
+            cx,
+        ) {
+            return;
+        }
         if self.transcript_click {
             self.transcript_click = false;
             return;

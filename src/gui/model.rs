@@ -1,4 +1,5 @@
 mod click;
+pub(crate) mod context_menu;
 mod controls;
 mod display;
 mod events;
@@ -27,12 +28,13 @@ pub use super::notify::{notification_target, send_notification, Notification, No
 pub use queue::format_queue_detail;
 pub use title::window_title;
 pub use click::{ClickTarget, Focus};
+pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, HEADER_BUTTON_GAP, HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH, HEADER_STOP_TREE_WIDTH, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
@@ -74,6 +76,8 @@ pub enum Action {
     PickFolder,
     RenameWorkspace { workspace_id: String, name: String },
     RemoveWorkspace { workspace_id: String },
+    WorkspaceDelete { workspace_id: String },
+    RevertBefore { agent_id: String, message_index: usize },
     WorktreeWorkspace { repo: String, branch: String },
     OpenEditor { workspace_id: String },
     SetAcceptanceCmd { workspace_id: String, cmd: String },
@@ -144,6 +148,7 @@ pub struct GuiState {
     pub mention_open: bool,
     pub mention_selected: usize,
     pub mention_files: Vec<String>,
+    pub context_menu: ContextMenu,
     state_dir: PathBuf,
 }
 
@@ -226,6 +231,7 @@ impl GuiState {
             mention_open: false,
             mention_selected: 0,
             mention_files: Vec::new(),
+            context_menu: ContextMenu::default(),
             state_dir: state_dir.to_path_buf(),
         }
     }

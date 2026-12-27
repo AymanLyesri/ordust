@@ -17,21 +17,26 @@ pub struct TranscriptLine {
     pub text: String,
 }
 
-pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
+pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>, Vec<Option<usize>>) {
     let mut lines = Vec::new();
-    for m in messages {
+    let mut indices = Vec::new();
+    for (index, m) in messages.iter().enumerate() {
         match m.role.as_str() {
             "system" => {}
-            "tool" => lines.push(TranscriptLine {
-                kind: TranscriptKind::ToolResult,
-                text: format!("{} {}", m.name.as_deref().unwrap_or("tool"), shorten(m.content.as_deref().unwrap_or(""), 400)),
-            }),
+            "tool" => {
+                lines.push(TranscriptLine {
+                    kind: TranscriptKind::ToolResult,
+                    text: format!("{} {}", m.name.as_deref().unwrap_or("tool"), shorten(m.content.as_deref().unwrap_or(""), 400)),
+                });
+                indices.push(Some(index));
+            }
             role => {
                 if let Some(text) = m.content.as_deref().filter(|s| !s.is_empty()) {
                     lines.push(TranscriptLine {
                         kind: if role == "user" { TranscriptKind::User } else { TranscriptKind::Assistant },
                         text: text.to_string(),
                     });
+                    indices.push(Some(index));
                 }
                 if let Some(calls) = &m.tool_calls {
                     for c in calls {
@@ -39,12 +44,17 @@ pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
                             kind: TranscriptKind::ToolCall,
                             text: format!("{} {}", c.function.name, shorten(&c.function.arguments, 200)),
                         });
+                        indices.push(Some(index));
                     }
                 }
             }
         }
     }
-    lines
+    (lines, indices)
+}
+
+pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
+    messages_to_lines_with_map(messages).0
 }
 
 pub fn context_tokens_with_ratio(messages: &[Message], ratio: f32) -> usize {
