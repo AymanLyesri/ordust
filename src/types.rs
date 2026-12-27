@@ -62,7 +62,6 @@ pub struct Config {
     pub api_key: String,
     pub model: String,
     pub provider: Option<String>,
-    pub skills_dir: PathBuf,
     pub tool_output_cap: usize,
     pub max_session_tokens: u64,
     pub system_prompt: String,

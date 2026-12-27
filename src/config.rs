@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
     "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, skills_dir, tool_output_cap, max_session_tokens, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing; skills are preloaded in the system prompt from skills_dir)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_SKILLS_DIR, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -45,7 +45,6 @@ struct ConfigFile {
     api_key: Option<String>,
     model: Option<String>,
     provider: Option<String>,
-    skills_dir: Option<String>,
     tool_output_cap: Option<usize>,
     max_session_tokens: Option<u64>,
     system_prompt_file: Option<String>,
@@ -193,10 +192,6 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let max_session_tokens = overrides.max_session_tokens
         .or(nonneg_u64("ORDUST_MAX_SESSION_TOKENS", "max_session_tokens", file.max_session_tokens)?)
         .unwrap_or(DEFAULT_MAX_SESSION_TOKENS);
-    let skills_dir = env_val("ORDUST_SKILLS_DIR")
-        .or_else(|| non_empty(file.skills_dir))
-        .map(|raw| expand_tilde(&raw, &home))
-        .unwrap_or_else(|| home.join(".agents/skills"));
     let (api_key, credential): (String, Option<Credential>) = match non_empty(file.credential_file) {
         Some(raw) => {
             let cred_path = expand_tilde(&raw, &home);
@@ -251,7 +246,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let notifications = file.notifications.unwrap_or(true);
     let pricing = parse_pricing(file.pricing.as_ref(), &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, provider, skills_dir, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
+        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
         state_dir,
     })
 }

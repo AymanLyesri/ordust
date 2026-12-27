@@ -8,21 +8,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-fn run_extra(url: &str, extra: &[&str]) -> (bool, String, String) {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let sb = sandbox(&format!("skills-extra-{}", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let skills = sb.root.join("no-skills");
-    run_with_env(url, "root", &sb.root, &sb.root, &sb.state, &skills, extra)
-}
-
-fn run_with_env(url: &str, name: &str, cwd: &Path, home: &Path, state: &Path, skills: &Path, extra: &[&str]) -> (bool, String, String) {
+fn run_with_env(url: &str, name: &str, cwd: &Path, home: &Path, state: &Path, extra: &[&str]) -> (bool, String, String) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
         .arg("run")
         .arg("--name").arg(name)
         .args(extra)
         .current_dir(cwd)
         .env("HOME", home)
-        .env("ORDUST_SKILLS_DIR", skills)
         .env("ORDUST_CONFIG", state.join("no-config.json"))
         .env("ORDUST_STATE_DIR", state)
         .env("OPENAI_BASE_URL", url)
@@ -36,72 +28,36 @@ fn run_with_env(url: &str, name: &str, cwd: &Path, home: &Path, state: &Path, sk
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-#[test]
-fn skills_catalog_parsed_and_ordo_skill_and_role_profile_preloaded() {
-    let sb = sandbox("skills-catalog");
-    let skills = sb.root.join("skills");
-    let cwd = sb.root.join("proj");
-    let home = sb.root.join("home");
-    fs::create_dir_all(&cwd).unwrap();
-    fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(skills.join("alpha")).unwrap();
-    fs::create_dir_all(skills.join("beta")).unwrap();
-    fs::create_dir_all(skills.join("ordo-orchestration/agents")).unwrap();
-    fs::write(skills.join("alpha/SKILL.md"), "---\nname: alpha-tool\ndescription: First skill description\n---\nbody").unwrap();
-    fs::write(skills.join("beta/SKILL.md"), "# Beta heading\n\nSome details").unwrap();
-    fs::write(skills.join("ordo-orchestration/SKILL.md"), "---\nname: ordo-orchestration\ndescription: Ordo skill\n---\nORDO_MARKER use orq dispatch").unwrap();
-    fs::write(skills.join("ordo-orchestration/agents/worker.md"), "ORDO_WORKER_PROFILE").unwrap();
-    fs::write(cwd.join("AGENTS.md"), "PROJECT_AGENTS_MARKER").unwrap();
-
-    let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
-    let (ok, _, stderr) = run_with_env(&server.url, "worker-task", &cwd, &home, &sb.state, &skills, &[]);
-    assert!(ok, "stderr: {}", stderr);
-    let reqs = server.stream_requests();
-    let sys = reqs[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {} in:\n{}", s, &sys[..sys.len().min(600)]));
-    assert!(sys.contains("## Available skills"));
-    assert!(sys.contains("- alpha-tool — First skill description"), "{}", sys);
-    assert!(sys.contains("- beta — Beta heading"), "{}", sys);
-    assert!(sys.contains("Do NOT search the filesystem"), "{}", sys);
-    assert!(sys.contains("## Loaded skill: ordo-orchestration"), "{}", sys);
-    assert!(sys.contains("ORDO_MARKER use orq dispatch"), "{}", sys);
-    assert!(!sys.contains("description: Ordo skill"), "frontmatter should be stripped from loaded body");
-    assert!(sys.contains("ORDO_WORKER_PROFILE"), "{}", sys);
-    assert!(pos("## Role profile: worker") < pos("## Available skills"));
-    assert!(pos("## Available skills") < pos("## Loaded skill: ordo-orchestration"));
-    assert!(pos("## Loaded skill: ordo-orchestration") < pos("## Project AGENTS.md"));
-    assert!(pos("alpha-tool") < pos("beta"));
-    drop(server);
+fn run_extra(url: &str, extra: &[&str]) -> (bool, String, String) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sb = sandbox(&format!("tool-budget-extra-{}", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    run_with_env(url, "root", &sb.root, &sb.root, &sb.state, extra)
 }
 
 #[test]
-fn missing_skills_dir_tolerated_and_ordo_body_capped() {
-    let sb = sandbox("skills-caps");
-    let skills = sb.root.join("missing");
+fn no_skill_preloading_in_system_prompt_or_help() {
+    let sb = sandbox("no-skills");
     let cwd = sb.root.join("proj");
     let home = sb.root.join("home");
+    let skills = sb.root.join("skills");
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(skills.join("ordo-orchestration/agents")).unwrap();
+    fs::write(skills.join("ordo-orchestration/SKILL.md"), "ORDO_SKILL_SHOULD_NOT_BE_PRELOADED").unwrap();
+    fs::write(skills.join("ordo-orchestration/agents/worker.md"), "ORDO_ROLE_SHOULD_NOT_BE_PRELOADED").unwrap();
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
-    let (ok, _, stderr) = run_with_env(&server.url, "root", &cwd, &home, &sb.state, &skills, &[]);
+    let (ok, _, stderr) = run_with_env(&server.url, "worker-task", &cwd, &home, &sb.state, &[]);
     assert!(ok, "stderr: {}", stderr);
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys.contains("## Available skills"));
-    assert!(sys.contains("Do NOT search the filesystem"));
-    assert!(!sys.contains("## Loaded skill:"));
+    assert!(!sys.contains("Available skills"), "{}", sys);
+    assert!(!sys.contains("Loaded skill"), "{}", sys);
+    assert!(!sys.contains("Do NOT search the filesystem"), "{}", sys);
+    assert!(!sys.contains("ORDO_SKILL_SHOULD_NOT_BE_PRELOADED"), "{}", sys);
+    assert!(!sys.contains("ORDO_ROLE_SHOULD_NOT_BE_PRELOADED"), "{}", sys);
     drop(server);
-
-    fs::create_dir_all(skills.join("ordo-orchestration")).unwrap();
-    let body = format!("ORDO_HEAD{}ORDO_TAIL", "x".repeat(12_000));
-    fs::write(skills.join("ordo-orchestration/SKILL.md"), format!("---\nname: ordo-orchestration\n---\n{}", body)).unwrap();
-    let server2 = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
-    let (ok2, _, stderr2) = run_with_env(&server2.url, "root", &cwd, &home, &sb.state, &skills, &[]);
-    assert!(ok2, "stderr: {}", stderr2);
-    let sys2 = server2.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys2.contains("ORDO_HEAD") && !sys2.contains("ORDO_TAIL"));
-    let section = sys2.split("## Loaded skill: ordo-orchestration").nth(1).unwrap();
-    assert!(section.trim().len() <= 8 * 1024, "ordo body cap exceeded: {}", section.len());
-    drop(server2);
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_ordust")).arg("--help").output().unwrap();
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(!text.contains("skills_dir") && !text.contains("ORDUST_SKILLS_DIR"), "{}", text);
 }
 
 #[test]
@@ -115,14 +71,11 @@ fn tool_output_cap_config_default_precedence_and_validation() {
     let resolved = resolve(CliOverrides::default(), &env).unwrap();
     assert_eq!(resolved.config.tool_output_cap, 200);
     assert_eq!(resolved.config.max_session_tokens, 5000);
-    assert_eq!(resolved.config.skills_dir, sb.root.join(".agents/skills"));
     env.insert("ORDUST_TOOL_OUTPUT_CAP".into(), "100".into());
     env.insert("ORDUST_MAX_SESSION_TOKENS".into(), "0".into());
-    env.insert("ORDUST_SKILLS_DIR".into(), "/tmp/ordust-scratch/skills".into());
     let resolved = resolve(CliOverrides::default(), &env).unwrap();
     assert_eq!(resolved.config.tool_output_cap, 100);
     assert_eq!(resolved.config.max_session_tokens, 0);
-    assert_eq!(resolved.config.skills_dir, Path::new("/tmp/ordust-scratch/skills"));
     let (overrides, _) = parse_args([
         "--tool-output-cap", "77", "--max-session-tokens", "0",
     ].into_iter().map(str::to_string), false).unwrap();
@@ -138,7 +91,6 @@ fn tool_output_cap_config_default_precedence_and_validation() {
     clean.remove("ORDUST_CONFIG");
     clean.remove("ORDUST_TOOL_OUTPUT_CAP");
     clean.remove("ORDUST_MAX_SESSION_TOKENS");
-    clean.remove("ORDUST_SKILLS_DIR");
     clean.insert("OPENAI_API_KEY".into(), "k".into());
     clean.insert("ORDUST_MODEL".into(), "m".into());
     let defaults = resolve(CliOverrides::default(), &clean).unwrap();
@@ -147,7 +99,7 @@ fn tool_output_cap_config_default_precedence_and_validation() {
 }
 
 #[test]
-fn tool_output_cap_applies_to_bash_read_grep_and_glob() {
+fn tool_output_cap_applies_to_bash_read_grep_and_glob_with_markers() {
     let sb = sandbox("tool-cap-apply");
     let cwd = sb.root.join("proj");
     fs::create_dir_all(&cwd).unwrap();
@@ -167,7 +119,7 @@ fn tool_output_cap_applies_to_bash_read_grep_and_glob() {
         Reply::sse(&calls),
         Reply::sse(&[text_frame("done", Some("stop"))]),
     ]);
-    let (ok, _, stderr) = run_with_env(&server.url, "root", &cwd, &sb.root, &sb.state, &sb.root.join("no-skills"), &["--tool-output-cap", "300"]);
+    let (ok, _, stderr) = run_with_env(&server.url, "root", &cwd, &sb.root, &sb.state, &["--tool-output-cap", "300"]);
     assert!(ok, "stderr: {}", stderr);
     let state = load_state(&sb.state).unwrap();
     let agent = &state.agents[0];
@@ -176,9 +128,42 @@ fn tool_output_cap_applies_to_bash_read_grep_and_glob() {
     let results: Vec<&str> = history.iter().filter(|m| m.role == "tool")
         .map(|m| m.content.as_deref().unwrap_or("")).collect();
     assert_eq!(results.len(), 4, "results: {:?}", results);
-    for result in results {
-        assert!(result.contains("... [truncated] ..."), "not truncated: {}", &result[..result.len().min(120)]);
+    for result in &results {
+        assert!(result.contains("... [truncated"), "not truncated: {}", &result[..result.len().min(120)]);
         assert!(result.chars().count() <= 360, "cap exceeded: {}", result.chars().count());
+    }
+    assert!(results[1].contains("chars"), "read marker should report omitted chars: {}", results[1]);
+    assert!(results[0].contains("lines"), "bash line cap should report omitted lines: {}", results[0]);
+    drop(server);
+}
+
+#[test]
+fn default_line_cap_bounds_many_short_lines_and_huge_file_read() {
+    let sb = sandbox("line-cap");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(&cwd).unwrap();
+    let lines: String = (1..=600).map(|i| format!("row{}\n", i)).collect();
+    fs::write(cwd.join("many.txt"), &lines).unwrap();
+    let calls = vec![
+        tool_frame(0, Some("c1"), Some("bash"), Some(&json!({"command": "cat many.txt"}).to_string()), None),
+        tool_frame(1, Some("c2"), Some("read"), Some(&json!({"path": "many.txt"}).to_string()), None),
+        tool_frame(2, Some("c3"), Some("grep"), Some(&json!({"pattern": "row"}).to_string()), Some("tool_calls")),
+    ];
+    let server = FakeServer::start(vec![
+        Reply::sse(&calls),
+        Reply::sse(&[text_frame("done", Some("stop"))]),
+    ]);
+    let (ok, _, stderr) = run_with_env(&server.url, "root", &cwd, &sb.root, &sb.state, &[]);
+    assert!(ok, "stderr: {}", stderr);
+    let state = load_state(&sb.state).unwrap();
+    let raw = fs::read_to_string(&state.agents[0].session_file).unwrap();
+    let history = raw.lines().rev().find_map(|l| serde_json::from_str::<Vec<ordust::Message>>(l).ok()).unwrap();
+    let results: Vec<&str> = history.iter().filter(|m| m.role == "tool")
+        .map(|m| m.content.as_deref().unwrap_or("")).collect();
+    assert_eq!(results.len(), 3);
+    for result in results {
+        assert!(result.contains("... [truncated"), "not truncated: {}", &result[..result.len().min(120)]);
+        assert!(result.chars().count() <= 4096 + 300, "cap exceeded: {}", result.chars().count());
     }
     drop(server);
 }
@@ -207,13 +192,13 @@ fn max_session_tokens_stops_before_next_request_and_zero_is_unlimited() {
 }
 
 #[test]
-fn help_lists_skills_and_budget_keys() {
+fn help_lists_tool_and_budget_flags() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ordust")).arg("--help").output().unwrap();
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     for token in [
-        "skills_dir", "ORDUST_SKILLS_DIR", "tool_output_cap", "ORDUST_TOOL_OUTPUT_CAP",
-        "--tool-output-cap", "max_session_tokens", "ORDUST_MAX_SESSION_TOKENS", "--max-session-tokens",
+        "tool_output_cap", "ORDUST_TOOL_OUTPUT_CAP", "--tool-output-cap",
+        "max_session_tokens", "ORDUST_MAX_SESSION_TOKENS", "--max-session-tokens",
     ] {
         assert!(text.contains(token), "missing {} in help: {}", token, text);
     }

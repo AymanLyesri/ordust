@@ -146,7 +146,6 @@ fn config(url: &str) -> Config {
         api_key: "test-key".into(),
         model: "fake-model".into(),
         provider: None,
-        skills_dir: std::path::PathBuf::from("/tmp/ordust-scratch/no-skills"),
         tool_output_cap: 4096,
         max_session_tokens: 250_000,
         system_prompt: String::new(),

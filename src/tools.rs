@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use crate::state::{new_agent, save_state, set_blocked};
 use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
 use crate::{MAX_CHILDREN, MAX_DEPTH};
+
+const MAX_OUTPUT_LINES: usize = 200;
 use crate::engine::run_agent;
 
 fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
@@ -278,11 +280,27 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> Strin
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {
-    let len = s.chars().count();
-    if len <= max {
+    let char_count = s.chars().count();
+    let line_count = s.lines().count();
+    let char_omit = char_count.saturating_sub(max);
+    let line_omit = line_count.saturating_sub(MAX_OUTPUT_LINES);
+    if char_omit == 0 && line_omit == 0 {
         return s.to_string();
     }
-    let head: String = s.chars().take(max * 3 / 4).collect();
-    let tail: String = s.chars().skip(len - max / 4).collect();
-    format!("{}\n... [truncated] ...\n{}", head, tail)
+    let marker = match (char_omit, line_omit) {
+        (0, lines) => format!("... [truncated {} lines] ...", lines),
+        (chars, 0) => format!("... [truncated {} chars] ...", chars),
+        (chars, lines) => format!("... [truncated {} chars, {} lines] ...", chars, lines),
+    };
+    let (head_src, tail_src) = if line_omit > 0 {
+        let lines: Vec<&str> = s.lines().collect();
+        let head = lines[..MAX_OUTPUT_LINES * 3 / 4].join("\n");
+        let tail = lines[lines.len() - MAX_OUTPUT_LINES / 4..].join("\n");
+        (head, tail)
+    } else {
+        (s.to_string(), s.to_string())
+    };
+    let head: String = head_src.chars().take(max.saturating_mul(3) / 4).collect();
+    let tail: String = tail_src.chars().skip(tail_src.chars().count().saturating_sub(max / 4)).collect();
+    format!("{}\n{}\n{}", head, marker, tail)
 }

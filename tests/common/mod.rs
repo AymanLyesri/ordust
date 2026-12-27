@@ -244,7 +244,6 @@ pub fn config(url: &str, cap: usize) -> Config {
         api_key: "test-key".into(),
         model: "fake-model".into(),
         provider: None,
-        skills_dir: PathBuf::from("/tmp/ordust-scratch/no-skills"),
         tool_output_cap: 4096,
         max_session_tokens: 250_000,
         system_prompt: String::new(),
@@ -349,7 +348,6 @@ pub fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> (bool, String, Str
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env("ORDUST_CONFIG", state.root.join("no-config.json"))
-        .env("ORDUST_SKILLS_DIR", state.root.join("no-skills"))
         .env("OPENAI_BASE_URL", url)
         .env("OPENAI_API_KEY", "test-key")
         .env("ORDUST_MODEL", "fake-model")
