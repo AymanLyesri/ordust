@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::config::{parse_args, resolve, CliOverrides};
 use ordust::gui::model::{format_tree_row, status_bar_text, Action, GuiState, InputAction, KeyInput};

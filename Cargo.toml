@@ -2,6 +2,23 @@
 name = "ordust"
 version = "0.1.0"
 edition = "2021"
+autotests = false
+
+[[test]]
+name = "core"
+path = "tests/core/main.rs"
+
+[[test]]
+name = "engine"
+path = "tests/engine/main.rs"
+
+[[test]]
+name = "gui"
+path = "tests/gui/main.rs"
+
+[[test]]
+name = "features"
+path = "tests/features/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

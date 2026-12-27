@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::{load_session_history, load_state, save_state, Engine, EngineEvent};
 use std::process::Command;

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use ordust::gui::model::{Action, ClickTarget, Focus, GuiState, KeyInput};
 use ordust::{load_state, save_state, SessionInfo, State};
