@@ -1,6 +1,6 @@
 use ordust::gui::model::{
     hit_test, Action, ClickTarget, Focus, GuiState, KeyInput, LayoutGeometry, TreeRow,
-    CARD_HEADER_HEIGHT, CARD_MARGIN,
+    CARD_MARGIN,
 };
 use ordust::{Agent, State, Workspace};
 use std::fs;
@@ -67,8 +67,7 @@ fn stop_affordance_cancel_action_and_esc_rules() {
     view.focus = Focus::Sidebar;
 
     let g = geom(view.rows.len());
-    assert_eq!(hit_test(340.0, CARD_MARGIN + 10.0, &g, &view.rows), ClickTarget::CancelButton);
-    assert_eq!(view.click_target(ClickTarget::CancelButton), Action::Cancel { agent_id: "a1".into() });
+    assert_eq!(hit_test(340.0, CARD_MARGIN + 10.0, &g, &view.rows), ClickTarget::Content);
     assert_eq!(view.handle_key(key("escape")), Action::Cancel { agent_id: "a1".into() });
 
     view.set_input("draft".into());
@@ -78,12 +77,10 @@ fn stop_affordance_cancel_action_and_esc_rules() {
     assert_eq!(view.focus, Focus::Sidebar);
 
     assert!(view.select_agent("a2"));
-    assert_eq!(view.click_target(ClickTarget::CancelButton), Action::Redraw);
     assert_eq!(view.handle_key(key("escape")), Action::Redraw);
 
     assert!(view.select_agent("a3"));
     assert_eq!(view.handle_key(key("escape")), Action::Cancel { agent_id: "a3".into() });
-    assert!(CARD_HEADER_HEIGHT > 0.0);
 }
 
 #[test]

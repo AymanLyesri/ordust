@@ -3,8 +3,7 @@ mod common;
 use common::{config, sandbox, state_with, text_frame, FakeServer, Reply, Sandbox};
 use ordust::gui::model::{
     format_queue_detail, hit_test, notification_target, window_title, Action, ClickTarget, Focus,
-    GuiState, KeyInput, LayoutGeometry, NotificationTracker, HEADER_BUTTON_GAP,
-    HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH,
+    GuiState, KeyInput, LayoutGeometry, NotificationTracker, CARD_MARGIN,
 };
 use ordust::{Engine, MAX_CHILDREN, MAX_DEPTH};
 use std::sync::mpsc::Receiver;
@@ -179,13 +178,12 @@ fn gui_spawn_child_and_stop_subtree_are_reachable_by_key_and_button() {
     state.agents.push(child);
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", 20000);
     let g = geometry(300.0, view.rows.len());
-    assert_eq!(hit_test(300.0 + HEADER_BUTTON_LEFT + HEADER_BUTTON_WIDTH + HEADER_BUTTON_GAP + HEADER_BUTTON_WIDTH / 2.0, 20.0, &g, &view.rows), ClickTarget::SpawnChildButton);
-    assert_eq!(hit_test(300.0 + HEADER_BUTTON_LEFT + 2.0 * (HEADER_BUTTON_WIDTH + HEADER_BUTTON_GAP) + 40.0, 20.0, &g, &view.rows), ClickTarget::CancelSubtreeButton);
-    assert_eq!(view.click_target(ClickTarget::SpawnChildButton), Action::Redraw);
+    assert_eq!(hit_test(340.0, CARD_MARGIN + 10.0, &g, &view.rows), ClickTarget::Content);
+    assert_eq!(hit_test(500.0, CARD_MARGIN + 10.0, &g, &view.rows), ClickTarget::Content);
+    assert_eq!(view.handle_key(key("n")), Action::Redraw);
     assert_eq!(view.focus, Focus::Input);
     assert!(view.prompt_spawn_child.is_some());
     assert_eq!(view.handle_key(key("enter")), Action::SpawnChild { parent_id: "a1".into(), name: "child".into() });
-    assert_eq!(view.click_target(ClickTarget::CancelSubtreeButton), Action::CancelSubtree { agent_id: "a1".into() });
     view.cancel_input();
     assert_eq!(view.handle_key(key("S")), Action::CancelSubtree { agent_id: "a1".into() });
     assert_eq!(view.handle_key(key("n")), Action::Redraw);

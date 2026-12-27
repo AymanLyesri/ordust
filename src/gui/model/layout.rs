@@ -8,7 +8,6 @@ pub const HEADER_HEIGHT: f32 = 44.0;
 pub const ROW_HEIGHT: f32 = 30.0;
 pub const AGENT_ROW_HEIGHT: f32 = 42.0;
 pub const ARROW_WIDTH: f32 = 26.0;
-pub const CARD_HEADER_HEIGHT: f32 = 40.0;
 pub const CARD_MARGIN: f32 = 10.0;
 pub const INPUT_HEIGHT: f32 = 56.0;
 pub const STATUS_HEIGHT: f32 = 26.0;
