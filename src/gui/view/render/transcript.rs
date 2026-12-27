@@ -1,16 +1,16 @@
 use super::super::GuiView;
-use crate::gui::components::{button, empty_state, pill, popover, ButtonKind};
+use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
-    is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
+    empty_state_hints, empty_state_rows, is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
     soft_break_long_tokens, tool_needs_toggle, tool_preview, Action, TranscriptKind,
     SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
-use crate::gui::theme::{RADIUS_MD, SPACE_MD, SPACE_SM, SPACE_XS};
+use crate::gui::theme::{Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Window};
 use gpui_component::{
     scroll::{ScrollableElement, Scrollbar},
     text::TextView,
-    ActiveTheme,
+    ActiveTheme, StyledExt as _,
 };
 
 fn markdown_id(text: &str) -> String {
@@ -95,7 +95,7 @@ impl GuiView {
             );
         }
         if lines.is_empty() {
-            body = body.child(empty_state("No messages yet. Press w or + to add a workspace, then Enter to send a prompt.", &c));
+            body = body.child(self.empty_state_panel(&c, &mono));
         }
         let selection = self.model.selection_range();
         let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
@@ -226,6 +226,46 @@ impl GuiView {
                     .child(body),
             )
             .child(Scrollbar::vertical(&self.transcript_scroll))
+    }
+
+    fn empty_state_panel(&self, c: &Colors, mono: &gpui::SharedString) -> gpui::Div {
+        let mut info = div().flex().flex_col().gap_1();
+        for (key, value) in empty_state_rows(&self.model) {
+            info = info.child(
+                div().flex().items_start().gap_3()
+                    .child(div().w(px(88.0)).flex_shrink_0().font_family(mono.clone())
+                        .text_xs().text_color(c.muted).child(key))
+                    .child(div().flex_1().min_w(px(0.0)).font_family(mono.clone())
+                        .text_xs().text_color(c.fg).whitespace_normal()
+                        .child(soft_break_long_tokens(&value, SOFT_BREAK_CAP))),
+            );
+        }
+        let mut left = div().w(px(280.0)).flex_shrink_0().min_w(px(0.0)).flex().flex_col().gap_1();
+        let mut right = div().w(px(280.0)).flex_shrink_0().min_w(px(0.0)).flex().flex_col().gap_1();
+        for (i, (key, label)) in empty_state_hints().iter().enumerate() {
+            let hint = key_hint(*key, *label, c);
+            if i % 2 == 0 { left = left.child(hint); } else { right = right.child(hint); }
+        }
+        panel(c)
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px(px(SPACE_LG))
+            .py(px(SPACE_LG))
+            .child(
+                div().flex().items_center().gap_2()
+                    .child(badge("ordust", c.fg, c.card_bg).border_1().border_color(c.border))
+                    .child(div().text_base().font_semibold().text_color(c.fg).child("No messages yet"))
+                    .child(div().text_xs().text_color(c.muted).child("active configuration · type below and press Enter")),
+            )
+            .child(info)
+            .child(
+                div().border_t_1().border_color(c.border).pt(px(SPACE_SM)).flex().flex_col().gap_1()
+                    .child(section_label("SHORTCUTS", c))
+                    .child(div().flex().flex_row().gap_4().child(left).child(right)),
+            )
     }
 
     pub(super) fn render_search_bar(&self, _cx: &mut Context<Self>) -> impl IntoElement {

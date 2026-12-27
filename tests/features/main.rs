@@ -25,3 +25,5 @@ mod ordo_profiles;
 mod ordo_context;
 #[path = "../ordo_queue.rs"]
 mod ordo_queue;
+#[path = "../ordo_ui.rs"]
+mod ordo_ui;

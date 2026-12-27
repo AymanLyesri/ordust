@@ -1,4 +1,4 @@
-mod click;
+mod click; mod empty;
 pub mod command_palette;
 pub(crate) mod context_menu;
 mod controls;
@@ -27,7 +27,7 @@ mod transcript;
 mod virtual_window;
 mod workspaces;
 pub use super::notify::{notification_target, send_notification, Notification, NotificationTracker};
-pub use queue::format_queue_detail;
+pub use queue::format_queue_detail; pub use empty::{empty_state_hints, empty_state_rows};
 pub use title::window_title;
 pub use click::{ClickTarget, Focus};
 pub use command_palette::{PaletteCommand, PALETTE_COMMANDS, PALETTE_ROW_HEIGHT, PALETTE_WIDTH, HELP_WIDTH, HELP_ROW_HEIGHT};
