@@ -5,7 +5,7 @@ pub use model::GuiState;
 pub use view::GuiView;
 
 use crate::{reconcile_stale_status, Config, Engine};
-use gpui::{px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{px, rgb, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +17,18 @@ pub fn gui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
 
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
+        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+        let theme = gpui_component::Theme::global_mut(cx);
+        theme.colors.background = rgb(0x0d0f12).into();
+        theme.colors.foreground = rgb(0xe6e8eb).into();
+        theme.colors.border = rgb(0x272c34).into();
+        theme.colors.secondary = rgb(0x111317).into();
+        theme.colors.accent = rgb(0x252b35).into();
+        theme.colors.muted_foreground = rgb(0x8b929c).into();
+        theme.colors.input = rgb(0x15181d).into();
+        theme.colors.sidebar = rgb(0x111317).into();
+        theme.colors.sidebar_accent = rgb(0x252b35).into();
+        theme.colors.sidebar_border = rgb(0x272c34).into();
         cx.on_window_closed(|cx, _window| {
             if cx.windows().is_empty() {
                 cx.quit();

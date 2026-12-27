@@ -1,20 +1,46 @@
+mod render;
+
 use super::model::{
-    format_tree_row, hit_test, Action, Focus, GuiState, KeyInput, TreeRow,
-    LayoutGeometry, TranscriptKind, FOOTER_HEIGHT, HEADER_HEIGHT, HELP, INPUT_HEIGHT, ROW_HEIGHT,
-    SIDEBAR_WIDTH,
+    hit_test, Action, Focus, GuiState, KeyInput, LayoutGeometry, ARROW_WIDTH, HEADER_HEIGHT,
+    INPUT_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT,
 };
 use crate::{create_workspace, Config, Engine, EngineEvent, State};
 use gpui::{
-    div, point, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, Render, ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
+    point, prelude::*, px, rgb, App, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
 };
-use gpui_component::{
-    input::{Input, InputEvent, InputState},
-    scroll::Scrollbar,
-    ActiveTheme, StyledExt as _,
-};
+use gpui_component::input::{InputEvent, InputState};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
+
+pub(super) const BG: u32 = 0x0d0f12;
+pub(super) const SIDEBAR_BG: u32 = 0x111317;
+pub(super) const CARD_BG: u32 = 0x15181d;
+pub(super) const CARD_HEADER_HEIGHT: f32 = 40.0;
+pub(super) const CARD_MARGIN: f32 = 10.0;
+pub(super) const BORDER: u32 = 0x272c34;
+pub(super) const FG: u32 = 0xe6e8eb;
+pub(super) const MUTED: u32 = 0x8b929c;
+pub(super) const SELECTED: u32 = 0x252b35;
+pub(super) const WORKING: u32 = 0xe5a93c;
+pub(super) const DONE: u32 = 0x4ec98b;
+pub(super) const ERROR: u32 = 0xf06a6a;
+pub(super) const ACCENT: u32 = 0x6ea8fe;
+pub(super) const USER_BG: u32 = 0x1b2028;
+pub(super) const TOOL_BG: u32 = 0x181c23;
+
+pub(super) fn color(hex: u32) -> gpui::Hsla {
+    rgb(hex).into()
+}
+
+pub(super) fn status_color(status: &str) -> gpui::Hsla {
+    match status {
+        "working" => color(WORKING),
+        "done" => color(DONE),
+        "error" => color(ERROR),
+        _ => color(MUTED),
+    }
+}
 
 pub struct GuiView {
     pub model: GuiState,
@@ -60,7 +86,7 @@ impl GuiView {
             }
         });
         let view = Self {
-            model: GuiState::with_model(state, state_dir, &config.model),
+            model: GuiState::with_model(state, state_dir, &config.model, config.context_cap),
             engine,
             rx,
             focus_handle: cx.focus_handle(),
@@ -70,6 +96,7 @@ impl GuiView {
                 sidebar_width: SIDEBAR_WIDTH,
                 header_height: HEADER_HEIGHT,
                 row_height: ROW_HEIGHT,
+                arrow_width: ARROW_WIDTH,
                 row_count: 0,
                 input_top: 0.0,
                 footer_top: 0.0,
@@ -102,13 +129,18 @@ impl GuiView {
         }
         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
         self.model.sync_queued(self.engine.queued_counts());
+        self.apply_scroll_offset();
         cx.notify();
     }
 
     fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
-        input.update(cx, |state, cx| state.set_value(value, window, cx));
+        let is_dir = self.model.prompt_dir.is_some();
+        input.update(cx, |state, cx| {
+            state.set_placeholder(if is_dir { "Directory path…" } else { "Ask the selected agent…" }, window, cx);
+            state.set_value(value, window, cx);
+        });
     }
 
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -121,6 +153,10 @@ impl GuiView {
     }
 
     fn apply_scroll_offset(&self) {
+        if self.model.auto_follow {
+            self.transcript_scroll.scroll_to_bottom();
+            return;
+        }
         let max_y = self.transcript_scroll.max_offset().y;
         let lines = self.model.scroll as f32 * 18.0;
         let y = (-px(lines)).max(-max_y).min(px(0.0));
@@ -148,6 +184,8 @@ impl GuiView {
                         let name = agent.name.clone();
                         let id = agent.id.clone();
                         self.model.refresh_state(state.clone());
+                        self.model.collapsed.remove(&agent.workspace);
+                        self.model.rebuild_rows();
                         self.model.select_agent(&id);
                         format!("created workspace {}", name)
                     }
@@ -157,6 +195,7 @@ impl GuiView {
                 self.sync_input_state("", window, cx);
             }
         }
+        self.apply_scroll_offset();
         self.sync_focus(window, cx);
         cx.notify();
     }
@@ -176,7 +215,7 @@ impl GuiView {
         }
         let special = matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "j" | "k" | "q" | "w");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w");
         if !special && !sidebar_key {
             return;
         }
@@ -187,7 +226,9 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
-        if matches!(key_name.as_str(), "pageup" | "pagedown") {
+        if matches!(key_name.as_str(), "pageup" | "pagedown")
+            || action == Action::Redraw && self.model.auto_follow
+        {
             self.apply_scroll_offset();
         }
         if action == Action::Redraw && self.model.prompt_dir.is_some() {
@@ -198,7 +239,7 @@ impl GuiView {
 
     fn on_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pos = event.position();
-        let target = hit_test(pos.x.as_f32(), pos.y.as_f32(), &self.geometry);
+        let target = hit_test(pos.x.as_f32(), pos.y.as_f32(), &self.geometry, &self.model.rows);
         let action = self.model.click_target(target);
         if action == Action::Redraw && self.model.prompt_dir.is_some() {
             self.sync_input_state(&self.model.input, window, cx);
@@ -214,172 +255,8 @@ impl GuiView {
         let lines = (dy / 20.0).round() as isize;
         if lines != 0 {
             self.model.scroll_transcript(lines);
+            self.apply_scroll_offset();
             cx.notify();
         }
-    }
-
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        let mut col = div()
-            .w(px(SIDEBAR_WIDTH))
-            .min_w(px(SIDEBAR_WIDTH))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(colors.secondary)
-            .child(
-                div()
-                    .h(px(HEADER_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(colors.muted_foreground)
-                    .child("WORKSPACES")
-                    .child("+"),
-            );
-        for (i, row) in self.model.rows.iter().enumerate() {
-            let selected = i == self.model.selected;
-            let queued = self.model.queued.get(&match row {
-                TreeRow::Agent { agent, .. } => agent.id.clone(),
-                TreeRow::Workspace(_) => String::new(),
-            }).copied().unwrap_or(0);
-            let text = format_tree_row(row, queued);
-            let color = match row {
-                TreeRow::Agent { agent, .. } => match agent.status.as_str() {
-                    "working" => colors.warning,
-                    "done" => colors.success,
-                    "error" => colors.danger,
-                    "idle" => colors.muted_foreground,
-                    _ => colors.foreground,
-                },
-                TreeRow::Workspace(_) => colors.foreground,
-            };
-            col = col.child(
-                div()
-                    .h(px(ROW_HEIGHT))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .bg(if selected { colors.accent } else { colors.secondary })
-                    .text_color(color)
-                    .text_sm()
-                    .child(text),
-            );
-        }
-        col.id("sidebar-rows").overflow_y_scroll()
-    }
-
-    fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        let lines = self.model.transcript_lines();
-        let mut body = div().flex().flex_col().px_4().py_2().gap_1();
-        if lines.is_empty() {
-            body = body.child(
-                div().text_color(colors.muted_foreground).text_sm()
-                    .child("Press w or + to create a workspace, then Enter to send a prompt."),
-            );
-        }
-        for line in lines {
-            let (prefix, color) = match line.kind {
-                TranscriptKind::User => ("you: ", colors.success),
-                TranscriptKind::Assistant => ("", colors.foreground),
-                TranscriptKind::ToolCall => ("tool ", colors.accent),
-                TranscriptKind::ToolResult => ("result ", colors.muted_foreground),
-                TranscriptKind::Error => ("error: ", colors.danger),
-            };
-            body = body.child(
-                div()
-                    .text_sm()
-                    .whitespace_normal()
-                    .text_color(color)
-                    .child(format!("{}{}", prefix, line.text)),
-            );
-        }
-        div()
-            .flex_1()
-            .relative()
-            .overflow_hidden()
-            .child(
-                div()
-                    .size_full()
-                    .id("transcript-scroll")
-                    .overflow_y_scroll()
-                    .track_scroll(&self.transcript_scroll)
-                    .on_scroll(cx.listener(Self::on_scroll))
-                    .child(body),
-            )
-            .child(Scrollbar::vertical(&self.transcript_scroll))
-    }
-}
-
-impl Render for GuiView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window.set_window_title("ordust");
-        let colors = cx.theme().colors.clone();
-        let height = window.bounds().size.height.as_f32();
-        self.geometry = LayoutGeometry {
-            sidebar_width: SIDEBAR_WIDTH,
-            header_height: HEADER_HEIGHT,
-            row_height: ROW_HEIGHT,
-            row_count: self.model.rows.len(),
-            input_top: height - INPUT_HEIGHT - FOOTER_HEIGHT,
-            footer_top: height - FOOTER_HEIGHT,
-        };
-        let prompt_prefix = if self.model.prompt_dir.is_some() { "dir> " } else { "> " };
-        let footer = format!("model: {} | {} | {}", self.model.model, self.model.status_line, HELP);
-        div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .bg(colors.background)
-            .text_color(colors.foreground)
-            .track_focus(&self.focus_handle)
-            .capture_key_down(cx.listener(Self::on_key_down))
-            .id("ordust-root")
-            .on_click(cx.listener(Self::on_click))
-            .child(self.render_sidebar(cx))
-            .child(div().w(px(1.0)).min_w(px(1.0)).h_full().bg(colors.border))
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_transcript(cx))
-                    .child(
-                        div()
-                            .h(px(INPUT_HEIGHT))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .border_t_1()
-                            .border_color(colors.border)
-                            .child(div().text_color(colors.accent).child(prompt_prefix))
-                            .child(
-                                Input::new(&self.input_state)
-                                    .bordered(false)
-                                    .appearance(false)
-                                    .flex_1()
-                                    .h(px(28.0)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(FOOTER_HEIGHT))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .px_3()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(footer),
-                    ),
-            )
     }
 }

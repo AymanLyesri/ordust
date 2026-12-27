@@ -1,0 +1,93 @@
+use super::GuiState;
+use crate::Message;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranscriptKind {
+    User,
+    Assistant,
+    ToolCall,
+    ToolResult,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptLine {
+    pub kind: TranscriptKind,
+    pub text: String,
+}
+
+pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
+    let mut lines = Vec::new();
+    for m in messages {
+        match m.role.as_str() {
+            "system" => {}
+            "tool" => lines.push(TranscriptLine {
+                kind: TranscriptKind::ToolResult,
+                text: format!("{} {}", m.name.as_deref().unwrap_or("tool"), shorten(m.content.as_deref().unwrap_or(""), 400)),
+            }),
+            role => {
+                if let Some(text) = m.content.as_deref().filter(|s| !s.is_empty()) {
+                    lines.push(TranscriptLine {
+                        kind: if role == "user" { TranscriptKind::User } else { TranscriptKind::Assistant },
+                        text: text.to_string(),
+                    });
+                }
+                if let Some(calls) = &m.tool_calls {
+                    for c in calls {
+                        lines.push(TranscriptLine {
+                            kind: TranscriptKind::ToolCall,
+                            text: format!("{} {}", c.function.name, shorten(&c.function.arguments, 200)),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    lines
+}
+
+pub fn context_tokens(messages: &[Message]) -> usize {
+    messages.iter().map(|m| {
+        let mut chars = m.content.as_deref().unwrap_or("").len()
+            + m.tool_call_id.as_deref().unwrap_or("").len()
+            + m.name.as_deref().unwrap_or("").len();
+        if let Some(calls) = &m.tool_calls {
+            for c in calls {
+                chars += c.id.len() + c.function.name.len() + c.function.arguments.len();
+            }
+        }
+        (chars + 3) / 4 + 1
+    }).sum()
+}
+
+pub fn shorten(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        return s.to_string();
+    }
+    let head: String = chars[..max].iter().collect();
+    format!("{}…", head)
+}
+
+pub fn compact_path(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max.saturating_sub(3);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+pub fn status_bar_text(view: &GuiState) -> String {
+    let (tokens, cap) = view.context_usage();
+    let status = view.selected_agent().map(|a| a.status.as_str()).unwrap_or("idle");
+    let queued = view.selected_agent()
+        .map(|a| view.queued.get(&a.id).copied().unwrap_or(0))
+        .unwrap_or(0);
+    let cwd = view.selected_agent()
+        .map(|a| compact_path(&a.cwd, 40))
+        .unwrap_or_else(|| "no workspace".into());
+    format!("{}  |  {}  |  ctx {}/{}  |  {} queued  |  {}", view.model, status, tokens, cap, queued, cwd)
+}

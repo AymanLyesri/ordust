@@ -1,36 +1,24 @@
+mod tree;
+mod transcript;
+
+pub use tree::{format_tree_row, hit_test, needs_attention, status_glyph, tree_rows, TreeRow};
+pub use transcript::{compact_path, context_tokens, messages_to_lines, shorten, status_bar_text, TranscriptKind, TranscriptLine};
 pub use crate::{load_session_history, Agent, EngineEvent, Message, State, Workspace};
-use std::collections::HashMap;
+
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | Up/Down or j/k | PgUp/PgDn | wheel | w new workspace | Enter | Esc | Ctrl-C";
+pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | w new | Enter | Esc | Ctrl-C";
 
-pub const SIDEBAR_WIDTH: f32 = 280.0;
-pub const HEADER_HEIGHT: f32 = 36.0;
-pub const ROW_HEIGHT: f32 = 26.0;
-pub const INPUT_HEIGHT: f32 = 40.0;
-pub const FOOTER_HEIGHT: f32 = 24.0;
-
-#[derive(Clone, Debug)]
-pub enum TreeRow {
-    Workspace(Workspace),
-    Agent { agent: Agent, depth: usize },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TranscriptKind {
-    User,
-    Assistant,
-    ToolCall,
-    ToolResult,
-    Error,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TranscriptLine {
-    pub kind: TranscriptKind,
-    pub text: String,
-}
+pub const SIDEBAR_WIDTH: f32 = 300.0;
+pub const HEADER_HEIGHT: f32 = 44.0;
+pub const ROW_HEIGHT: f32 = 30.0;
+pub const ARROW_WIDTH: f32 = 26.0;
+pub const CARD_HEADER_HEIGHT: f32 = 40.0;
+pub const CARD_MARGIN: f32 = 10.0;
+pub const INPUT_HEIGHT: f32 = 56.0;
+pub const STATUS_HEIGHT: f32 = 26.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -41,6 +29,7 @@ pub enum Focus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClickTarget {
     SidebarRow(usize),
+    ToggleCollapse(usize),
     NewWorkspaceButton,
     Input,
     Content,
@@ -52,6 +41,7 @@ pub struct LayoutGeometry {
     pub sidebar_width: f32,
     pub header_height: f32,
     pub row_height: f32,
+    pub arrow_width: f32,
     pub row_count: usize,
     pub input_top: f32,
     pub footer_top: f32,
@@ -80,137 +70,53 @@ pub struct KeyInput {
     pub shift: bool,
 }
 
-pub fn status_glyph(status: &str) -> &'static str {
-    match status {
-        "working" => "⟳",
-        "done" => "✓",
-        "error" => "✗",
-        "idle" => "○",
-        _ => "·",
-    }
-}
-
-pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {
-    match row {
-        TreeRow::Workspace(ws) => format!("▸ {} ({})", ws.name, ws.path),
-        TreeRow::Agent { agent, depth } => {
-            let suffix = if queued > 0 { format!("  {} queued", queued) } else { String::new() };
-            format!("{}{} {}{}", "  ".repeat(depth + 1), status_glyph(&agent.status), agent.name, suffix)
-        }
-    }
-}
-
-pub fn tree_rows(state: &State) -> Vec<TreeRow> {
-    let mut rows = Vec::new();
-    for ws in &state.workspaces {
-        rows.push(TreeRow::Workspace(ws.clone()));
-        let mut indexed: Vec<(usize, &Agent)> = state.agents.iter().enumerate()
-            .filter(|(_, a)| a.workspace == ws.id)
-            .collect();
-        indexed.sort_by_key(|(i, a)| (a.created, *i));
-        fn visit(parent: Option<&str>, depth: usize, agents: &[(usize, &Agent)], rows: &mut Vec<TreeRow>) {
-            for (_, a) in agents.iter().filter(|(_, a)| a.parent_id.as_deref() == parent) {
-                rows.push(TreeRow::Agent { agent: (*a).clone(), depth });
-                visit(Some(&a.id), depth + 1, agents, rows);
-            }
-        }
-        visit(None, 0, &indexed, &mut rows);
-    }
-    rows
-}
-
-pub fn messages_to_lines(messages: &[Message]) -> Vec<TranscriptLine> {
-    let mut lines = Vec::new();
-    for m in messages {
-        match m.role.as_str() {
-            "system" => {}
-            "tool" => lines.push(TranscriptLine {
-                kind: TranscriptKind::ToolResult,
-                text: format!("{} {}", m.name.as_deref().unwrap_or("tool"), shorten(m.content.as_deref().unwrap_or(""), 400)),
-            }),
-            role => {
-                if let Some(text) = m.content.as_deref().filter(|s| !s.is_empty()) {
-                    lines.push(TranscriptLine {
-                        kind: if role == "user" { TranscriptKind::User } else { TranscriptKind::Assistant },
-                        text: text.to_string(),
-                    });
-                }
-                if let Some(calls) = &m.tool_calls {
-                    for c in calls {
-                        lines.push(TranscriptLine {
-                            kind: TranscriptKind::ToolCall,
-                            text: format!("{} {}", c.function.name, shorten(&c.function.arguments, 200)),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    lines
-}
-
-pub fn shorten(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max {
-        return s.to_string();
-    }
-    let head: String = chars[..max].iter().collect();
-    format!("{}…", head)
-}
-
-pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry) -> ClickTarget {
-    if x < g.sidebar_width {
-        if y < g.header_height {
-            return ClickTarget::NewWorkspaceButton;
-        }
-        let idx = ((y - g.header_height) / g.row_height).floor() as isize;
-        if idx >= 0 && (idx as usize) < g.row_count {
-            return ClickTarget::SidebarRow(idx as usize);
-        }
-        return ClickTarget::None;
-    }
-    if y >= g.input_top && y < g.footer_top {
-        ClickTarget::Input
-    } else {
-        ClickTarget::Content
-    }
-}
-
 pub struct GuiState {
     pub state: State,
     pub transcripts: HashMap<String, Vec<TranscriptLine>>,
+    pub history_tokens: HashMap<String, usize>,
     pub rows: Vec<TreeRow>,
+    pub collapsed: HashSet<String>,
     pub selected: usize,
     pub focus: Focus,
     pub input: String,
     pub prompt_dir: Option<String>,
     pub scroll: usize,
+    pub auto_follow: bool,
     pub status_line: String,
     pub queued: HashMap<String, usize>,
     pub model: String,
+    pub context_cap: usize,
     state_dir: PathBuf,
 }
 
 impl GuiState {
-    pub fn with_model(state: State, state_dir: &Path, model: &str) -> Self {
+    pub fn with_model(state: State, state_dir: &Path, model: &str, context_cap: usize) -> Self {
         let mut transcripts = HashMap::new();
+        let mut history_tokens = HashMap::new();
         for agent in &state.agents {
-            transcripts.insert(agent.id.clone(), messages_to_lines(&load_session_history(state_dir, &agent.id)));
+            let history = load_session_history(state_dir, &agent.id);
+            history_tokens.insert(agent.id.clone(), context_tokens(&history));
+            transcripts.insert(agent.id.clone(), messages_to_lines(&history));
         }
-        let rows = tree_rows(&state);
+        let collapsed = HashSet::new();
+        let rows = tree_rows(&state, &collapsed);
         let selected = rows.iter().position(|r| matches!(r, TreeRow::Agent { .. })).unwrap_or(0);
         Self {
             state,
             transcripts,
+            history_tokens,
             rows,
+            collapsed,
             selected,
             focus: Focus::Sidebar,
             input: String::new(),
             prompt_dir: None,
             scroll: 0,
+            auto_follow: true,
             status_line: String::new(),
             queued: HashMap::new(),
             model: model.to_string(),
+            context_cap,
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -219,29 +125,75 @@ impl GuiState {
         self.queued = counts;
     }
 
-    pub fn refresh_state(&mut self, state: State) {
+    pub fn rebuild_rows(&mut self) {
         let keep = self.selected_agent().map(|a| a.id.clone());
-        self.state = state;
-        self.rows = tree_rows(&self.state);
+        let keep_ws = self.rows.get(self.selected).and_then(|r| match r {
+            TreeRow::Workspace { workspace, .. } => Some(workspace.id.clone()),
+            TreeRow::Agent { agent, .. } => Some(agent.workspace.clone()),
+        });
+        self.rows = tree_rows(&self.state, &self.collapsed);
         if let Some(id) = keep {
-            self.select_agent(&id);
-        } else {
-            self.selected = self.rows.iter().position(|r| matches!(r, TreeRow::Agent { .. })).unwrap_or(0);
+            if !self.select_agent(&id) {
+                if let Some(ws) = keep_ws {
+                    self.selected = self.rows.iter().position(|r| matches!(r,
+                        TreeRow::Workspace { workspace, .. } if workspace.id == ws)).unwrap_or(0);
+                }
+            }
+        } else if let Some(ws) = keep_ws {
+            self.selected = self.rows.iter().position(|r| matches!(r,
+                TreeRow::Workspace { workspace, .. } if workspace.id == ws)).unwrap_or(0);
         }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        self.follow_output();
+    }
+
+    pub fn refresh_state(&mut self, state: State) {
+        self.state = state;
         for agent in &self.state.agents {
-            self.transcripts.entry(agent.id.clone())
-                .or_insert_with(|| messages_to_lines(&load_session_history(&self.state_dir, &agent.id)));
+            if !self.transcripts.contains_key(&agent.id) {
+                let history = load_session_history(&self.state_dir, &agent.id);
+                self.history_tokens.insert(agent.id.clone(), context_tokens(&history));
+                self.transcripts.insert(agent.id.clone(), messages_to_lines(&history));
+            }
+        }
+        self.rebuild_rows();
+    }
+
+    pub fn toggle_collapse(&mut self, workspace_id: &str) {
+        if !self.collapsed.remove(workspace_id) {
+            self.collapsed.insert(workspace_id.to_string());
+        }
+        self.rebuild_rows();
+    }
+
+    pub fn collapse_workspace(&mut self, workspace_id: &str) {
+        self.collapsed.insert(workspace_id.to_string());
+        self.rebuild_rows();
+    }
+
+    pub fn expand_workspace(&mut self, workspace_id: &str) {
+        self.collapsed.remove(workspace_id);
+        self.rebuild_rows();
+    }
+
+    pub fn selected_workspace(&self) -> Option<String> {
+        match self.rows.get(self.selected) {
+            Some(TreeRow::Workspace { workspace, .. }) => Some(workspace.id.clone()),
+            Some(TreeRow::Agent { agent, .. }) => Some(agent.workspace.clone()),
+            None => None,
         }
     }
 
-    pub fn select_agent(&mut self, agent_id: &str) {
-        if let Some(i) = self.rows.iter().position(|r| match r {
+    pub fn select_agent(&mut self, agent_id: &str) -> bool {
+        let found = self.rows.iter().position(|r| match r {
             TreeRow::Agent { agent, .. } => agent.id == agent_id,
             _ => false,
-        }) {
+        });
+        if let Some(i) = found {
             self.selected = i;
-            self.scroll = 0;
+            self.follow_output();
         }
+        found.is_some()
     }
 
     pub fn selected_agent(&self) -> Option<&Agent> {
@@ -261,12 +213,26 @@ impl GuiState {
         }
         let next = (self.selected as isize).saturating_add(delta).clamp(0, self.rows.len() as isize - 1);
         self.selected = next as usize;
-        self.scroll = 0;
+        self.follow_output();
+    }
+
+    pub fn follow_output(&mut self) {
+        self.scroll = self.transcript_lines().len();
+        self.auto_follow = true;
     }
 
     pub fn scroll_transcript(&mut self, delta: isize) {
         let max = self.transcript_lines().len();
-        self.scroll = (self.scroll as isize).saturating_add(delta).clamp(0, max.max(0) as isize) as usize;
+        let next = (self.scroll as isize).saturating_add(delta).clamp(0, max as isize) as usize;
+        self.scroll = next;
+        self.auto_follow = next == max;
+    }
+
+    pub fn context_usage(&self) -> (usize, usize) {
+        let tokens = self.selected_agent()
+            .and_then(|a| self.history_tokens.get(&a.id).copied())
+            .unwrap_or(0);
+        (tokens, self.context_cap)
     }
 
     pub fn toggle_focus(&mut self) {
@@ -317,8 +283,10 @@ impl GuiState {
 
     pub fn apply_event(&mut self, agent_id: &str, event: &EngineEvent) {
         let lines = self.transcripts.entry(agent_id.to_string()).or_default();
+        let mut added = 0usize;
         match event {
             EngineEvent::TextDelta(chunk) => {
+                added += (chunk.len() + 3) / 4 + 1;
                 if lines.last().is_some_and(|l| l.kind == TranscriptKind::Assistant) {
                     lines.last_mut().unwrap().text.push_str(chunk);
                 } else {
@@ -326,9 +294,11 @@ impl GuiState {
                 }
             }
             EngineEvent::ToolCall { name, arguments } => {
+                added += (name.len() + arguments.len() + 3) / 4 + 1;
                 lines.push(TranscriptLine { kind: TranscriptKind::ToolCall, text: format!("{} {}", name, shorten(arguments, 200)) });
             }
             EngineEvent::ToolResult { name, result } => {
+                added += (name.len() + result.len() + 3) / 4 + 1;
                 lines.push(TranscriptLine { kind: TranscriptKind::ToolResult, text: format!("{} {}", name, shorten(result, 400)) });
             }
             EngineEvent::Status(status) => {
@@ -348,6 +318,11 @@ impl GuiState {
                 self.status_line = format!("{}: error {}", name, shorten(err, 80));
             }
         }
+        let total = self.history_tokens.get(agent_id).copied().unwrap_or(0) + added;
+        self.history_tokens.insert(agent_id.to_string(), total);
+        if self.auto_follow {
+            self.follow_output();
+        }
     }
 
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {
@@ -360,20 +335,31 @@ impl GuiState {
 
     pub fn click_target(&mut self, target: ClickTarget) -> Action {
         match target {
+            ClickTarget::ToggleCollapse(index) => {
+                if let Some(TreeRow::Workspace { workspace, .. }) = self.rows.get(index).cloned() {
+                    self.toggle_collapse(&workspace.id);
+                    return Action::Redraw;
+                }
+                Action::None
+            }
             ClickTarget::SidebarRow(index) => {
                 if let Some(row) = self.rows.get(index).cloned() {
                     match row {
-                        TreeRow::Workspace(ws) => {
-                            if let Some(i) = self.rows.iter().position(|r| matches!(r,
-                                TreeRow::Agent { agent, .. } if agent.workspace == ws.id)) {
-                                self.selected = i;
+                        TreeRow::Workspace { workspace, collapsed, .. } => {
+                            if !collapsed {
+                                if let Some(i) = self.rows.iter().position(|r| matches!(r,
+                                    TreeRow::Agent { agent, .. } if agent.workspace == workspace.id)) {
+                                    self.selected = i;
+                                } else {
+                                    self.selected = index;
+                                }
                             } else {
                                 self.selected = index;
                             }
                         }
                         TreeRow::Agent { .. } => self.selected = index,
                     }
-                    self.scroll = 0;
+                    self.follow_output();
                     self.focus = Focus::Sidebar;
                     return Action::Redraw;
                 }
@@ -435,6 +421,18 @@ impl GuiState {
                 }
                 "down" | "j" => {
                     self.move_selection(1);
+                    Action::Redraw
+                }
+                "left" => {
+                    if let Some(ws) = self.selected_workspace() {
+                        self.collapse_workspace(&ws);
+                    }
+                    Action::Redraw
+                }
+                "right" => {
+                    if let Some(ws) = self.selected_workspace() {
+                        self.expand_workspace(&ws);
+                    }
                     Action::Redraw
                 }
                 "q" => Action::Quit,
