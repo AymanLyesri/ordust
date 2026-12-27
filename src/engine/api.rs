@@ -167,6 +167,43 @@ impl Engine {
         Ok(effective)
     }
 
+    pub fn spawn_child(&self, parent_id: &str, name: &str, prompt: Option<&str>) -> Result<crate::Agent, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("child name must not be empty".into());
+        }
+        let child = {
+            let mut state = self.rt.state.lock().unwrap();
+            let parent = state.agents.iter().find(|a| a.id == parent_id).cloned()
+                .ok_or_else(|| format!("unknown agent {}", parent_id))?;
+            let children = state.agents.iter().filter(|a| a.parent_id.as_deref() == Some(parent_id)).count();
+            if children >= crate::MAX_CHILDREN {
+                return Err(format!("error: max children ({}) exceeded for agent {}", crate::MAX_CHILDREN, parent.name));
+            }
+            let mut depth = 0;
+            let mut cur = parent.clone();
+            while let Some(pid) = cur.parent_id.clone() {
+                depth += 1;
+                cur = state.agents.iter().find(|a| a.id == pid).cloned()
+                    .ok_or_else(|| format!("unknown parent {}", pid))?;
+            }
+            if depth >= crate::MAX_DEPTH {
+                return Err(format!("error: max depth ({}) exceeded", crate::MAX_DEPTH));
+            }
+            let mut child = crate::state::new_agent(&mut state, Some(parent.id.clone()), name, &parent.workspace, Path::new(&parent.cwd), &self.rt.state_dir);
+            if prompt.is_none() {
+                child.status = "idle".into();
+            }
+            state.agents.push(child.clone());
+            save_state(&self.rt.state_dir, &state)?;
+            child
+        };
+        if let Some(p) = prompt {
+            self.submit(&child.id, p)?;
+        }
+        Ok(child)
+    }
+
     pub fn cancel_all(&self) -> usize {
         let tokens: Vec<_> = self.rt.cancels.lock().unwrap().values().cloned().collect();
         let mut count = 0;
@@ -189,6 +226,20 @@ impl Engine {
         self.rt.cancel_token(agent_id).store(true, Ordering::SeqCst);
         self.rt.ask_condvar.notify_all();
         Ok(active || asked)
+    }
+
+    pub fn cancel_subtree(&self, agent_id: &str) -> Result<usize, String> {
+        let ids = descendants(&self.rt.state.lock().unwrap(), agent_id);
+        if ids.is_empty() {
+            return Err(format!("unknown agent {}", agent_id));
+        }
+        let mut cancelled = 0;
+        for id in ids {
+            if self.cancel(&id)? {
+                cancelled += 1;
+            }
+        }
+        Ok(cancelled)
     }
 
     pub fn compact(&self, agent_id: &str) -> Result<bool, String> {
@@ -294,6 +345,12 @@ impl Engine {
     pub fn queued_counts(&self) -> HashMap<String, usize> {
         self.queue.lock().unwrap().pending.iter()
             .filter_map(|(id, q)| (!q.is_empty()).then_some((id.clone(), q.len())))
+            .collect()
+    }
+
+    pub fn queued_prompts(&self) -> HashMap<String, Vec<String>> {
+        self.queue.lock().unwrap().pending.iter()
+            .map(|(id, q)| (id.clone(), q.iter().cloned().collect()))
             .collect()
     }
 }

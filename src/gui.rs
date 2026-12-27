@@ -8,6 +8,7 @@ pub use model::GuiState;
 pub use theme::{Theme, ThemeMode};
 pub use view::GuiView;
 
+use crate::gui::model::window_title;
 use crate::{reconcile_stale_status, Config, Engine};
 use gpui::{px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
@@ -38,7 +39,7 @@ pub fn gui_main(config: Config, state_dir: PathBuf) -> Result<(), String> {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some("ordust".into()), ..Default::default() }),
+                titlebar: Some(TitlebarOptions { title: Some(window_title(&state).into()), ..Default::default() }),
                 ..Default::default()
             },
             move |window, cx| {

@@ -2,10 +2,9 @@ mod actions;
 mod render;
 
 use super::model::{
-    hit_test_slash, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
-    ModelChoice,
-    LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT,
-    SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
+    hit_test_slash, notification_target, send_notification, shorten, wheel_scroll_lines,
+    Action, Focus, GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
+    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
 use super::theme::Theme;
 use crate::{Config, Engine, EngineEvent, State};
@@ -42,6 +41,7 @@ pub struct GuiView {
     pending_picks: Vec<PathBuf>,
     notifier: NotificationTracker,
     notified_state: State,
+    pending_focus: Option<String>,
     _input_subscription: Subscription,
 }
 
@@ -124,6 +124,7 @@ impl GuiView {
             pending_picks: Vec::new(),
             notifier: NotificationTracker::new(config.notifications),
             notified_state: state,
+            pending_focus: None,
             _input_subscription: input_subscription,
         };
         let rx = Arc::clone(&view.rx);
@@ -159,7 +160,7 @@ impl GuiView {
         cx.spawn(async move |this, cx| {
             loop {
                 let working = this.update(cx, |view, cx| {
-                    view.notify_transitions();
+                    view.notify_transitions(cx);
                     let working = view.model.advance_spinner();
                     if working {
                         cx.notify();
@@ -176,8 +177,12 @@ impl GuiView {
         view
     }
 
-    fn notify_transitions(&mut self) {
+    fn notify_transitions(&mut self, cx: &mut Context<Self>) {
         for note in self.notifier.decide(&self.notified_state, &self.model.state) {
+            if let Some(id) = notification_target(&note, &self.model.state) {
+                self.pending_focus = Some(id);
+                cx.notify();
+            }
             std::thread::spawn(move || {
                 let _ = send_notification(&note, None);
             });
@@ -198,8 +203,9 @@ impl GuiView {
             self.model.reload_tokens(&id);
         }
         self.model.sync_queued(self.engine.queued_counts());
+        self.model.sync_queued_prompts(self.engine.queued_prompts());
         self.apply_scroll_offset();
-        self.notify_transitions();
+        self.notify_transitions(cx);
         cx.notify();
     }
 
@@ -214,6 +220,8 @@ impl GuiView {
             self.model.workspace_remove_prompt().unwrap_or_default()
         } else if self.model.prompt_ws_rename.is_some() {
             "Rename workspace…".into()
+        } else if self.model.prompt_spawn_child.is_some() {
+            "Child agent name…".into()
         } else if self.model.prompt_worktree {
             "<repo-path> <branch>…".into()
         } else if self.model.prompt_acceptance_cmd.is_some() {
@@ -299,7 +307,8 @@ impl GuiView {
         let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
-            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
+            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some()
+            || self.model.prompt_spawn_child.is_some();
         let slash = self.model.slash_popover_visible();
         let mention = self.model.mention_popover_visible();
         let history_nav = self.model.in_input() && !modal && !slash && !mention
@@ -315,7 +324,7 @@ impl GuiView {
             || (self.model.model_picker_open && !input.control && !input.alt)
             || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown");
         let sidebar_key = !modal && !self.model.in_input()
-            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "/");
+            && matches!(input.key.as_str(), "up" | "down" | "left" | "right" | "j" | "k" | "q" | "w" | "x" | "s" | "c" | "h" | "e" | "r" | "m" | "X" | "g" | "o" | "A" | "v" | "l" | "t" | "n" | "S" | "/");
         if !special && !sidebar_key {
             return;
         }
@@ -323,7 +332,8 @@ impl GuiView {
         let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
-            | Action::Cancel { .. } | Action::Remove { .. } | Action::Approve { .. }
+            | Action::Cancel { .. } | Action::CancelSubtree { .. } | Action::SpawnChild { .. }
+            | Action::Remove { .. } | Action::Approve { .. }
             | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
             | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }

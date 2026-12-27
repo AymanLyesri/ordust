@@ -1,4 +1,5 @@
 mod click;
+mod controls;
 mod display;
 mod events;
 mod input;
@@ -8,25 +9,29 @@ mod layout;
 mod mention;
 mod model_picker;
 mod prefs;
+mod queue;
 mod remove;
 mod search;
 mod selection;
 mod sessions;
 mod slash;
 mod spinner;
+mod title;
 mod tool_ux;
 mod tree;
 mod transcript;
 mod virtual_window;
 mod workspaces;
 
-pub use super::notify::{send_notification, Notification, NotificationTracker};
+pub use super::notify::{notification_target, send_notification, Notification, NotificationTracker};
+pub use queue::format_queue_detail;
+pub use title::window_title;
 pub use click::{ClickTarget, Focus};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
-pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
+pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, HEADER_BUTTON_GAP, HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH, HEADER_STOP_TREE_WIDTH, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
@@ -50,6 +55,8 @@ pub enum Action {
     Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },
     Cancel { agent_id: String },
+    CancelSubtree { agent_id: String },
+    SpawnChild { parent_id: String, name: String },
     Remove { agent_id: String },
     Approve { agent_id: String, allow: bool },
     SetWorkspacePrompt { workspace_id: String, prompt: String },
@@ -93,6 +100,8 @@ pub struct GuiState {
     pub auto_follow: bool,
     pub status_line: String,
     pub queued: HashMap<String, usize>,
+    pub queued_prompts: HashMap<String, Vec<String>>,
+    pub prompt_spawn_child: Option<String>,
     pub model: String,
     pub provider: String,
     pub context_cap: usize,
@@ -173,6 +182,8 @@ impl GuiState {
             auto_follow: true,
             status_line: String::new(),
             queued: HashMap::new(),
+            queued_prompts: HashMap::new(),
+            prompt_spawn_child: None,
             model: model.to_string(),
             provider: crate::derive_provider(crate::DEFAULT_BASE_URL, None),
             context_cap,
@@ -361,14 +372,6 @@ impl GuiState {
             .unwrap_or(0.0)
     }
 
-    pub fn disarm_workspace_remove(&mut self) {
-        if self.armed_workspace_remove.take().is_some()
-            && self.status_line.starts_with("click − again")
-        {
-            self.status_line.clear();
-        }
-    }
-
     pub fn move_selection(&mut self, delta: isize) {
         if self.rows.is_empty() {
             return;
@@ -428,6 +431,7 @@ impl GuiState {
         self.close_mention();
         self.prompt_dir = None;
         self.prompt_workspace = None;
+        self.prompt_spawn_child = None;
         self.prompt_rename = None;
         self.prompt_ws_rename = None;
         self.confirm_workspace_remove = None;
@@ -449,23 +453,6 @@ impl GuiState {
         self.focus = Focus::Input;
         self.status_line = "workspace system prompt: enter text (empty clears)".into();
         Action::Redraw
-    }
-
-    pub fn set_workspace_prompt(&mut self, workspace_id: &str, prompt: &str) {
-        let value = if prompt.trim().is_empty() { None } else { Some(prompt.to_string()) };
-        if let Some(ws) = self.state.workspaces.iter_mut().find(|w| w.id == workspace_id) {
-            ws.system_prompt = value;
-        }
-        let _ = save_state(&self.state_dir, &self.state);
-    }
-
-    pub fn reload_tokens(&mut self, agent_id: &str) {
-        let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
-            .map(|a| a.token_ratio).unwrap_or(1.0);
-        let history = self.state.agents.iter().find(|a| a.id == agent_id)
-            .map(|a| agent_history(&self.state_dir, a))
-            .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
-        self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));
     }
 
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {
