@@ -199,7 +199,7 @@ impl Engine {
         let removed = history.len() - messages.len();
         append_session(&self.rt, agent_id, &messages);
         if let Some(u) = usage {
-            record_usage(&self.rt, agent_id, &[], "", Some(u));
+            record_usage(&self.rt, agent_id, &[], "", Some(u), None);
         }
         let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("compacted {} messages -> summary", removed))));
         Ok(true)

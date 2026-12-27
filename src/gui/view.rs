@@ -99,6 +99,7 @@ impl GuiView {
         let (picker_tx, picker_rx) = mpsc::channel();
         let picker_rx = Arc::new(Mutex::new(picker_rx));
         let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
+        model.provider = crate::derive_provider(&config.base_url, config.provider.as_deref());
         model.pricing = config.pricing.clone();
         let view = Self {
             model,

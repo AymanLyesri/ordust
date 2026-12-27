@@ -61,6 +61,7 @@ pub struct Config {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+    pub provider: Option<String>,
     pub system_prompt: String,
     pub context_cap: usize,
     pub max_turns: usize,
@@ -131,6 +132,12 @@ pub struct Agent {
     pub token_ratio: f32,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub last_tok_s: f32,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub reported_cost: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -305,6 +312,8 @@ pub(crate) struct AgentCtx {
 pub struct Usage {
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
+    pub reported_cost: Option<f64>,
 }
 
 pub(crate) struct StreamResult {

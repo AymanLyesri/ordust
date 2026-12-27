@@ -34,14 +34,14 @@ fn seed_state(state_dir: &Path) -> State {
                 cwd: "/tmp/ordust-scratch/alpha".into(), status: "idle".into(),
                 session_file: state_dir.join("sessions/a1.jsonl").to_string_lossy().into_owned(),
                 created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
-                pending_approval: None, token_ratio: 1.0, model: None,
+                pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
             },
             Agent {
                 id: "b1".into(), name: "beta".into(), parent_id: None, workspace: "w2".into(),
                 cwd: "/tmp/ordust-scratch/beta".into(), status: "idle".into(),
                 session_file: state_dir.join("sessions/b1.jsonl").to_string_lossy().into_owned(),
                 created: 2, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
-                pending_approval: None, token_ratio: 1.0, model: None,
+                pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
             },
         ],
     };

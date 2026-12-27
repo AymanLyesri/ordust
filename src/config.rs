@@ -11,15 +11,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
 pub struct CliOverrides {
     pub permission_mode: Option<String>,
     pub model: Option<String>,
+    pub provider: Option<String>,
     pub system_prompt_file: Option<String>,
     pub context_cap: Option<usize>,
     pub max_turns: Option<usize>,
@@ -41,6 +42,7 @@ struct ConfigFile {
     base_url: Option<String>,
     api_key: Option<String>,
     model: Option<String>,
+    provider: Option<String>,
     system_prompt_file: Option<String>,
     context_cap: Option<usize>,
     max_turns: Option<usize>,
@@ -87,6 +89,7 @@ pub fn parse_args(
             "--name" if allow_name => name = Some(take_value(inline, &mut args, &flag)?),
             "--state-dir" => overrides.state_dir = Some(PathBuf::from(take_value(inline, &mut args, &flag)?)),
             "--model" => overrides.model = Some(take_value(inline, &mut args, &flag)?),
+            "--provider" => overrides.provider = Some(take_value(inline, &mut args, &flag)?),
             "--system-prompt-file" => overrides.system_prompt_file = Some(take_value(inline, &mut args, &flag)?),
             "--context-cap" => overrides.context_cap = Some(parse_usize(inline, &mut args, &flag)?),
             "--max-turns" => overrides.max_turns = Some(parse_usize(inline, &mut args, &flag)?),
@@ -184,6 +187,9 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let base_url = env_val("OPENAI_BASE_URL")
         .or_else(|| non_empty(file.base_url))
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+    let provider = non_empty(overrides.provider)
+        .or_else(|| env_val("ORDUST_PROVIDER"))
+        .or_else(|| non_empty(file.provider));
     let state_dir = overrides.state_dir
         .or_else(|| env_val("ORDUST_STATE_DIR").map(PathBuf::from))
         .or_else(|| non_empty(file.state_dir).map(PathBuf::from))
@@ -215,7 +221,25 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let notifications = file.notifications.unwrap_or(true);
     let pricing = parse_pricing(file.pricing.as_ref(), &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
+        config: Config { permission_mode, base_url, api_key, model, provider, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing },
         state_dir,
     })
+}
+
+pub fn derive_provider(base_url: &str, override_provider: Option<&str>) -> String {
+    if let Some(name) = override_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        return name.to_string();
+    }
+    let host = base_url.split_once("://").map(|(_, rest)| rest).unwrap_or(base_url);
+    let host = host.split('/').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mut host = host.as_str();
+    for prefix in ["api.", "www.", "inference."] {
+        if let Some(rest) = host.strip_prefix(prefix) {
+            host = rest;
+        }
+    }
+    let label = host.split('.').next().unwrap_or("").trim();
+    let valid = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid { label.to_string() } else { "openai".to_string() }
 }

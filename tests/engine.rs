@@ -145,6 +145,7 @@ fn config(url: &str) -> Config {
         base_url: url.to_string(),
         api_key: "test-key".into(),
         model: "fake-model".into(),
+        provider: None,
         system_prompt: String::new(),
         context_cap: DEFAULT_CONTEXT_CAP,
         max_turns: DEFAULT_MAX_TURNS,
@@ -175,7 +176,7 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
-        token_ratio: 1.0, model: None,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
     }
 }
 

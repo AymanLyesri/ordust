@@ -39,7 +39,7 @@ fn state() -> ordust::State {
             completion_tokens: 500_000,
             pending_question: None,
             pending_approval: None,
-            token_ratio: 1.0, model: None,
+            token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
         }],
         workspaces: vec![ordust::Workspace {
             id: "w1".into(),
@@ -164,11 +164,11 @@ fn pricing_parse_validates_and_cost_math_omitted_when_absent() {
     assert!(defaults.config.pricing.is_empty());
 
     let mut view = GuiState::with_model(state(), &sb.0, "m", 1000);
-    assert!(!status_bar_text(&view).contains('$'));
+    assert!(status_bar_text(&view).contains("$—"));
     view.pricing = resolved.config.pricing;
     assert!(status_bar_text(&view).contains("$6.0000"), "{}", status_bar_text(&view));
     view.pricing.clear();
-    assert!(!status_bar_text(&view).contains('$'));
+    assert!(status_bar_text(&view).contains("$—"));
 }
 
 #[test]
@@ -178,8 +178,8 @@ fn help_output_lists_every_subcommand_and_config_key() {
     let text = String::from_utf8_lossy(&out.stdout);
     for token in [
         "ordust gui", "ordust run", "ordust tree", "--state-dir", "--permission-mode",
-        "--acceptance-timeout-s", "notifications", "pricing", "credential_file",
-        "worktree_root", "editor_cmd", "headers", "ORDUST_CONFIG",
+        "--provider", "ORDUST_PROVIDER", "--acceptance-timeout-s", "notifications", "pricing",
+        "credential_file", "worktree_root", "editor_cmd", "headers", "ORDUST_CONFIG",
     ] {
         assert!(text.contains(token), "missing {} in help: {}", token, text);
     }

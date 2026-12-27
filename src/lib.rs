@@ -21,7 +21,9 @@ const MAX_BASH_OUTPUT: usize = 16_384;
 const MAX_READ_OUTPUT: usize = 32_768;
 
 pub use config::credential::Credential;
-pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, Engine};
+pub use config::derive_provider;
+pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, tok_per_s, Engine};
+pub use engine::http::parse_usage;
 pub use gui::model::{is_markdown_line, send_notification, soft_break_long_tokens, Notification, NotificationTracker};
 pub use gui::{gui_main, GuiState};
 pub use pricing::{estimate_cost, parse_pricing, Pricing};

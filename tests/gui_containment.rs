@@ -23,7 +23,7 @@ fn state_with_long_fields() -> State {
             pending_question: Some("q".repeat(300)),
             pending_approval: None,
             token_ratio: 1.0,
-            model: None,
+            model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
         }],
         workspaces: vec![Workspace {
             id: "w1".into(),
@@ -90,4 +90,5 @@ fn containment_helpers_bound_width() {
     let bar = status_bar_text(&view);
     assert!(bar.len() <= 320, "status bar too long: {}", bar.len());
     assert!(bar.contains("needs you:"));
+    assert!(bar.contains("$—"));
 }

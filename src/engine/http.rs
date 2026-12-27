@@ -123,11 +123,18 @@ fn post_with_retries<T>(
     Err(format!("{} (after {} retries)", last_error, config.max_retries))
 }
 
-fn parse_usage(value: &Value) -> Option<Usage> {
+pub fn parse_usage(value: &Value) -> Option<Usage> {
     let usage = &value["usage"];
     usage.is_object().then(|| Usage {
         prompt_tokens: usage["prompt_tokens"].as_u64(),
         completion_tokens: usage["completion_tokens"].as_u64(),
+        cached_tokens: usage["prompt_tokens_details"]["cached_tokens"].as_u64()
+            .or_else(|| usage["cached_tokens"].as_u64())
+            .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
+            .or_else(|| usage["cache_read_input_tokens"].as_u64()),
+        reported_cost: usage["cost"].as_f64()
+            .or_else(|| value["cost"].as_f64())
+            .filter(|n| n.is_finite() && *n >= 0.0),
     })
 }
 

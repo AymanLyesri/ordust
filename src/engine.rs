@@ -1,7 +1,7 @@
 mod api;
 mod approval;
 mod compact;
-mod http;
+pub(crate) mod http;
 mod prompt;
 mod sessions;
 mod verify;
@@ -18,6 +18,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
@@ -180,11 +181,13 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
             append_session(rt, &ctx.id, &history);
             sink.emit(EngineEvent::Notice(format!("compacted {} messages -> summary", removed)));
             if let Some(u) = comp_usage {
-                record_usage(rt, &ctx.id, &[], "", Some(u));
+                record_usage(rt, &ctx.id, &[], "", Some(u), None);
             }
         }
+        let started = Instant::now();
         let response = request(config, &model, &messages, sink, &cancel)?;
-        record_usage(rt, &ctx.id, &messages, &response.text, response.usage);
+        let elapsed_ms = started.elapsed().as_millis();
+        record_usage(rt, &ctx.id, &messages, &response.text, response.usage, Some(elapsed_ms));
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
@@ -258,7 +261,18 @@ fn execute_calls(
     Ok(())
 }
 
-fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &str, usage: Option<Usage>) {
+pub fn tok_per_s(tokens: u64, elapsed_ms: u128) -> f32 {
+    if elapsed_ms == 0 {
+        return 0.0;
+    }
+    let rate = tokens as f32 * 1000.0 / elapsed_ms as f32;
+    if !rate.is_finite() {
+        return 0.0;
+    }
+    rate.clamp(0.0, 9999.0)
+}
+
+fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &str, usage: Option<Usage>, elapsed_ms: Option<u128>) {
     let mut state = rt.state.lock().unwrap();
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
         let ratio = a.token_ratio.clamp(0.5, 2.0);
@@ -271,6 +285,15 @@ fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &
         }
         a.prompt_tokens = a.prompt_tokens.saturating_add(prompt);
         a.completion_tokens = a.completion_tokens.saturating_add(completion);
+        a.cached_tokens = a.cached_tokens.saturating_add(usage.as_ref().and_then(|u| u.cached_tokens).unwrap_or(0));
+        if let Some(cost) = usage.as_ref().and_then(|u| u.reported_cost) {
+            if cost.is_finite() && cost >= 0.0 {
+                a.reported_cost += cost;
+            }
+        }
+        if let Some(ms) = elapsed_ms {
+            a.last_tok_s = tok_per_s(completion, ms);
+        }
     }
     let _ = save_state(&rt.state_dir, &state);
 }

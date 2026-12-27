@@ -319,9 +319,10 @@ impl Render for super::GuiView {
         };
         let mono = cx.theme().mono_font_family.clone();
         let agent = self.model.selected_agent().cloned();
+        let label = format!("{}/{}", self.model.provider, self.model.effective_model());
         let header = match &agent {
-            Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph_at(&a.status, self.model.spinner_tick), a.name, self.model.model, compact_path(&a.cwd, 48)),
-            None => format!("ordust  ·  {}", self.model.model),
+            Some(a) => format!("{} {}  ·  {}  ·  {}", status_glyph_at(&a.status, self.model.spinner_tick), a.name, shorten(&label, 42), compact_path(&a.cwd, 48)),
+            None => format!("ordust  ·  {}", shorten(&label, 42)),
         };
         let header_color = agent.as_ref().map(|a| status_color(&a.status)).unwrap_or_else(|| color(MUTED));
         let cancellable = agent.as_ref().is_some_and(|a| a.status == "working" || a.status == "blocked");
@@ -449,9 +450,9 @@ impl Render for super::GuiView {
                             .font_family(mono)
                             .text_xs()
                             .text_color(color(MUTED))
-                            .child(div().flex_1().min_w(px(0.0)).truncate().child(status_left))
+                            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().truncate().child(status_left))
                             .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar))
-                            .child(div().min_w(px(0.0)).truncate().child(status_right)),
+                            .child(div().min_w(px(0.0)).flex_shrink(1.0).overflow_hidden().truncate().child(status_right)),
                     ),
             )
     }

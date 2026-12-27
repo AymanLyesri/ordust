@@ -243,6 +243,7 @@ pub fn config(url: &str, cap: usize) -> Config {
         base_url: url.into(),
         api_key: "test-key".into(),
         model: "fake-model".into(),
+        provider: None,
         system_prompt: String::new(),
         context_cap: cap,
         max_turns: 25,
@@ -285,6 +286,9 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         pending_approval: None,
         token_ratio: 1.0,
         model: None,
+        last_tok_s: 0.0,
+        cached_tokens: 0,
+        reported_cost: 0.0,
     }
 }
 

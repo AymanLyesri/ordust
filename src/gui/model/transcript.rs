@@ -1,5 +1,5 @@
 use super::{status_glyph_at, GuiState};
-use crate::{estimate_cost, estimate_tokens, Message};
+use crate::{estimate_cost, estimate_tokens, Message, Pricing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptKind {
@@ -93,6 +93,24 @@ pub fn compact_path(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
+pub fn format_cache_hit(cached_tokens: u64, prompt_tokens: u64) -> String {
+    if prompt_tokens == 0 {
+        return "cache —".into();
+    }
+    let pct = ((cached_tokens as f64 / prompt_tokens as f64) * 100.0).round() as u64;
+    format!("cache {}%", pct.min(100))
+}
+
+pub fn format_cost(reported_cost: f64, pricing: Option<&Pricing>, prompt_tokens: u64, completion_tokens: u64) -> String {
+    if reported_cost.is_finite() && reported_cost > 0.0 {
+        return format!("${:.4}", reported_cost);
+    }
+    match estimate_cost(pricing, prompt_tokens, completion_tokens) {
+        Some(cost) if cost.is_finite() => format!("${:.4}", cost),
+        _ => "$—".into(),
+    }
+}
+
 pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let (tokens, cap) = view.context_usage();
     let (bar, level) = context_bar(tokens, cap);
@@ -109,20 +127,23 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         .map(|a| view.queued.get(&a.id).copied().unwrap_or(0))
         .unwrap_or(0);
     let cwd = agent
-        .map(|a| compact_path(&a.cwd, 40))
+        .map(|a| compact_path(&a.cwd, 24))
         .unwrap_or_else(|| "no workspace".into());
     let model = view.effective_model();
-    let left = format!("{}  |  {}  |  ctx {}/{} ", shorten(model, 40), status_cell, tokens, cap);
-    let mut right = format!("  |  ↑{} ↓{}  |  {} queued  |  {}", prompt, completion, queued, cwd);
-    if let Some(cost) = estimate_cost(view.pricing.get(model), prompt, completion) {
-        right.push_str(&format!("  |  ${:.4}", cost));
-    }
+    let label = format!("{}/{}", shorten(&view.provider, 12), shorten(model, 24));
+    let left = format!("{} | {} | ctx {}/{} ", label, status_cell, tokens, cap);
+    let rate = agent.map(|a| a.last_tok_s).unwrap_or(0.0);
+    let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
+    let reported_cost = agent.map(|a| a.reported_cost).unwrap_or(0.0);
+    let cost = format_cost(reported_cost, view.pricing.get(model), prompt, completion);
+    let mut right = format!("  |  {:.1} tok/s  |  {}  |  ↑{} ↓{}  |  {}  |  {} queued  |  {}",
+        rate, format_cache_hit(cached, prompt), prompt, completion, cost, queued, cwd);
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
-        right.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 60)));
+        right.push_str(&format!("  |  needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 36)));
     }
     if let Some(approval) = agent.and_then(|a| a.pending_approval.as_ref()) {
         right.push_str(&format!("  |  approval pending: {} {}", approval.tool,
-            shorten(&approval.summary.replace(['\r', '\n'], " "), 60)));
+            shorten(&approval.summary.replace(['\r', '\n'], " "), 36)));
     }
     (left, bar, right, level)
 }

@@ -19,7 +19,7 @@ pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 
 use sessions::agent_history;
@@ -130,6 +130,7 @@ pub struct GuiState {
     pub status_line: String,
     pub queued: HashMap<String, usize>,
     pub model: String,
+    pub provider: String,
     pub context_cap: usize,
     pub selection: Option<(usize, usize)>,
     pub search_open: bool,
@@ -178,6 +179,7 @@ impl GuiState {
             status_line: String::new(),
             queued: HashMap::new(),
             model: model.to_string(),
+            provider: crate::derive_provider(crate::DEFAULT_BASE_URL, None),
             context_cap,
             selection: None,
             search_open: false,
