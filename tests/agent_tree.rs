@@ -1,0 +1,193 @@
+mod common;
+
+use common::{config, sandbox, state_with, text_frame, FakeServer, Reply, Sandbox};
+use ordust::gui::model::{
+    format_queue_detail, hit_test, notification_target, window_title, Action, ClickTarget, Focus,
+    GuiState, KeyInput, LayoutGeometry, NotificationTracker, HEADER_BUTTON_GAP,
+    HEADER_BUTTON_LEFT, HEADER_BUTTON_WIDTH,
+};
+use ordust::{Engine, MAX_CHILDREN, MAX_DEPTH};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+fn engine(url: &str, sb: &Sandbox) -> (Engine, Receiver<(String, ordust::EngineEvent)>) {
+    let state = state_with(&sb.root, &sb.state);
+    Engine::new(config(url, 20000), state, sb.state.clone())
+}
+
+fn wait_active(engine: &Engine, id: &str, want: bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while engine.is_active(id) != want && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(engine.is_active(id), want, "active state for {}", id);
+}
+
+fn key(k: &str) -> KeyInput {
+    KeyInput { key: k.into(), control: false, alt: false, shift: false }
+}
+
+fn geometry(sidebar_width: f32, rows: usize) -> LayoutGeometry {
+    LayoutGeometry {
+        sidebar_width,
+        header_height: 44.0,
+        row_height: 30.0,
+        arrow_width: 26.0,
+        row_count: rows,
+        input_top: 650.0,
+        footer_top: 694.0,
+    }
+}
+
+#[test]
+fn spawn_child_creates_child_in_same_workspace_and_respects_limits() {
+    let sb = sandbox("b6-spawn-child");
+    let srv = FakeServer::start(vec![Reply::sse(&[text_frame("child ok", Some("stop"))])]);
+    let (eng, _rx) = engine(&srv.url, &sb);
+    let child = eng.spawn_child("a1", "worker-one", Some("do work")).unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("a1"));
+    assert_eq!(child.workspace, "w1");
+    assert_eq!(child.cwd, sb.root.display().to_string());
+    wait_active(&eng, &child.id, true);
+    wait_active(&eng, &child.id, false);
+    let state = eng.rt.state.lock().unwrap();
+    assert!(state.agents.iter().any(|a| a.id == child.id));
+    assert!(std::path::Path::new(&child.session_file).exists() || sb.state.join("sessions").join(format!("{}.jsonl", child.id)).exists());
+    drop(state);
+
+    for i in 0..MAX_CHILDREN - 1 {
+        eng.spawn_child("a1", &format!("extra-{}", i), None).unwrap();
+    }
+    let err = eng.spawn_child("a1", "too-many", None).unwrap_err();
+    assert!(err.contains("max children"), "{}", err);
+
+    let mut parent = child.id;
+    for _ in 0..MAX_DEPTH - 1 {
+        let next = eng.spawn_child(&parent, "deep", None).unwrap();
+        parent = next.id;
+    }
+    let err = eng.spawn_child(&parent, "too-deep", None).unwrap_err();
+    assert!(err.contains("max depth"), "{}", err);
+    eng.cancel_all();
+}
+
+#[test]
+fn cancel_subtree_cancels_selected_and_descendants_only() {
+    let sb = sandbox("b6-cancel-subtree");
+    let srv = FakeServer::start(vec![
+        Reply::sse(&[text_frame("root", Some("stop"))]),
+        Reply::sse(&[text_frame("child", Some("stop"))]),
+        Reply::sse(&[text_frame("other", Some("stop"))]),
+    ]);
+    let (eng, _rx) = engine(&srv.url, &sb);
+    let c1 = eng.spawn_child("a1", "child", None).unwrap();
+    let c2 = eng.spawn_child(&c1.id, "grandchild", None).unwrap();
+    eng.submit("a1", "root prompt").unwrap();
+    eng.submit(&c1.id, "child prompt").unwrap();
+    eng.submit(&c2.id, "grand prompt").unwrap();
+    wait_active(&eng, "a1", true);
+    wait_active(&eng, &c1.id, true);
+    wait_active(&eng, &c2.id, true);
+    let cancelled = eng.cancel_subtree("a1").unwrap();
+    assert_eq!(cancelled, 3);
+    wait_active(&eng, "a1", false);
+    wait_active(&eng, &c1.id, false);
+    wait_active(&eng, &c2.id, false);
+    eng.cancel_all();
+}
+
+#[test]
+fn queued_prompts_lists_pending_text_per_agent() {
+    let sb = sandbox("b6-queue");
+    let srv = FakeServer::start(vec![
+        common::Reply::Delay(Duration::from_millis(400), common::http_response("200 OK", &common::sse_response(&[text_frame("first", Some("stop"))]))),
+    ]);
+    let (eng, _rx) = engine(&srv.url, &sb);
+    eng.submit("a1", "first").unwrap();
+    wait_active(&eng, "a1", true);
+    eng.submit("a1", "second").unwrap();
+    eng.submit("a1", "third").unwrap();
+    assert_eq!(eng.queued_counts().get("a1"), Some(&2));
+    assert_eq!(eng.queued_prompts().get("a1"), Some(&vec!["second".to_string(), "third".to_string()]));
+    eng.cancel_all();
+}
+
+#[test]
+fn window_title_reports_live_workspace_agent_and_status_counts() {
+    let sb = sandbox("b6-title");
+    let mut state = state_with(&sb.root, &sb.state);
+    assert_eq!(window_title(&state), "ordust · 1 workspaces · 1 agents · 0 working · 0 blocked · 0 error");
+    let mut c = common::agent("a2", "worker", &sb.root, &sb.state);
+    c.parent_id = Some("a1".into());
+    c.status = "working".into();
+    let mut b = common::agent("a3", "planner", &sb.root, &sb.state);
+    b.status = "blocked".into();
+    let mut e = common::agent("a4", "reviewer", &sb.root, &sb.state);
+    e.status = "error".into();
+    state.agents.extend([c, b, e]);
+    state.workspaces.push(ordust::Workspace {
+        id: "w2".into(), name: "other".into(), path: sb.root.display().to_string(),
+        system_prompt: None, acceptance_cmd: None, verify: None,
+    });
+    assert_eq!(window_title(&state), "ordust · 2 workspaces · 4 agents · 1 working · 1 blocked · 1 error");
+}
+
+#[test]
+fn queue_detail_and_gui_sync_show_pending_prompts() {
+    assert_eq!(format_queue_detail(&[]), None);
+    assert_eq!(format_queue_detail(&["first prompt".into()]), Some("queue (1): 1) first prompt".into()));
+    assert_eq!(
+        format_queue_detail(&["first prompt".into(), "second".into()]),
+        Some("queue (2): 1) first prompt | 2) second".into()),
+    );
+    let sb = sandbox("b6-queue-detail");
+    let state = state_with(&sb.root, &sb.state);
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", 20000);
+    view.sync_queued_prompts(std::collections::HashMap::from([(
+        "a1".into(), vec!["first prompt".into(), "second".into()],
+    )]));
+    assert_eq!(view.queue_detail().as_deref(), Some("queue (2): 1) first prompt | 2) second"));
+    let child = ordust::Agent { id: "a2".into(), name: "child".into(), parent_id: Some("a1".into()), ..common::agent("a2", "child", &sb.root, &sb.state) };
+    view.state.agents.push(child);
+    view.rebuild_rows();
+    assert!(view.select_agent("a2"));
+    assert_eq!(view.queue_detail(), None);
+}
+
+#[test]
+fn notification_target_resolves_agent_from_notification() {
+    let sb = sandbox("b6-notify-focus");
+    let mut state = state_with(&sb.root, &sb.state);
+    state.agents[0].status = "blocked".into();
+    state.agents[0].pending_question = Some("Which branch?".into());
+    let mut prev = state.clone();
+    prev.agents[0].status = "idle".into();
+    let mut tracker = NotificationTracker::default();
+    let notes = tracker.decide(&prev, &state);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].body.contains("root") && notes[0].body.contains("proj"));
+    assert_eq!(notification_target(&notes[0], &state).as_deref(), Some("a1"));
+    assert_eq!(notification_target(&ordust::gui::model::Notification { title: "ordust".into(), body: "unknown".into() }, &state), None);
+}
+
+#[test]
+fn gui_spawn_child_and_stop_subtree_are_reachable_by_key_and_button() {
+    let sb = sandbox("b6-gui-actions");
+    let mut state = state_with(&sb.root, &sb.state);
+    let mut child = common::agent("a2", "worker-one", &sb.root, &sb.state);
+    child.parent_id = Some("a1".into());
+    state.agents.push(child);
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", 20000);
+    let g = geometry(300.0, view.rows.len());
+    assert_eq!(hit_test(300.0 + HEADER_BUTTON_LEFT + HEADER_BUTTON_WIDTH + HEADER_BUTTON_GAP + HEADER_BUTTON_WIDTH / 2.0, 20.0, &g, &view.rows), ClickTarget::SpawnChildButton);
+    assert_eq!(hit_test(300.0 + HEADER_BUTTON_LEFT + 2.0 * (HEADER_BUTTON_WIDTH + HEADER_BUTTON_GAP) + 40.0, 20.0, &g, &view.rows), ClickTarget::CancelSubtreeButton);
+    assert_eq!(view.click_target(ClickTarget::SpawnChildButton), Action::Redraw);
+    assert_eq!(view.focus, Focus::Input);
+    assert!(view.prompt_spawn_child.is_some());
+    assert_eq!(view.handle_key(key("enter")), Action::SpawnChild { parent_id: "a1".into(), name: "child".into() });
+    assert_eq!(view.click_target(ClickTarget::CancelSubtreeButton), Action::CancelSubtree { agent_id: "a1".into() });
+    view.cancel_input();
+    assert_eq!(view.handle_key(key("S")), Action::CancelSubtree { agent_id: "a1".into() });
+    assert_eq!(view.handle_key(key("n")), Action::Redraw);
+    assert!(view.prompt_spawn_child.is_some());
+}

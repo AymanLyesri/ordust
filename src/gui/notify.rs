@@ -66,6 +66,12 @@ impl NotificationTracker {
     }
 }
 
+pub fn notification_target(note: &Notification, state: &State) -> Option<String> {
+    state.agents.iter()
+        .find(|a| note.body.starts_with(&format!("{} · ", a.name)))
+        .map(|a| a.id.clone())
+}
+
 fn shorten(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= max {

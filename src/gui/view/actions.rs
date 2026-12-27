@@ -218,6 +218,34 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::DeleteSession { agent_id, file } => {
+                self.model.status_line = match self.engine.delete_session(&agent_id, &file) {
+                    Ok(()) => {
+                        self.refresh_history_sessions(&agent_id);
+                        format!("deleted session {}", file)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::RenameSession { agent_id, file, name } => {
+                self.model.status_line = match self.engine.rename_session(&agent_id, &file, &name) {
+                    Ok(saved) => {
+                        self.refresh_history_sessions(&agent_id);
+                        format!("renamed session to {}", saved)
+                    }
+                    Err(e) => e,
+                };
+            }
+            Action::ExportSession { agent_id, file } => {
+                self.model.status_line = match self.engine.export_session(&agent_id, &file) {
+                    Ok(path) => {
+                        let notice = format!("exported {}", path.display());
+                        self.model.apply_event(&agent_id, &crate::EngineEvent::Notice(notice.clone()));
+                        notice
+                    }
+                    Err(e) => e,
+                };
+            }
             Action::Rename { agent_id, name } => {
                 self.model.status_line = match self.engine.rename(&agent_id, &name) {
                     Ok(()) => {
@@ -276,6 +304,28 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::CancelSubtree { agent_id } => {
+                self.model.status_line = match self.engine.cancel_subtree(&agent_id) {
+                    Ok(0) => "no active turns in subtree".into(),
+                    Ok(n) => format!("cancelled {} active turns in subtree", n),
+                    Err(e) => e,
+                };
+            }
+            Action::SpawnChild { parent_id, name } => {
+                self.model.status_line = match self.engine.spawn_child(&parent_id, &name, None) {
+                    Ok(child) => {
+                        let id = child.id.clone();
+                        let child_name = child.name.clone();
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        self.model.rebuild_rows();
+                        self.model.select_agent(&id);
+                        self.model.sync_queued(self.engine.queued_counts());
+                        self.model.sync_queued_prompts(self.engine.queued_prompts());
+                        format!("spawned child agent {}", child_name)
+                    }
+                    Err(e) => e,
+                };
+            }
             Action::Remove { agent_id } => {
                 let name = self.model.state.agents.iter().find(|a| a.id == agent_id)
                     .map(|a| a.name.clone()).unwrap_or_else(|| agent_id.clone());
@@ -318,6 +368,14 @@ impl super::GuiView {
             self.apply_help_scroll();
         }
         self.sync_focus(window, cx);
+        self.persist_ui();
         cx.notify();
+    }
+
+    fn refresh_history_sessions(&mut self, agent_id: &str) {
+        match self.engine.list_sessions(agent_id) {
+            Ok(list) => self.model.refresh_history(list),
+            Err(_) => self.model.refresh_history(Vec::new()),
+        }
     }
 }

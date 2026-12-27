@@ -88,12 +88,15 @@ impl Engine {
             add(&mut paths, if current.is_absolute() { current } else { dir.join(current) });
         }
         add(&mut paths, dir.join(format!("{}.jsonl", agent_id)));
-        let mut n = 1usize;
-        loop {
-            let candidate = dir.join(format!("{}-{}.jsonl", agent_id, n));
-            if !candidate.exists() { break; }
-            add(&mut paths, candidate);
-            n += 1;
+        let prefix = format!("{}-", agent_id);
+        let mut others: Vec<PathBuf> = fs::read_dir(&dir).ok().map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                p.extension().and_then(|s| s.to_str()) == Some("jsonl") && name.starts_with(&prefix)
+            }).collect()).unwrap_or_default();
+        others.sort();
+        for path in others {
+            add(&mut paths, path);
         }
         Ok(paths.into_iter().filter(|p| p.exists()).map(|p| {
             let messages = read_messages(&p);
@@ -147,14 +150,9 @@ impl Engine {
         save_state(&self.rt.state_dir, &state)
     }
 
-    pub fn export_markdown(&self, agent_id: &str) -> Result<PathBuf, String> {
-        let state = self.rt.state.lock().unwrap();
-        let agent = state.agents.iter().find(|a| a.id == agent_id).cloned()
-            .ok_or_else(|| format!("unknown agent {}", agent_id))?;
-        drop(state);
-        let history = load_session_history(&self.rt.state_dir, agent_id);
-        let mut md = format!("# {}\n", agent.name);
-        for m in &history {
+    fn export_history(&self, agent_id: &str, stem: &str, history: &[Message]) -> Result<PathBuf, String> {
+        let mut md = format!("# {}\n", stem);
+        for m in history {
             match m.role.as_str() {
                 "system" => {}
                 "tool" => {
@@ -177,9 +175,101 @@ impl Engine {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
         let dir = self.rt.state_dir.join("exports");
         fs::create_dir_all(&dir).map_err(|e| format!("cannot create exports dir: {}", e))?;
-        let path = dir.join(format!("{}-{}.md", sanitize(&agent.name), ts));
+        let path = dir.join(format!("{}-{}.md", sanitize(stem), ts));
         fs::write(&path, md).map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
         let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("exported {}", path.display()))));
         Ok(path)
+    }
+
+    fn idle_agent(&self, agent_id: &str) -> Result<crate::Agent, String> {
+        let agent = self.rt.state.lock().unwrap().agents.iter().find(|a| a.id == agent_id).cloned()
+            .ok_or_else(|| format!("unknown agent {}", agent_id))?;
+        if agent.status == "working" || agent.status == "blocked" || self.is_active(agent_id) {
+            return Err(format!("agent {} is still active", agent_id));
+        }
+        Ok(agent)
+    }
+
+    fn session_file(&self, file: &str) -> Result<PathBuf, String> {
+        let dir = self.rt.state_dir.join("sessions");
+        let path = if Path::new(file).is_absolute() {
+            PathBuf::from(file)
+        } else {
+            dir.join(file)
+        };
+        if !path.exists() || !path.starts_with(&dir) {
+            return Err(format!("session {} not found", file));
+        }
+        Ok(path)
+    }
+
+    pub fn export_markdown(&self, agent_id: &str) -> Result<PathBuf, String> {
+        let agent = self.rt.state.lock().unwrap().agents.iter().find(|a| a.id == agent_id).cloned()
+            .ok_or_else(|| format!("unknown agent {}", agent_id))?;
+        let history = load_session_history(&self.rt.state_dir, agent_id);
+        self.export_history(agent_id, &agent.name, &history)
+    }
+
+    pub fn export_session(&self, agent_id: &str, file: &str) -> Result<PathBuf, String> {
+        self.idle_agent(agent_id)?;
+        let path = self.session_file(file)?;
+        let raw = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+        let history = raw.lines().rev().find_map(|line| serde_json::from_str::<Vec<Message>>(line).ok())
+            .ok_or_else(|| format!("session {} has no valid snapshot", file))?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "session".into());
+        self.export_history(agent_id, &stem, &history)
+    }
+
+    pub fn delete_session(&self, agent_id: &str, file: &str) -> Result<(), String> {
+        let agent = self.idle_agent(agent_id)?;
+        let path = self.session_file(file)?;
+        let current = if Path::new(&agent.session_file).is_absolute() {
+            PathBuf::from(&agent.session_file)
+        } else {
+            self.rt.state_dir.join("sessions").join(&agent.session_file)
+        };
+        if current == path {
+            return Err(format!("cannot delete active session {}", file));
+        }
+        fs::remove_file(&path).map_err(|e| format!("cannot delete {}: {}", path.display(), e))?;
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("deleted session {}", file))));
+        Ok(())
+    }
+
+    pub fn rename_session(&self, agent_id: &str, file: &str, new_name: &str) -> Result<String, String> {
+        let agent = self.idle_agent(agent_id)?;
+        let path = self.session_file(file)?;
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err("session name must not be empty".into());
+        }
+        let base = sanitize(trimmed.trim_end_matches(".jsonl"));
+        let dir = self.rt.state_dir.join("sessions");
+        let id_prefix = sanitize(agent.id.as_str());
+        let prefix = format!("{}-", id_prefix);
+        let stem = if base == id_prefix || base.starts_with(&prefix) { base } else { format!("{}-{}", id_prefix, base) };
+        let target = dir.join(format!("{}.jsonl", stem));
+        if target == path {
+            return Ok(target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+        if target.exists() {
+            return Err(format!("session {} already exists", target.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        fs::rename(&path, &target).map_err(|e| format!("cannot rename {}: {}", path.display(), e))?;
+        let current = if Path::new(&agent.session_file).is_absolute() {
+            PathBuf::from(&agent.session_file)
+        } else {
+            dir.join(&agent.session_file)
+        };
+        if current == path {
+            let mut state = self.rt.state.lock().unwrap();
+            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+                a.session_file = target.display().to_string();
+            }
+            save_state(&self.rt.state_dir, &state)?;
+        }
+        let name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("renamed session to {}", name))));
+        Ok(name)
     }
 }

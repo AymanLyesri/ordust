@@ -15,6 +15,19 @@ impl GuiState {
         self.state.ui.theme = self.theme_mode.as_str().to_string();
         self.state.ui.font_size = Some(self.font_size);
         self.state.ui.sidebar_width = Some(self.sidebar_width);
+        let mut collapsed: Vec<String> = self.collapsed.iter().cloned().collect();
+        collapsed.sort();
+        self.state.ui.collapsed = collapsed;
+        self.state.ui.selected_agent = self.selected_agent().map(|a| a.id.clone());
+        self.state.ui.sidebar_scroll = self.sidebar_scroll;
+    }
+
+    pub fn set_sidebar_scroll(&mut self, value: f32) {
+        let value = if value.is_finite() { value.max(0.0) } else { 0.0 };
+        if (self.sidebar_scroll - value).abs() > 0.01 {
+            self.sidebar_scroll = value;
+            self.state.ui.sidebar_scroll = value;
+        }
     }
 
     pub fn toggle_theme(&mut self) -> ThemeMode {
