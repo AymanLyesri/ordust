@@ -168,6 +168,11 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         return "error: prompt must not be empty".into();
     }
     let name = args["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("child").to_string();
+    let explicit_role = args["role"].as_str().or_else(|| args["profile"].as_str());
+    let profile = match crate::profiles::resolve_child_profile(&ctx.profile, &ctx.cwd, explicit_role, &name) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
     let child_cwd = match args["dir"].as_str() {
         Some(d) if !d.trim().is_empty() => resolve_path(d, &ctx.cwd),
         _ => ctx.cwd.clone(),
@@ -184,7 +189,8 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         if let Err(e) = fs::create_dir_all(&child_cwd) {
             return format!("error: {}", e);
         }
-        let child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
+        let mut child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
+        child.profile = profile.clone();
         state.agents.push(child.clone());
         if let Err(e) = save_state(&rt.state_dir, &state) {
             return format!("error: saving state: {}", e);
@@ -192,7 +198,7 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         child
     };
     let child_ctx = AgentCtx {
-        id: child.id, name: child.name, workspace: child.workspace, cwd: child_cwd, depth: ctx.depth + 1,
+        id: child.id, name: child.name, profile, workspace: child.workspace, cwd: child_cwd, depth: ctx.depth + 1,
     };
     let child_name = child_ctx.name.clone();
     let rt2 = Arc::clone(rt);

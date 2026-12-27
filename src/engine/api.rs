@@ -167,6 +167,22 @@ impl Engine {
         Ok(effective)
     }
 
+    pub fn set_profile(&self, agent_id: &str, profile: &str) -> Result<(), String> {
+        let name = profile.trim().to_ascii_lowercase();
+        if !crate::profiles::is_known_profile(&name) {
+            return Err(format!("error: unknown profile {}", profile.trim()));
+        }
+        {
+            let mut state = self.rt.state.lock().unwrap();
+            let agent = state.agents.iter_mut().find(|a| a.id == agent_id)
+                .ok_or_else(|| format!("unknown agent {}", agent_id))?;
+            agent.profile = name.clone();
+            save_state(&self.rt.state_dir, &state)?;
+        }
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("profile: {}", name))));
+        Ok(())
+    }
+
     pub fn spawn_child(&self, parent_id: &str, name: &str, prompt: Option<&str>) -> Result<crate::Agent, String> {
         let name = name.trim();
         if name.is_empty() {
@@ -190,7 +206,9 @@ impl Engine {
             if depth >= crate::MAX_DEPTH {
                 return Err(format!("error: max depth ({}) exceeded", crate::MAX_DEPTH));
             }
+            let profile = crate::profiles::resolve_child_profile(&parent.profile, Path::new(&parent.cwd), None, name)?;
             let mut child = crate::state::new_agent(&mut state, Some(parent.id.clone()), name, &parent.workspace, Path::new(&parent.cwd), &self.rt.state_dir);
+            child.profile = profile;
             if prompt.is_none() {
                 child.status = "idle".into();
             }

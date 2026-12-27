@@ -207,7 +207,7 @@ fn streamed_text_answer() {
     assert_eq!(req["stream"], true);
     assert_eq!(req["messages"][0]["role"], "system");
     let sys = req["messages"][0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Ordo skill\n"), "{}", &sys[..sys.len().min(120)]);
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
     let tools = req["tools"].as_array().unwrap();
@@ -297,7 +297,7 @@ fn context_cap_drops_oldest_turns() {
     assert_eq!(first[0]["role"], "system");
     assert_eq!(last[0]["role"], "system");
     let sys = last[0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Ordo skill\n"), "{}", &sys[..sys.len().min(120)]);
     let _ = fs::remove_dir_all(&dir);
     let last_json = reqs[6].to_string();
     assert!(last_json.contains("MARKER5"), "newest turn missing from last request");

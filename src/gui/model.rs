@@ -67,6 +67,7 @@ pub enum Action {
     Approve { agent_id: String, allow: bool },
     SetWorkspacePrompt { workspace_id: String, prompt: String },
     SetModel { agent_id: String, model: Option<String> },
+    SetProfile { agent_id: String, profile: String },
     Compact { agent_id: String },
     Copy,
     NewSession { agent_id: String },
@@ -92,7 +93,6 @@ pub enum Action {
     SaveUi,
     CopyText(String),
 }
-
 pub struct GuiState {
     pub state: State,
     pub transcripts: HashMap<String, Vec<TranscriptLine>>,

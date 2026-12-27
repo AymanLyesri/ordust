@@ -191,7 +191,7 @@ impl Render for GuiView {
                             .font_family(mono)
                             .text_xs()
                             .text_color(c.muted)
-                            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().truncate().child(status_left))
+                            .child(div().flex_shrink_0().overflow_hidden().truncate().child(status_left))
                             .when(!self.model.status_line.is_empty(), |s| s.child(
                                 div().flex_shrink_0().overflow_hidden().truncate()
                                     .text_color(if self.model.status_line == "copied" { c.done } else { c.accent })

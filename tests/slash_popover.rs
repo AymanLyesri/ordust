@@ -30,7 +30,7 @@ fn agent(id: &str, name: &str, status: &str) -> Agent {
         model: None,
         last_tok_s: 0.0,
         cached_tokens: 0,
-        reported_cost: 0.0,
+        reported_cost: 0.0, profile: "angel".into(),
     }
 }
 

@@ -131,12 +131,13 @@ fn sort_key(a: &Agent, index: usize) -> (usize, usize, String, u64, usize) {
         .map(|(p, _)| match p.to_ascii_lowercase().as_str() {
             "foreman" => 0,
             "planner" => 1,
-            "worker" => 2,
-            "reviewer" => 3,
-            "scout" => 4,
-            _ => 5,
+            "researcher" => 2,
+            "worker" => 3,
+            "reviewer" => 4,
+            "scout" => 5,
+            _ => 6,
         })
-        .unwrap_or(5);
+        .unwrap_or(6);
     (status_rank, role_rank, a.name.to_lowercase(), a.created, index)
 }
 

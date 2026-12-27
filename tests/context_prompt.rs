@@ -35,7 +35,7 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let base = sb.root.join("base.txt");
     fs::write(&base, "BASE_SYSTEM").unwrap();
     let role = format!("ROLE_HEAD{}ROLE_TAIL", "r".repeat(20_000));
-    fs::write(cwd.join(".ordust/agents/worker.md"), &role).unwrap();
+    fs::write(cwd.join(".ordust/agents/angel.md"), &role).unwrap();
     let agents_md = format!("AGENTS_HEAD{}AGENTS_TAIL", "a".repeat(20_000));
     fs::write(cwd.join("AGENTS.md"), &agents_md).unwrap();
     fs::write(sb.state.join("state.json"), serde_json::to_string(&State {
@@ -74,19 +74,24 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let reqs = server.stream_requests();
     let sys = reqs[0]["messages"][0]["content"].as_str().unwrap().to_string();
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {} in:\n{}", s, &sys[..sys.len().min(400)]));
-    assert!(pos("BASE_SYSTEM") < pos("## Role profile: worker"));
-    assert!(pos("## Role profile: worker") < pos("## Workspace system prompt"));
+    assert!(pos("BASE_SYSTEM") < pos("## Ordo skill"));
+    assert!(pos("## Ordo skill") < pos("## Ordo agents"));
+    assert!(pos("## Ordo agents") < pos("## Role profile: angel"));
+    assert!(pos("## Role profile: angel") < pos("## Workspace system prompt"));
     assert!(pos("## Workspace system prompt") < pos("## Project AGENTS.md"));
     assert!(sys.contains("ROLE_HEAD") && !sys.contains("ROLE_TAIL"));
     assert!(sys.contains("AGENTS_HEAD") && !sys.contains("AGENTS_TAIL"));
-    let role_section = sys.split("## Role profile: worker").nth(1).unwrap().split("## Workspace system prompt").next().unwrap();
+    let role_section = sys.split("## Role profile: angel").nth(1).unwrap().split("## Workspace system prompt").next().unwrap();
     let agents_section = sys.split("## Project AGENTS.md").nth(1).unwrap();
     assert!(role_section.trim().len() <= 16 * 1024, "role cap exceeded: {}", role_section.len());
     assert!(agents_section.trim().len() <= 16 * 1024, "agents cap exceeded: {}", agents_section.len());
 
-    fs::remove_file(cwd.join(".ordust/agents/worker.md")).unwrap();
+    fs::remove_file(cwd.join(".ordust/agents/angel.md")).unwrap();
     fs::remove_file(cwd.join("AGENTS.md")).unwrap();
-    fs::write(home.join(".config/ordust/agents/worker.md"), "HOME_ROLE_PROFILE").unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "ORDO_HOME_SKILL").unwrap();
+    fs::write(home.join(".agents/skills/ordo-orchestration/AGENTS.md"), "ORDO_HOME_AGENTS").unwrap();
+    fs::write(home.join(".config/ordust/agents/angel.md"), "---\ndescription: Home\nskills: ponytail\n---\nHOME_ROLE_PROFILE").unwrap();
     let server2 = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let status2 = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
         .arg("run")
@@ -110,6 +115,9 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let reqs2 = server2.stream_requests();
     let sys2 = reqs2[0]["messages"][0]["content"].as_str().unwrap();
     assert!(sys2.contains("HOME_ROLE_PROFILE"));
+    assert!(sys2.contains("ORDO_HOME_SKILL"));
+    assert!(sys2.contains("ORDO_HOME_AGENTS"));
+    assert!(sys2.contains("## Skill: ponytail"));
     assert!(sys2.contains("WORKSPACE_SYSTEM"));
     assert!(!sys2.contains("## Project AGENTS.md"));
 }
@@ -193,7 +201,7 @@ fn token_ratio_calibrates_clamps_and_applies() {
 
     let sb = sandbox("ratio-calibration");
     let server = FakeServer::start(vec![Reply::sse(&[
-        usage_frame(200, 5),
+        usage_frame(40_000, 5),
         text_frame("ok", Some("stop")),
     ])]);
     let rt = runtime(&server.url, fixture(&sb.root, &sb.state), &sb.state, 60_000);

@@ -40,7 +40,7 @@ fn state() -> ordust::State {
             completion_tokens: 500_000,
             pending_question: None,
             pending_approval: None,
-            token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
+            token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(),
         }],
         workspaces: vec![ordust::Workspace {
             id: "w1".into(),

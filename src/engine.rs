@@ -69,7 +69,7 @@ fn run_root_inner(
         cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
     });
     let ctx = AgentCtx {
-        id: agent.id.clone(), name: agent.name, workspace: agent.workspace, cwd, depth: 0,
+        id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth: 0,
     };
     run_agent(&runtime, &ctx, brief, sink).map(|text| (text, agent.id))
 }
@@ -161,8 +161,8 @@ pub fn run_agent_turn(rt: &Arc<Runtime>, agent: &Agent, brief: &str, sink: &mut 
         agent_depth(&state, agent)
     };
     let ctx = AgentCtx {
-        id: agent.id.clone(), name: agent.name.clone(), workspace: agent.workspace.clone(),
-        cwd: PathBuf::from(&agent.cwd), depth,
+        id: agent.id.clone(), name: agent.name.clone(), profile: agent.profile.clone(),
+        workspace: agent.workspace.clone(), cwd: PathBuf::from(&agent.cwd), depth,
     };
     run_agent(rt, &ctx, brief, sink)
 }

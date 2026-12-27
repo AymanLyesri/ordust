@@ -2,6 +2,7 @@ pub mod config;
 pub mod engine;
 pub mod gui;
 pub mod pricing;
+pub mod profiles;
 pub mod state;
 pub mod tools;
 pub mod types;

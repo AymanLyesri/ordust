@@ -39,7 +39,7 @@ fn compaction_summarizes_without_orphans_and_persists_snapshot() {
     let last = stream_reqs.last().unwrap()["messages"].as_array().unwrap();
     assert_eq!(last[0]["role"], "system");
     let sys = last[0]["content"].as_str().unwrap();
-    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Project AGENTS.md\n"), "{}", &sys[..sys.len().min(120)]);
+    assert!(sys.starts_with("SYSTEM_MARKER\n\n## Ordo skill\n"), "{}", &sys[..sys.len().min(120)]);
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("SUMMARY_MARKER")), "{:?}", last);
     assert!(!last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER0")), "oldest turn not compacted");
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER5")), "newest turn missing");

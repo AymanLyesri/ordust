@@ -179,6 +179,18 @@ impl super::GuiView {
                 self.model.status_line = status;
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
             }
+            Action::SetProfile { agent_id, profile } => {
+                match self.engine.set_profile(&agent_id, &profile) {
+                    Ok(()) => {
+                        self.model.status_line = format!("profile: {}", profile);
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                    }
+                    Err(e) => {
+                        self.model.apply_event(&agent_id, &EngineEvent::Notice(e.clone()));
+                        self.model.status_line = e;
+                    }
+                }
+            }
             Action::Compact { agent_id } => {
                 let status = match self.engine.compact(&agent_id) {
                     Ok(true) => "compacted history".into(),

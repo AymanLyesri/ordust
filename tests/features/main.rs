@@ -19,3 +19,5 @@ mod verify_land;
 mod workspace_management;
 #[path = "../ws_session_polish.rs"]
 mod ws_session_polish;
+#[path = "../ordo_profiles.rs"]
+mod ordo_profiles;
