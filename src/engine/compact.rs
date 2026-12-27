@@ -1,0 +1,100 @@
+use crate::tools::truncate;
+use crate::types::{Config, Message, Usage};
+use super::http;
+
+pub(crate) const SUMMARY_PREFIX: &str = "[Conversation summary]\n";
+
+pub(crate) fn message_tokens(m: &Message) -> usize {
+    let mut chars = m.content.as_deref().unwrap_or("").len()
+        + m.tool_call_id.as_deref().unwrap_or("").len()
+        + m.name.as_deref().unwrap_or("").len();
+    if let Some(calls) = &m.tool_calls {
+        for c in calls {
+            chars += c.id.len() + c.function.name.len() + c.function.arguments.len();
+        }
+    }
+    (chars + 3) / 4 + 1
+}
+
+pub(crate) fn is_summary(m: &Message) -> bool {
+    m.role == "user" && m.content.as_deref().is_some_and(|c| c.starts_with(SUMMARY_PREFIX))
+}
+
+fn group_history(history: &[Message]) -> (Vec<Message>, usize, Vec<Vec<Message>>) {
+    let system: Vec<Message> = history.iter().take_while(|m| m.role == "system").cloned().collect();
+    let mut i = system.len();
+    let mut prior_summary = None;
+    if i < history.len() && is_summary(&history[i]) {
+        prior_summary = Some(i);
+        i += 1;
+    }
+    let mut groups: Vec<Vec<Message>> = Vec::new();
+    while i < history.len() {
+        let mut group = vec![history[i].clone()];
+        if history[i].tool_calls.as_ref().is_some_and(|c| !c.is_empty()) {
+            i += 1;
+            while i < history.len() && history[i].role == "tool" {
+                group.push(history[i].clone());
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+        groups.push(group);
+    }
+    (system, prior_summary.unwrap_or(usize::MAX), groups)
+}
+
+fn deterministic_summary(oldest: &[Message], prior: Option<&str>) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    if let Some(prior) = prior {
+        notes.push(prior.trim_start_matches(SUMMARY_PREFIX).to_string());
+    }
+    for m in oldest {
+        if let Some(content) = m.content.as_deref() {
+            if !content.trim().is_empty() {
+                notes.push(format!("{}: {}", m.role, content));
+            }
+        }
+        if let Some(calls) = &m.tool_calls {
+            for c in calls {
+                notes.push(format!("called {} {}", c.function.name, c.function.arguments));
+            }
+        }
+    }
+    truncate(&notes.join(" | "), 1500)
+}
+
+pub(crate) fn compact_history(config: &Config, history: &[Message]) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+    let (system, prior_idx, groups) = group_history(history);
+    let sys_tokens: usize = system.iter().map(message_tokens).sum();
+    let prior = if prior_idx < history.len() {
+        history[prior_idx].content.as_deref()
+    } else {
+        None
+    };
+    let prior_tokens = prior.map(|_| message_tokens(&Message::new("user", Some(prior.unwrap_or("").to_string())))).unwrap_or(0);
+    let group_tokens: Vec<usize> = groups.iter().map(|g| g.iter().map(message_tokens).sum()).collect();
+    let total = sys_tokens + prior_tokens + group_tokens.iter().sum::<usize>();
+    if total <= config.context_cap || groups.len() <= 1 {
+        return Ok((history.to_vec(), None, false));
+    }
+    let reserve = 128usize.min(config.context_cap / 4);
+    let mut split = groups.len() - 1;
+    for candidate in 1..groups.len() {
+        let recent: usize = group_tokens[candidate..].iter().sum();
+        if sys_tokens + recent + reserve <= config.context_cap {
+            split = candidate;
+            break;
+        }
+    }
+    let oldest: Vec<Message> = groups[..split].iter().flatten().cloned().collect();
+    let (summary_text, usage) = match http::summary(config, &oldest, prior) {
+        Ok(v) => v,
+        Err(_) => (deterministic_summary(&oldest, prior), None),
+    };
+    let mut result = system;
+    result.push(Message::new("user", Some(format!("{}{}", SUMMARY_PREFIX, summary_text))));
+    result.extend(groups[split..].iter().flatten().cloned());
+    Ok((result, usage, true))
+}

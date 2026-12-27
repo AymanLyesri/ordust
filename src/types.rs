@@ -13,6 +13,9 @@ pub struct Config {
     pub system_prompt: String,
     pub context_cap: usize,
     pub max_turns: usize,
+    pub max_retries: usize,
+    pub retry_base_ms: u64,
+    pub request_timeout_s: u64,
     pub headers: HashMap<String, String>,
 }
 
@@ -59,6 +62,10 @@ pub struct Agent {
     pub status: String,
     pub session_file: String,
     pub created: u64,
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub completion_tokens: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -147,7 +154,13 @@ pub(crate) struct AgentCtx {
     pub(crate) depth: usize,
 }
 
+pub(crate) struct Usage {
+    pub(crate) prompt_tokens: Option<u64>,
+    pub(crate) completion_tokens: Option<u64>,
+}
+
 pub(crate) struct StreamResult {
     pub(crate) text: String,
     pub(crate) tool_calls: Vec<ToolCall>,
+    pub(crate) usage: Option<Usage>,
 }

@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -55,6 +56,7 @@ struct FakeServer {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
     headers: Arc<Mutex<Vec<HashMap<String, String>>>>,
+    stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -67,14 +69,17 @@ impl FakeServer {
         let headers = Arc::new(Mutex::new(Vec::new()));
         let reqs = requests.clone();
         let hdrs = headers.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = stop.clone();
         let handle = thread::spawn(move || {
-            for resp in responses {
+            let mut iter = responses.into_iter();
+            loop {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 let mut stream = loop {
                     match listener.accept() {
                         Ok((s, _)) => break s,
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            if Instant::now() > deadline {
+                            if stop_thread.load(Ordering::Relaxed) || Instant::now() > deadline {
                                 return;
                             }
                             thread::sleep(Duration::from_millis(10));
@@ -104,14 +109,26 @@ impl FakeServer {
                 hdrs.lock().unwrap().push(seen);
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
-                if let Ok(v) = serde_json::from_slice::<Value>(&body) {
-                    reqs.lock().unwrap().push(v);
-                }
+                let parsed = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+                let is_summary = parsed["stream"] == false;
+                reqs.lock().unwrap().push(parsed);
+                let resp = if is_summary {
+                    let s = "{\"choices\":[{\"message\":{\"content\":\"SUMMARY\"}}]}";
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", s.len(), s)
+                } else {
+                    match iter.next() {
+                        Some(r) => r,
+                        None => {
+                            stop_thread.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                };
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
             }
         });
-        Self { url, requests, headers, handle: Some(handle) }
+        Self { url, requests, headers, stop, handle: Some(handle) }
     }
 
     fn requests(&self) -> Vec<Value> {
@@ -125,6 +142,7 @@ impl FakeServer {
 
 impl Drop for FakeServer {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -137,8 +155,10 @@ struct Output {
     stderr: String,
 }
 
+static CLI_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn run_cli(url: &str, args: &[&str], stdin_data: &str) -> Output {
-    let state = scratch_dir("loop-state");
+    let state = scratch_dir(&format!("loop-state-{}", CLI_SEQ.fetch_add(1, Ordering::Relaxed)));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("run")
         .env_remove("ORDUST_CONFIG")
@@ -189,7 +209,7 @@ fn streamed_text_answer() {
     assert_eq!(req["messages"][0]["content"], "SYSTEM_MARKER");
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(req["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(req["tools"].as_array().unwrap().len(), 7);
     let hdrs = server.headers();
     assert_eq!(hdrs.len(), 1);
     assert_eq!(hdrs[0].get("authorization").map(String::as_str), Some("Bearer test-key"));
@@ -265,8 +285,10 @@ fn context_cap_drops_oldest_turns() {
     let out = run_cli(&server.url, &["--context-cap", "60", "--system-prompt-file", sp.to_str().unwrap()], "go\n");
     assert!(out.ok, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, "finished");
-    let reqs = server.requests();
+    let all = server.requests();
+    let reqs: Vec<Value> = all.iter().filter(|r| r["stream"] == true).cloned().collect();
     assert_eq!(reqs.len(), 7);
+    assert!(all.iter().any(|r| r["stream"] == false), "expected a summary call");
     let first = reqs[0]["messages"].as_array().unwrap();
     let last = reqs[6]["messages"].as_array().unwrap();
     assert_eq!(first[0]["role"], "system");
@@ -275,20 +297,23 @@ fn context_cap_drops_oldest_turns() {
     let _ = fs::remove_dir_all(&dir);
     let last_json = reqs[6].to_string();
     assert!(last_json.contains("MARKER5"), "newest turn missing from last request");
-    assert!(!last_json.contains("MARKER0") && !last_json.contains("MARKER1"), "oldest turns not dropped");
+    assert!(!last_json.contains("MARKER0") && !last_json.contains("MARKER1"), "oldest turns not compacted");
+    assert!(last_json.contains("SUMMARY"), "expected summary message");
     assert!(last.len() <= first.len() + 2, "context grew unbounded: first={} last={}", first.len(), last.len());
-    for req in &reqs {
+    for req in &all {
         assert_no_orphans(req["messages"].as_array().unwrap());
     }
 }
 
 #[test]
 fn error_http_500() {
-    let server = FakeServer::start(vec![raw_response("500 Internal Server Error", "server exploded")]);
-    let out = run_cli(&server.url, &[], "hello\n");
+    let replies = vec![raw_response("500 Internal Server Error", "server exploded"); 4];
+    let server = FakeServer::start(replies);
+    let out = run_cli(&server.url, &["--retry-base-ms", "10"], "hello\n");
     assert!(!out.ok, "expected nonzero exit");
     assert!(out.stderr.contains("500"), "stderr: {}", out.stderr);
     assert!(out.stderr.contains("server exploded"), "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("retries"), "stderr: {}", out.stderr);
 }
 
 #[test]

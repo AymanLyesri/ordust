@@ -1,3 +1,5 @@
+mod search;
+
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -21,6 +23,9 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
         Ok(v) => v,
         Err(e) => return format!("error: invalid tool arguments: {}", e),
     };
+    if !args.is_object() {
+        return "error: tool arguments must be a JSON object".into();
+    }
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
@@ -72,6 +77,8 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
                 Err(e) => format!("error: {}", e),
             }
         }
+        "grep" => search::tool_grep(&args, &ctx.cwd),
+        "glob" => search::tool_glob(&args, &ctx.cwd),
         "spawn_agent" => tool_spawn_agent(&args, rt, ctx),
         _ => format!("error: unknown tool {}", name),
     }

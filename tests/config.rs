@@ -236,6 +236,63 @@ fn stale_working_status_reconciled_and_tree_readonly() {
 }
 
 #[test]
+fn retry_and_timeout_config_keys_precedence_and_validation() {
+    let sb = sandbox("retry-config");
+    let cfg = sb.0.join("config.json");
+    fs::write(&cfg, serde_json::json!({
+        "api_key": "k", "model": "m",
+        "max_retries": 5, "retry_base_ms": 300, "request_timeout_s": 45
+    }).to_string()).unwrap();
+    let env = env_map(&[
+        ("ORDUST_CONFIG", cfg.display().to_string().as_str()),
+        ("HOME", sb.0.display().to_string().as_str()),
+    ]);
+    let r = resolve(CliOverrides::default(), &env).unwrap();
+    assert_eq!(r.config.max_retries, 5);
+    assert_eq!(r.config.retry_base_ms, 300);
+    assert_eq!(r.config.request_timeout_s, 45);
+    assert!(USAGE.contains("max_retries") && USAGE.contains("retry_base_ms") && USAGE.contains("request_timeout_s"));
+
+    let mut env2 = env.clone();
+    env2.insert("ORDUST_MAX_RETRIES".into(), "7".into());
+    env2.insert("ORDUST_RETRY_BASE_MS".into(), "75".into());
+    env2.insert("ORDUST_REQUEST_TIMEOUT_S".into(), "90".into());
+    let r = resolve(CliOverrides::default(), &env2).unwrap();
+    assert_eq!(r.config.max_retries, 7);
+    assert_eq!(r.config.retry_base_ms, 75);
+    assert_eq!(r.config.request_timeout_s, 90);
+
+    let (overrides, _) = parse_args([
+        "--max-retries", "2", "--retry-base-ms", "40", "--request-timeout-s", "15"
+    ].into_iter().map(str::to_string), false).unwrap();
+    let r = resolve(overrides, &env2).unwrap();
+    assert_eq!(r.config.max_retries, 2);
+    assert_eq!(r.config.retry_base_ms, 40);
+    assert_eq!(r.config.request_timeout_s, 15);
+
+    let defaults = env_map(&[
+        ("HOME", sb.0.display().to_string().as_str()),
+        ("OPENAI_API_KEY", "k"),
+        ("ORDUST_MODEL", "m"),
+    ]);
+    let r = resolve(CliOverrides::default(), &defaults).unwrap();
+    assert_eq!(r.config.max_retries, 3);
+    assert_eq!(r.config.retry_base_ms, 250);
+    assert_eq!(r.config.request_timeout_s, 120);
+
+    for key in ["max_retries", "retry_base_ms", "request_timeout_s"] {
+        fs::write(&cfg, serde_json::json!({"api_key": "k", "model": "m", key: 0}).to_string()).unwrap();
+        let err = resolve(CliOverrides::default(), &env).unwrap_err();
+        assert!(err.contains(key) && err.contains(&cfg.display().to_string()), "{}: {}", key, err);
+    }
+    let mut bad_cli = env.clone();
+    bad_cli.insert("ORDUST_RETRY_BASE_MS".into(), "0".into());
+    let err = resolve(CliOverrides::default(), &bad_cli).unwrap_err();
+    assert!(err.contains("ORDUST_RETRY_BASE_MS") && err.contains("positive integer"), "{}", err);
+    assert!(!bin().args(["gui", "--max-retries", "0"]).env("OPENAI_API_KEY", "k").output().unwrap().status.success());
+}
+
+#[test]
 fn config_headers_parsed_and_validated() {
     let sb = sandbox("config-headers");
     let cfg = sb.0.join("config.json");

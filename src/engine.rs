@@ -1,16 +1,19 @@
-use serde_json::{json, Value};
+mod compact;
+mod http;
+
+use compact::{compact_history, message_tokens};
+use http::request;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 use crate::default_state_dir;
 use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_status};
 use crate::tools::execute_tool;
-use crate::types::{Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, FunctionCall, IoEventSink, Message, Runtime, State, StreamResult, ToolCall};
-use crate::{MAX_DEPTH};
+use crate::types::{Agent, AgentCtx, ChannelEventSink, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, Usage};
+use crate::MAX_DEPTH;
 
 pub fn run_loop<W: Write, E: Write>(
     config: &Config,
@@ -188,8 +191,16 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
     history.push(Message::new("user", Some(brief.to_string())));
 
     for _ in 0..config.max_turns {
-        let messages = trim_history(&history, config.context_cap);
+        let (messages, comp_usage, compacted) = compact_history(config, &history)?;
+        if compacted {
+            history = messages.clone();
+            append_session(rt, &ctx.id, &history);
+            if let Some(u) = comp_usage {
+                record_usage(rt, &ctx.id, &[], "", Some(u));
+            }
+        }
         let response = request(config, &messages, sink)?;
+        record_usage(rt, &ctx.id, &messages, &response.text, response.usage);
         if response.tool_calls.is_empty() {
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
@@ -206,7 +217,9 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
         });
         for call in &response.tool_calls {
             sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
-            let result = execute_tool(&call.function.name, &call.function.arguments, rt, ctx);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute_tool(&call.function.name, &call.function.arguments, rt, ctx)
+            })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name));
             sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
             history.push(Message {
                 tool_call_id: Some(call.id.clone()),
@@ -219,172 +232,16 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
     Err(format!("max turns exceeded ({})", config.max_turns))
 }
 
-fn message_tokens(m: &Message) -> usize {
-    let mut chars = m.content.as_deref().unwrap_or("").len()
-        + m.tool_call_id.as_deref().unwrap_or("").len()
-        + m.name.as_deref().unwrap_or("").len();
-    if let Some(calls) = &m.tool_calls {
-        for c in calls {
-            chars += c.id.len() + c.function.name.len() + c.function.arguments.len();
-        }
+fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &str, usage: Option<Usage>) {
+    let prompt = usage.as_ref().and_then(|u| u.prompt_tokens)
+        .unwrap_or_else(|| messages.iter().map(message_tokens).sum::<usize>() as u64);
+    let completion = usage.as_ref().and_then(|u| u.completion_tokens)
+        .unwrap_or_else(|| message_tokens(&Message::new("assistant", Some(text.to_string()))) as u64);
+    let mut state = rt.state.lock().unwrap();
+    if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+        a.prompt_tokens = a.prompt_tokens.saturating_add(prompt);
+        a.completion_tokens = a.completion_tokens.saturating_add(completion);
     }
-    (chars + 3) / 4 + 1
+    let _ = save_state(&rt.state_dir, &state);
 }
 
-fn trim_history(history: &[Message], cap: usize) -> Vec<Message> {
-    let system: Vec<Message> = history.iter().take_while(|m| m.role == "system").cloned().collect();
-    let mut groups: Vec<Vec<Message>> = Vec::new();
-    let mut i = system.len();
-    while i < history.len() {
-        let mut group = vec![history[i].clone()];
-        if history[i].tool_calls.as_ref().is_some_and(|c| !c.is_empty()) {
-            i += 1;
-            while i < history.len() && history[i].role == "tool" {
-                group.push(history[i].clone());
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-        groups.push(group);
-    }
-    let total = |groups: &[Vec<Message>]| -> usize {
-        system.iter().chain(groups.iter().flatten()).map(message_tokens).sum()
-    };
-    while total(&groups) > cap && groups.len() > 1 {
-        groups.remove(0);
-    }
-    system.into_iter().chain(groups.into_iter().flatten()).collect()
-}
-
-fn tool_schemas() -> Value {
-    json!([
-        {"type": "function", "function": {
-            "name": "bash", "description": "Run a shell command in the current directory.",
-            "parameters": {"type": "object", "properties": {
-                "command": {"type": "string"}, "timeout_s": {"type": "number"}
-            }, "required": ["command"]}
-        }},
-        {"type": "function", "function": {
-            "name": "read", "description": "Read a file, optionally starting at line offset (1-based) and taking limit lines.",
-            "parameters": {"type": "object", "properties": {
-                "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
-            }, "required": ["path"]}
-        }},
-        {"type": "function", "function": {
-            "name": "write", "description": "Write content to a file, creating parent directories.",
-            "parameters": {"type": "object", "properties": {
-                "path": {"type": "string"}, "content": {"type": "string"}
-            }, "required": ["path", "content"]}
-        }},
-        {"type": "function", "function": {
-            "name": "edit", "description": "Replace exact old text with new text in a file; old must occur exactly once.",
-            "parameters": {"type": "object", "properties": {
-                "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
-            }, "required": ["path", "old", "new"]}
-        }},
-        {"type": "function", "function": {
-            "name": "spawn_agent", "description": "Spawn a child agent that runs its own loop and returns its final answer.",
-            "parameters": {"type": "object", "properties": {
-                "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"}
-            }, "required": ["prompt"]}
-        }}
-    ])
-}
-
-fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink) -> Result<StreamResult, String> {
-    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
-    let body = json!({
-        "model": config.model,
-        "stream": true,
-        "messages": messages,
-        "tools": tool_schemas()
-    });
-    let mut req = ureq::post(&url)
-        .set("Authorization", &format!("Bearer {}", config.api_key))
-        .set("Content-Type", "application/json")
-        .set("Accept", "text/event-stream");
-    for (k, v) in &config.headers {
-        req = req.set(k.as_str(), v.as_str());
-    }
-    let response = req
-        .timeout(Duration::from_secs(600))
-        .send_string(&serde_json::to_string(&body).map_err(|e| format!("serialize request: {}", e))?)
-        .map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let mut s = String::new();
-                let _ = r.into_reader().take(4096).read_to_string(&mut s);
-                format!("HTTP {}: {}", code, s.trim())
-            }
-            ureq::Error::Transport(t) => format!("request failed: {}", t),
-        })?;
-    parse_sse(response.into_reader(), sink)
-}
-
-fn parse_sse<R: Read>(reader: R, sink: &mut dyn EventSink) -> Result<StreamResult, String> {
-    let mut reader = BufReader::new(reader);
-    let mut line = String::new();
-    let mut text = String::new();
-    let mut calls: Vec<Option<ToolCall>> = Vec::new();
-    let mut saw_done = false;
-    let mut finish: Option<String> = None;
-
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) => return Err(format!("stream read failed: {}", e)),
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        let Some(data) = trimmed.strip_prefix("data:") else { continue };
-        let data = data.trim_start();
-        if data == "[DONE]" {
-            saw_done = true;
-            break;
-        }
-        let value: Value = serde_json::from_str(data).map_err(|e| format!("invalid SSE JSON: {}", e))?;
-        let Some(choice) = value["choices"].as_array().and_then(|a| a.first()) else { continue };
-        if let Some(fr) = choice["finish_reason"].as_str() {
-            finish = Some(fr.to_string());
-        }
-        let delta = &choice["delta"];
-        if let Some(chunk) = delta["content"].as_str() {
-            text.push_str(chunk);
-            sink.emit(EngineEvent::TextDelta(chunk.to_string()));
-        }
-        if let Some(tcs) = delta["tool_calls"].as_array() {
-            for tc in tcs {
-                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-                while calls.len() <= idx {
-                    calls.push(None);
-                }
-                let slot = calls[idx].get_or_insert_with(|| ToolCall {
-                    id: String::new(),
-                    kind: "function".into(),
-                    function: FunctionCall { name: String::new(), arguments: String::new() },
-                });
-                if let Some(id) = tc["id"].as_str() {
-                    if !id.is_empty() {
-                        slot.id = id.to_string();
-                    }
-                }
-                if let Some(name) = tc["function"]["name"].as_str() {
-                    slot.function.name.push_str(name);
-                }
-                if let Some(args) = tc["function"]["arguments"].as_str() {
-                    slot.function.arguments.push_str(args);
-                }
-            }
-        }
-    }
-    if !saw_done {
-        return Err("truncated SSE: stream ended before [DONE]".into());
-    }
-    match finish.as_deref() {
-        Some("stop") | Some("tool_calls") => Ok(StreamResult { text, tool_calls: calls.into_iter().flatten().collect() }),
-        Some("length") => Err("truncated SSE: finish_reason=length".into()),
-        Some(other) => Err(format!("request stopped: finish_reason={}", other)),
-        None => Err("truncated SSE: missing finish_reason".into()),
-    }
-}

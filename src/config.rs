@@ -1,4 +1,4 @@
-use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_TURNS};
+use crate::{Config, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -7,9 +7,9 @@ use std::io;
 use std::path::PathBuf;
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] (default: GUI) | ordust gui [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust run [--name NAME] [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] | ordust tree [--state-dir DIR]\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, state_dir, headers)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR) > config file > default"
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [same flags] | ordust tree [--state-dir DIR]\n",
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -18,6 +18,9 @@ pub struct CliOverrides {
     pub system_prompt_file: Option<String>,
     pub context_cap: Option<usize>,
     pub max_turns: Option<usize>,
+    pub max_retries: Option<usize>,
+    pub retry_base_ms: Option<u64>,
+    pub request_timeout_s: Option<u64>,
     pub state_dir: Option<PathBuf>,
 }
 
@@ -35,6 +38,9 @@ struct ConfigFile {
     system_prompt_file: Option<String>,
     context_cap: Option<usize>,
     max_turns: Option<usize>,
+    max_retries: Option<usize>,
+    retry_base_ms: Option<u64>,
+    request_timeout_s: Option<u64>,
     state_dir: Option<String>,
     headers: Option<Value>,
 }
@@ -71,6 +77,9 @@ pub fn parse_args(
             "--system-prompt-file" => overrides.system_prompt_file = Some(take_value(inline, &mut args, &flag)?),
             "--context-cap" => overrides.context_cap = Some(parse_usize(inline, &mut args, &flag)?),
             "--max-turns" => overrides.max_turns = Some(parse_usize(inline, &mut args, &flag)?),
+            "--max-retries" => overrides.max_retries = Some(parse_usize(inline, &mut args, &flag)?),
+            "--retry-base-ms" => overrides.retry_base_ms = Some(parse_usize(inline, &mut args, &flag)? as u64),
+            "--request-timeout-s" => overrides.request_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
             _ => return Err(format!("unknown argument: {}\n{}", flag, USAGE)),
         }
     }
@@ -106,6 +115,33 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let env_val = |key: &str| env.get(key).and_then(|v| if v.trim().is_empty() { None } else { Some(v.clone()) });
     let context_cap = overrides.context_cap.or(positive(file.context_cap, "context_cap")?).unwrap_or(DEFAULT_CONTEXT_CAP);
     let max_turns = overrides.max_turns.or(positive(file.max_turns, "max_turns")?).unwrap_or(DEFAULT_MAX_TURNS);
+    let positive_u64 = |env_key: &str, file_key: &str, file_val: Option<u64>| -> Result<Option<u64>, String> {
+        let from_env = match env_val(env_key).as_deref() {
+            Some(s) => {
+                let n: u64 = s.parse().map_err(|_| format!("invalid \"{}\" in environment {}: expected a positive integer", file_key, env_key))?;
+                if n == 0 {
+                    return Err(format!("invalid \"{}\" in environment {}: expected a positive integer", file_key, env_key));
+                }
+                Some(n)
+            }
+            None => None,
+        };
+        match (from_env, file_val) {
+            (Some(n), _) => Ok(Some(n)),
+            (None, Some(0)) => Err(format!("invalid \"{}\" in config file {}: expected a positive integer", file_key, path)),
+            (None, other) => Ok(other),
+        }
+    };
+    let max_retries = overrides.max_retries
+        .map(|n| n as u64)
+        .or(positive_u64("ORDUST_MAX_RETRIES", "max_retries", file.max_retries.map(|n| n as u64))?)
+        .unwrap_or(DEFAULT_MAX_RETRIES as u64) as usize;
+    let retry_base_ms = overrides.retry_base_ms
+        .or(positive_u64("ORDUST_RETRY_BASE_MS", "retry_base_ms", file.retry_base_ms)?)
+        .unwrap_or(DEFAULT_RETRY_BASE_MS);
+    let request_timeout_s = overrides.request_timeout_s
+        .or(positive_u64("ORDUST_REQUEST_TIMEOUT_S", "request_timeout_s", file.request_timeout_s)?)
+        .unwrap_or(DEFAULT_REQUEST_TIMEOUT_S);
     let api_key = env_val("OPENAI_API_KEY").or_else(|| non_empty(file.api_key))
         .ok_or_else(|| format!("missing API key: set OPENAI_API_KEY or \"api_key\" in {}", path))?;
     let model = non_empty(overrides.model)
@@ -124,7 +160,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
         None => String::new(),
     };
     Ok(Resolved {
-        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, headers },
+        config: Config { base_url, api_key, model, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, headers },
         state_dir,
     })
 }

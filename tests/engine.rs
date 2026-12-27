@@ -147,6 +147,9 @@ fn config(url: &str) -> Config {
         system_prompt: String::new(),
         context_cap: DEFAULT_CONTEXT_CAP,
         max_turns: DEFAULT_MAX_TURNS,
+        max_retries: 3,
+        retry_base_ms: 10,
+        request_timeout_s: 30,
         headers: std::collections::HashMap::new(),
     }
 }
@@ -161,6 +164,8 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         status: status.into(),
         session_file: state.join("sessions").join(format!("{}.jsonl", id)).display().to_string(),
         created: 1,
+        prompt_tokens: 0,
+        completion_tokens: 0,
     }
 }
 

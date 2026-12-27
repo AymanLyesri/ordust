@@ -87,6 +87,8 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         status: "working".into(),
         session_file: state_dir.join("sessions").join(format!("{}.jsonl", id)).to_string_lossy().into_owned(),
         created: next_created(state),
+        prompt_tokens: 0,
+        completion_tokens: 0,
     }
 }
 

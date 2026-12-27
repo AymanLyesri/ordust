@@ -1,0 +1,214 @@
+use crate::types::{Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read};
+use std::thread;
+use std::time::Duration;
+
+pub(crate) fn tool_schemas() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "bash", "description": "Run a shell command in the current directory.",
+            "parameters": {"type": "object", "properties": {
+                "command": {"type": "string"}, "timeout_s": {"type": "number"}
+            }, "required": ["command"]}
+        }},
+        {"type": "function", "function": {
+            "name": "read", "description": "Read a file, optionally starting at line offset (1-based) and taking limit lines.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
+            }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
+            "name": "write", "description": "Write content to a file, creating parent directories.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "content": {"type": "string"}
+            }, "required": ["path", "content"]}
+        }},
+        {"type": "function", "function": {
+            "name": "edit", "description": "Replace exact old text with new text in a file; old must occur exactly once.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
+            }, "required": ["path", "old", "new"]}
+        }},
+        {"type": "function", "function": {
+            "name": "grep", "description": "Literal substring search across files; returns file:line: text.",
+            "parameters": {"type": "object", "properties": {
+                "pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}
+            }, "required": ["pattern"]}
+        }},
+        {"type": "function", "function": {
+            "name": "glob", "description": "Find files matching a * ? ** pattern under a directory.",
+            "parameters": {"type": "object", "properties": {
+                "pattern": {"type": "string"}, "path": {"type": "string"}
+            }, "required": ["pattern"]}
+        }},
+        {"type": "function", "function": {
+            "name": "spawn_agent", "description": "Spawn a child agent that runs its own loop and returns its final answer.",
+            "parameters": {"type": "object", "properties": {
+                "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"}
+            }, "required": ["prompt"]}
+        }}
+    ])
+}
+
+fn post_with_retries(config: &Config, body: &Value, accept: &str) -> Result<String, String> {
+    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+    let payload = serde_json::to_string(body).map_err(|e| format!("serialize request: {}", e))?;
+    let mut last_error = String::new();
+    for attempt in 0..=config.max_retries {
+        let mut req = ureq::post(&url)
+            .set("Authorization", &format!("Bearer {}", config.api_key))
+            .set("Content-Type", "application/json")
+            .set("Accept", accept);
+        for (k, v) in &config.headers {
+            req = req.set(k.as_str(), v.as_str());
+        }
+        let result = req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload);
+        match result {
+            Ok(response) => {
+                let mut text = String::new();
+                match response.into_reader().read_to_string(&mut text) {
+                    Ok(_) => return Ok(text),
+                    Err(e) => last_error = format!("request failed: {}", e),
+                }
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let mut detail = String::new();
+                let _ = r.into_reader().take(4096).read_to_string(&mut detail);
+                last_error = format!("HTTP {}: {}", code, detail.trim());
+                if code != 429 && !(500..600).contains(&code) {
+                    break;
+                }
+            }
+            Err(ureq::Error::Transport(t)) => last_error = format!("request failed: {}", t),
+        }
+        if attempt == config.max_retries {
+            break;
+        }
+        let wait = config.retry_base_ms.saturating_mul(1u64 << attempt.min(20));
+        thread::sleep(Duration::from_millis(wait));
+    }
+    Err(format!("{} (after {} retries)", last_error, config.max_retries))
+}
+
+fn parse_usage(value: &Value) -> Option<Usage> {
+    let usage = &value["usage"];
+    usage.is_object().then(|| Usage {
+        prompt_tokens: usage["prompt_tokens"].as_u64(),
+        completion_tokens: usage["completion_tokens"].as_u64(),
+    })
+}
+
+pub(crate) fn request(config: &Config, messages: &[Message], sink: &mut dyn EventSink) -> Result<StreamResult, String> {
+    let body = json!({
+        "model": config.model,
+        "stream": true,
+        "stream_options": {"include_usage": true},
+        "messages": messages,
+        "tools": tool_schemas()
+    });
+    let raw = post_with_retries(config, &body, "text/event-stream")?;
+    parse_sse(&raw, sink)
+}
+
+pub(crate) fn summary(
+    config: &Config,
+    oldest: &[Message],
+    prior: Option<&str>,
+) -> Result<(String, Option<Usage>), String> {
+    let mut messages = vec![json!({
+        "role": "system",
+        "content": "Summarize the earlier conversation into concise factual notes, preserving decisions, files and unfinished tasks."
+    })];
+    if !config.system_prompt.is_empty() {
+        messages.push(json!({"role": "system", "content": config.system_prompt}));
+    }
+    if let Some(prior) = prior {
+        messages.push(json!({"role": "user", "content": prior}));
+    }
+    for m in oldest {
+        messages.push(serde_json::to_value(m).map_err(|e| format!("serialize summary message: {}", e))?);
+    }
+    let body = json!({"model": config.model, "stream": false, "messages": messages});
+    let raw = post_with_retries(config, &body, "application/json")?;
+    let value: Value = serde_json::from_str(&raw).map_err(|e| format!("invalid summary JSON: {}", e))?;
+    let text = value["choices"][0]["message"]["content"].as_str()
+        .or_else(|| value["choices"][0]["text"].as_str())
+        .ok_or_else(|| "empty summary response".to_string())?;
+    if text.trim().is_empty() {
+        return Err("empty summary response".into());
+    }
+    Ok((text.to_string(), parse_usage(&value)))
+}
+
+fn parse_sse(raw: &str, sink: &mut dyn EventSink) -> Result<StreamResult, String> {
+    let mut reader = BufReader::new(raw.as_bytes());
+    let mut line = String::new();
+    let mut text = String::new();
+    let mut calls: Vec<Option<ToolCall>> = Vec::new();
+    let mut saw_done = false;
+    let mut finish: Option<String> = None;
+    let mut usage: Option<Usage> = None;
+
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => return Err(format!("stream read failed: {}", e)),
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let Some(data) = trimmed.strip_prefix("data:") else { continue };
+        let data = data.trim_start();
+        if data == "[DONE]" {
+            saw_done = true;
+            break;
+        }
+        let value: Value = serde_json::from_str(data).map_err(|e| format!("invalid SSE JSON: {}", e))?;
+        if let Some(u) = parse_usage(&value) {
+            usage = Some(u);
+        }
+        let Some(choice) = value["choices"].as_array().and_then(|a| a.first()) else { continue };
+        if let Some(fr) = choice["finish_reason"].as_str() {
+            finish = Some(fr.to_string());
+        }
+        let delta = &choice["delta"];
+        if let Some(chunk) = delta["content"].as_str() {
+            text.push_str(chunk);
+            sink.emit(EngineEvent::TextDelta(chunk.to_string()));
+        }
+        if let Some(tcs) = delta["tool_calls"].as_array() {
+            for tc in tcs {
+                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                while calls.len() <= idx {
+                    calls.push(None);
+                }
+                let slot = calls[idx].get_or_insert_with(|| ToolCall {
+                    id: String::new(),
+                    kind: "function".into(),
+                    function: FunctionCall { name: String::new(), arguments: String::new() },
+                });
+                if let Some(id) = tc["id"].as_str() {
+                    if !id.is_empty() {
+                        slot.id = id.to_string();
+                    }
+                }
+                if let Some(name) = tc["function"]["name"].as_str() {
+                    slot.function.name.push_str(name);
+                }
+                if let Some(args) = tc["function"]["arguments"].as_str() {
+                    slot.function.arguments.push_str(args);
+                }
+            }
+        }
+    }
+    if !saw_done {
+        return Err("truncated SSE: stream ended before [DONE]".into());
+    }
+    match finish.as_deref() {
+        Some("stop") | Some("tool_calls") => Ok(StreamResult { text, tool_calls: calls.into_iter().flatten().collect(), usage }),
+        Some("length") => Err("truncated SSE: finish_reason=length".into()),
+        Some(other) => Err(format!("request stopped: finish_reason={}", other)),
+        None => Err("truncated SSE: missing finish_reason".into()),
+    }
+}

@@ -26,6 +26,8 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         status: status.into(),
         session_file: format!("/tmp/ordust-scratch/sessions/{}.jsonl", id),
         created,
+        prompt_tokens: 0,
+        completion_tokens: 0,
     }
 }
 

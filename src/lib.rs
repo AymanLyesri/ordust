@@ -8,6 +8,9 @@ pub mod types;
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_CONTEXT_CAP: usize = 60_000;
 pub const DEFAULT_MAX_TURNS: usize = 25;
+pub const DEFAULT_MAX_RETRIES: usize = 3;
+pub const DEFAULT_RETRY_BASE_MS: u64 = 250;
+pub const DEFAULT_REQUEST_TIMEOUT_S: u64 = 120;
 pub const MAX_CHILDREN: usize = 5;
 pub const MAX_DEPTH: usize = 3;
 
