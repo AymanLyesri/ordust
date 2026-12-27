@@ -21,3 +21,5 @@ mod workspace_management;
 mod ws_session_polish;
 #[path = "../ordo_profiles.rs"]
 mod ordo_profiles;
+#[path = "../ordo_context.rs"]
+mod ordo_context;

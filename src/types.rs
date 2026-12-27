@@ -76,6 +76,7 @@ pub struct Config {
     pub max_session_tokens: u64,
     pub system_prompt: String,
     pub context_cap: usize,
+    pub context_cap_explicit: bool,
     pub max_turns: usize,
     pub max_retries: usize,
     pub retry_base_ms: u64,

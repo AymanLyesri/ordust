@@ -2,6 +2,10 @@ use super::{agent_history, context_tokens_with_ratio, format_queue_detail, load_
 use std::collections::HashMap;
 
 impl GuiState {
+    pub fn refresh_context_cap(&mut self, config: &crate::Config) {
+        self.context_cap = crate::metadata::model_context_limit(config, self.effective_model());
+    }
+
     pub fn sync_queued_prompts(&mut self, prompts: HashMap<String, Vec<String>>) {
         self.queued_prompts = prompts;
     }

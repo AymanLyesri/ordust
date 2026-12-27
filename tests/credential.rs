@@ -120,6 +120,12 @@ impl Server {
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = raw_response(200, "application/json", r#"{"data":[]}"#);
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
                 let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let is_token = path.ends_with("/auth/device/token");
                 let reply = if is_token {

@@ -178,6 +178,7 @@ impl super::GuiView {
                 };
                 self.model.status_line = status;
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                self.model.refresh_context_cap(&self.engine.rt.config);
             }
             Action::SetProfile { agent_id, profile } => {
                 match self.engine.set_profile(&agent_id, &profile) {

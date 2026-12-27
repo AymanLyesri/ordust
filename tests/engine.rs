@@ -60,6 +60,7 @@ impl FakeServer {
         let reqs = requests.clone();
         let handle = thread::spawn(move || {
             for (i, resp) in responses.iter().enumerate() {
+                'accept: loop {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 let mut stream = loop {
                     match listener.accept() {
@@ -75,6 +76,7 @@ impl FakeServer {
                 };
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut path = String::new();
                 let mut content_length = 0usize;
                 loop {
                     let mut line = String::new();
@@ -84,12 +86,21 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = "{\"data\":[]}";
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp).as_bytes());
+                    let _ = stream.flush();
+                    continue 'accept;
+                }
                 if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                     reqs.lock().unwrap().push(v);
                 }
@@ -99,6 +110,8 @@ impl FakeServer {
                 }
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                break;
+                }
             }
         });
         Self { url, requests, received, gate: if gate_first { Some(gate_tx) } else { None }, handle: Some(handle) }
@@ -150,6 +163,7 @@ fn config(url: &str) -> Config {
         max_session_tokens: 250_000,
         system_prompt: String::new(),
         context_cap: DEFAULT_CONTEXT_CAP,
+        context_cap_explicit: true,
         max_turns: DEFAULT_MAX_TURNS,
         max_retries: 3,
         retry_base_ms: 10,

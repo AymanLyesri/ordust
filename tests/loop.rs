@@ -89,6 +89,7 @@ impl FakeServer {
                 };
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut path = String::new();
                 let mut content_length = 0usize;
                 let mut seen = HashMap::new();
                 loop {
@@ -99,6 +100,9 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    }
                     if let Some((k, v)) = line.split_once(':') {
                         seen.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
                     }
@@ -106,9 +110,15 @@ impl FakeServer {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
-                hdrs.lock().unwrap().push(seen);
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = "{\"data\":[]}";
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp).as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
+                hdrs.lock().unwrap().push(seen);
                 let parsed = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
                 let is_summary = parsed["stream"] == false;
                 reqs.lock().unwrap().push(parsed);
