@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ordust
+GenericName=AI Agent Harness
+Comment=Rust CLI and GPUI GUI agent harness for OpenAI-compatible endpoints
+Exec=ordust
+Icon=ordust
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=ordust
