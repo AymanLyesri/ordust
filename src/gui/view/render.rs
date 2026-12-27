@@ -5,11 +5,11 @@ use super::GuiView;
 use crate::gui::components::{button, pill, ButtonKind};
 use crate::gui::model::{
     compact_path, shorten, status_bar_parts, status_glyph_at, Action, LayoutGeometry, ROW_HEIGHT,
-    ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, STATUS_HEIGHT,
+    ARROW_WIDTH, HEADER_HEIGHT, STATUS_HEIGHT,
 };
 use crate::gui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD};
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
-use gpui_component::input::Input;
+use gpui_component::input::Textarea;
 use gpui_component::ActiveTheme;
 
 use super::{CARD_HEADER_HEIGHT, CARD_MARGIN};
@@ -26,13 +26,14 @@ impl Render for GuiView {
         }
         let height = window.bounds().size.height.as_f32();
         let sidebar_width = self.model.sidebar_width;
+        let input_height = self.model.input_row_height();
         self.geometry = LayoutGeometry {
             sidebar_width,
             header_height: HEADER_HEIGHT,
             row_height: ROW_HEIGHT,
             arrow_width: ARROW_WIDTH,
             row_count: self.model.rows.len(),
-            input_top: height - STATUS_HEIGHT - INPUT_HEIGHT,
+            input_top: height - STATUS_HEIGHT - input_height,
             footer_top: height - STATUS_HEIGHT,
         };
         let c = self.theme.colors;
@@ -149,12 +150,14 @@ impl Render for GuiView {
                             })
                             .child(if self.model.slash_popover_visible() {
                                 self.render_slash_popover(cx).into_any_element()
+                            } else if self.model.mention_popover_visible() {
+                                self.render_mention_popover(cx).into_any_element()
                             } else {
                                 div().h(px(0.0)).into_any_element()
                             })
                             .child(
                                 div()
-                                    .h(px(INPUT_HEIGHT))
+                                    .h(px(input_height))
                                     .w_full()
                                     .min_w(px(0.0))
                                     .overflow_hidden()
@@ -170,12 +173,12 @@ impl Render for GuiView {
                                         .text_color(if self.model.in_input() { c.accent } else { c.muted })
                                         .child(prompt_prefix))
                                     .child(
-                                        Input::new(&self.input_state)
+                                        Textarea::new(&self.input_state)
                                             .bordered(false)
                                             .appearance(false)
                                             .flex_1()
                                             .min_w(px(0.0))
-                                            .h(px(30.0)),
+                                            .h(px((input_height - SPACE_LG as f32).max(30.0))),
                                     ),
                             ),
                     )

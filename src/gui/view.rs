@@ -4,7 +4,7 @@ mod render;
 use super::model::{
     hit_test_slash, send_notification, shorten, wheel_scroll_lines, Action, Focus, GuiState, KeyInput,
     ModelChoice,
-    LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, INPUT_HEIGHT, ROW_HEIGHT,
+    LayoutGeometry, NotificationTracker, ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT,
     SIDEBAR_WIDTH, STATUS_HEIGHT, TRANSCRIPT_LINE_HEIGHT,
 };
 use super::theme::Theme;
@@ -14,7 +14,7 @@ use gpui::{
     Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
     ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Window,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, TextareaState};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -28,7 +28,7 @@ pub struct GuiView {
     engine: Arc<Engine>,
     rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
     focus_handle: FocusHandle,
-    input_state: Entity<InputState>,
+    input_state: Entity<TextareaState>,
     transcript_scroll: ScrollHandle,
     geometry: LayoutGeometry,
     dragging: bool,
@@ -59,7 +59,9 @@ impl GuiView {
         engine: Arc<Engine>,
         rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
     ) -> Self {
-        let input_state = cx.new(|cx| InputState::new(window, cx).placeholder("Ask the selected agent…"));
+        let input_state = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 4).submit_on_enter(true).placeholder("Ask the selected agent…")
+        });
         let input_subscription = cx.subscribe(&input_state, |this, entity, event: &InputEvent, cx| {
             match event {
                 InputEvent::Change => {
@@ -282,13 +284,26 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
+        if input.key == "enter" && input.shift && self.model.in_input()
+            && self.model.free_input() && !self.model.slash_popover_visible()
+            && !self.model.mention_popover_visible()
+        {
+            return;
+        }
         let modal = self.model.search_open || self.model.history_open || self.model.model_picker_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
             || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some();
         let slash = self.model.slash_popover_visible();
+        let mention = self.model.mention_popover_visible();
+        let history_nav = self.model.in_input() && !modal && !slash && !mention
+            && !input.shift && !input.alt
+            && matches!(input.key.as_str(), "up" | "down")
+            && (input.control || !self.model.input.contains('\n'));
         let special = modal
             || (slash && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
+            || (mention && matches!(input.key.as_str(), "up" | "down" | "tab" | "escape" | "enter"))
+            || history_nav
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "=" | "+" | "-" | "0"))
             || (self.model.model_picker_open && !input.control && !input.alt)
@@ -326,7 +341,7 @@ impl GuiView {
 
     fn transcript_viewport_lines(&self, window: &Window) -> usize {
         let available = window.bounds().size.height.as_f32()
-            - CARD_MARGIN * 2.0 - CARD_HEADER_HEIGHT - INPUT_HEIGHT - STATUS_HEIGHT - 40.0;
+            - CARD_MARGIN * 2.0 - CARD_HEADER_HEIGHT - self.model.input_row_height() - STATUS_HEIGHT - 40.0;
         ((available / TRANSCRIPT_LINE_HEIGHT).ceil() as usize).max(1)
     }
 
@@ -402,6 +417,11 @@ impl GuiView {
             return;
         }
         let pos = event.position();
+        if let Some(row) = self.model.mention_row_at(pos.x.as_f32(), pos.y.as_f32(), &self.geometry) {
+            let action = self.model.click_mention(row);
+            self.perform(action, window, cx);
+            return;
+        }
         let slash_count = if self.model.slash_popover_visible() {
             self.model.slash_items().len()
         } else {

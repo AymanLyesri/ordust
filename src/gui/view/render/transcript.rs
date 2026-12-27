@@ -245,6 +245,30 @@ impl GuiView {
         div().w_full().min_w(px(0.0)).flex_shrink_0().flex().pl(px(SLASH_LEFT)).pb(px(SLASH_PAD)).child(col)
     }
 
+    pub(super) fn render_mention_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = self.theme.colors;
+        let mono = cx.theme().mono_font_family.clone();
+        let items = self.model.mention_items();
+        let selected = self.model.mention_selected;
+        let mut col = popover(SLASH_WIDTH, &c);
+        for (i, item) in items.iter().enumerate() {
+            let active = i == selected;
+            let (glyph, label) = match item {
+                crate::gui::model::MentionItem::File(path) => ("@", path.clone()),
+                crate::gui::model::MentionItem::Agent { label } => ("◆", format!("agent: {}", label)),
+            };
+            col = col.child(
+                div().h(px(crate::gui::model::MENTION_ROW_HEIGHT)).flex_shrink_0().w_full().min_w(px(0.0))
+                    .flex().items_center().gap_3().px(px(SPACE_MD)).overflow_hidden()
+                    .bg(if active { c.selected } else { c.card_bg })
+                    .child(div().w(px(14.0)).flex_shrink_0().text_color(if active { c.accent } else { c.muted }).child(glyph))
+                    .child(div().flex_1().min_w(px(0.0)).truncate().font_family(mono.clone())
+                        .text_sm().text_color(if active { c.fg } else { c.muted }).child(label)),
+            );
+        }
+        col
+    }
+
     pub(super) fn render_model_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();

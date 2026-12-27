@@ -104,3 +104,9 @@ State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl`
 - Pending approvals show a card with Approve (`y`) and Deny (`n`) buttons plus the tool name and summary; destructive-looking bash commands (`rm -rf`, `sudo`, `git reset --hard`, piped shells, etc.) get a red border and a `destructive` pill. `ask_user` shows a `needs you` card with an Answer/Submit button that focuses the input or sends the typed reply; Enter and clicking still work.
 - Long tool calls/results collapse to a 4-line / 240-char preview with `Show more` / `Show less`; each tool line has a `Copy` button. Collapsing is render-only: search, selection copy, and context tokens still use the raw text.
 - The permission mode (`mode:yolo` / `mode:auto` / `mode:strict`) is shown as a pill in the content header and a cell in the status bar. The mode stays global (config/CLI/env); it is not per workspace.
+
+## Input upgrades
+
+- The input is multi-line: `Enter` submits, `Shift+Enter` inserts a newline. The input row grows up to 4 lines and the transcript area shrinks to fit.
+- Per-agent prompt history: `Up`/`Down` browse earlier prompts when the input is a single line; inside a multi-line draft use `Ctrl+Up`/`Ctrl+Down`. The unsent draft is restored when you reach the newest entry. The draft per agent is kept when you switch agents.
+- `@` mentions: type `@` at the start of a word to open a popover with workspace agents and files (scanned from the selected workspace, up to 400 files, depth 3). Type to filter, `Up`/`Down` select, `Tab`/`Enter` or click completes `@path `, `Esc` closes.

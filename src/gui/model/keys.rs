@@ -118,6 +118,15 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             _ => return Action::None,
         }
     }
+    if view.mention_popover_visible() && !control && !alt {
+        match key.as_str() {
+            "up" => { view.move_mention_selection(-1); return Action::Redraw; }
+            "down" => { view.move_mention_selection(1); return Action::Redraw; }
+            "tab" | "enter" => return view.accept_mention(),
+            "escape" => { view.close_mention(); return Action::Redraw; }
+            _ => {}
+        }
+    }
     if view.slash_popover_visible() && !control && !alt {
         match key.as_str() {
             "up" => {
@@ -256,16 +265,23 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             "l" => view.start_land(),
             _ => Action::None,
         }
+    } else if view.focus == Focus::Input && control && !alt && matches!(key.as_str(), "up" | "down") {
+        if key == "up" { view.history_prev(); } else { view.history_next(); }
+        Action::Redraw
     } else if view.focus == Focus::Input && !control && !alt {
         match key.as_str() {
+            "up" => { view.history_prev(); Action::Redraw }
+            "down" => { view.history_next(); Action::Redraw }
             "backspace" => {
                 view.input.pop();
                 view.refresh_slash();
+                view.refresh_mention();
                 Action::Redraw
             }
             _ if key.chars().count() == 1 => {
                 view.input.push_str(&key);
                 view.refresh_slash();
+                view.refresh_mention();
                 Action::Redraw
             }
             _ => Action::None,

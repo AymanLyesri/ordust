@@ -1,4 +1,27 @@
-use super::{Action, ClickTarget, Focus, GuiState, TreeRow};
+use super::{Action, GuiState, TreeRow};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Sidebar,
+    Input,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickTarget {
+    SidebarRow(usize),
+    ToggleCollapse(usize),
+    WorkspaceRemoveButton(usize),
+    NewWorkspaceButton,
+    CancelButton,
+    SlashItem(usize),
+    ThemeButton,
+    FontSmallerButton,
+    FontLargerButton,
+    Input,
+    Content,
+    None,
+}
+
+
 
 pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
     if !matches!(target, ClickTarget::WorkspaceRemoveButton(_)) {
@@ -17,6 +40,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
             Action::None
         }
         ClickTarget::SidebarRow(index) => {
+            let old_agent = view.selected_agent().map(|a| a.id.clone());
             if let Some(row) = view.rows.get(index).cloned() {
                 match row {
                     TreeRow::Gap => return Action::None,
@@ -34,6 +58,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
                     }
                     TreeRow::Agent { .. } => view.selected = index,
                 }
+                view.switch_selected_agent(old_agent);
                 view.follow_output();
                 view.focus = Focus::Sidebar;
                 return Action::Redraw;

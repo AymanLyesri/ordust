@@ -21,7 +21,7 @@ impl GuiState {
             self.close_slash();
             return None;
         }
-        if prompt.starts_with('/') {
+        if prompt.starts_with('/') && !prompt.contains('\n') {
             self.close_slash();
             return Some(InputAction::Slash(self.slash_command(&prompt)));
         }
@@ -40,13 +40,15 @@ impl GuiState {
         }
         self.input.clear();
         self.close_slash();
-        self.selected_agent().map(|a| {
-            if a.status == "blocked" {
-                InputAction::Reply { agent_id: a.id.clone(), text: prompt }
-            } else {
-                InputAction::Submit { agent_id: a.id.clone(), prompt }
-            }
-        })
+        self.close_mention();
+        let agent_id = self.selected_agent()?.id.clone();
+        let blocked = self.selected_agent().is_some_and(|a| a.status == "blocked");
+        self.record_prompt(&agent_id, &prompt);
+        if blocked {
+            Some(InputAction::Reply { agent_id, text: prompt })
+        } else {
+            Some(InputAction::Submit { agent_id, prompt })
+        }
     }
 
     pub(super) fn slash_command(&mut self, raw: &str) -> Action {

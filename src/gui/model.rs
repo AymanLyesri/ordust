@@ -2,7 +2,9 @@ mod click;
 mod display;
 mod events;
 mod input;
+mod input_history;
 mod keys;
+mod mention;
 mod model_picker;
 mod prefs;
 mod remove;
@@ -18,6 +20,7 @@ mod virtual_window;
 mod workspaces;
 
 pub use super::notify::{send_notification, Notification, NotificationTracker};
+pub use click::{ClickTarget, Focus};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
@@ -27,13 +30,15 @@ pub use transcript::{compact_path, context_bar, context_bar_level, context_token
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
+pub use mention::{collect_mention_files, MentionItem, MENTION_LIMIT, MENTION_ROW_HEIGHT};
+pub use input_history::PROMPT_HISTORY_LIMIT;
 pub use crate::{load_session_history, save_state, Agent, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
+pub const HELP: &str = "Shift+Enter newline | Up/Down prompt history | @file/@agent mentions | Tab focus | ←/→ collapse | Up/Down j/k | PgUp/PgDn | wheel | drag select | Ctrl+C copy | Ctrl+F / search | h sessions | Ctrl+N new session | / opens command popover (Up/Down Tab Enter Esc) | /new /clear /compact /model /export /verify /land /theme /font /help | r rename | e export | w new | + pick folder | m rename workspace | − double-click remove workspace | X remove workspace | g worktree | o open editor | s workspace prompt | A acceptance cmd | v verify | l land | t theme | Ctrl+=/- font | c compact | x remove | y/n approve | Enter | Esc | Ctrl-D quit";
 
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const HEADER_HEIGHT: f32 = 44.0;
@@ -44,28 +49,6 @@ pub const CARD_HEADER_HEIGHT: f32 = 40.0;
 pub const CARD_MARGIN: f32 = 10.0;
 pub const INPUT_HEIGHT: f32 = 56.0;
 pub const STATUS_HEIGHT: f32 = 26.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Focus {
-    Sidebar,
-    Input,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClickTarget {
-    SidebarRow(usize),
-    ToggleCollapse(usize),
-    WorkspaceRemoveButton(usize),
-    NewWorkspaceButton,
-    CancelButton,
-    SlashItem(usize),
-    ThemeButton,
-    FontSmallerButton,
-    FontLargerButton,
-    Input,
-    Content,
-    None,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutGeometry {
@@ -175,6 +158,13 @@ pub struct GuiState {
     pub max_cost_usd: Option<f64>,
     pub permission_mode: String,
     pub expanded_lines: HashSet<usize>,
+    pub prompt_history: HashMap<String, Vec<String>>,
+    pub drafts: HashMap<String, String>,
+    pub history_index: Option<usize>,
+    pub history_draft: String,
+    pub mention_open: bool,
+    pub mention_selected: usize,
+    pub mention_files: Vec<String>,
     state_dir: PathBuf,
 }
 
@@ -239,6 +229,13 @@ impl GuiState {
             max_cost_usd: None,
             permission_mode: "yolo".into(),
             expanded_lines: HashSet::new(),
+            prompt_history: HashMap::new(),
+            drafts: HashMap::new(),
+            history_index: None,
+            history_draft: String::new(),
+            mention_open: false,
+            mention_selected: 0,
+            mention_files: Vec::new(),
             state_dir: state_dir.to_path_buf(),
         }
     }
@@ -318,12 +315,14 @@ impl GuiState {
     }
 
     pub fn select_agent(&mut self, agent_id: &str) -> bool {
+        let old = self.selected_agent().map(|a| a.id.clone());
         let found = self.rows.iter().position(|r| match r {
             TreeRow::Agent { agent, .. } => agent.id == agent_id,
             _ => false,
         });
         if let Some(i) = found {
             self.selected = i;
+            self.switch_selected_agent(old);
             self.follow_output();
         }
         found.is_some()
@@ -379,6 +378,7 @@ impl GuiState {
         if self.rows.is_empty() {
             return;
         }
+        let old = self.selected_agent().map(|a| a.id.clone());
         let mut next = (self.selected as isize).saturating_add(delta).clamp(0, self.rows.len() as isize - 1);
         while matches!(self.rows.get(next as usize), Some(TreeRow::Gap)) {
             let step = if delta < 0 { -1 } else { 1 };
@@ -389,6 +389,7 @@ impl GuiState {
             next = candidate;
         }
         self.selected = next as usize;
+        self.switch_selected_agent(old);
         self.follow_output();
     }
 
@@ -428,6 +429,7 @@ impl GuiState {
 
     pub fn cancel_input(&mut self) {
         self.close_slash();
+        self.close_mention();
         self.prompt_dir = None;
         self.prompt_workspace = None;
         self.prompt_rename = None;
@@ -468,11 +470,6 @@ impl GuiState {
             .map(|a| agent_history(&self.state_dir, a))
             .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
         self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));
-    }
-
-    pub fn set_input(&mut self, text: String) {
-        self.input = text;
-        self.refresh_slash();
     }
 
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {
