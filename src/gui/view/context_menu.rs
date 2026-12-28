@@ -74,16 +74,26 @@ impl super::GuiView {
         self.model.close_context_menu();
         let target = hit_test(x, y, &self.geometry, &self.model.rows);
         let row = match target {
-            ClickTarget::SidebarRow(index) => Some(index),
-            ClickTarget::WorkspaceRemoveButton(index) => Some(index),
+            ClickTarget::SidebarRow(index)
+            | ClickTarget::AgentMenu(index)
+            | ClickTarget::WorkspaceRemoveButton(index) => Some(index),
             _ => None,
         };
         if let Some(index) = row {
-            if matches!(self.model.rows.get(index), Some(TreeRow::Workspace { .. }))
-                && self.model.open_workspace_context_menu(index, x, y)
-            {
-                cx.notify();
-                return;
+            match self.model.rows.get(index) {
+                Some(TreeRow::Workspace { .. }) => {
+                    if self.model.open_workspace_context_menu(index, x, y) {
+                        cx.notify();
+                        return;
+                    }
+                }
+                Some(TreeRow::Agent { .. }) => {
+                    if self.model.open_agent_context_menu(index, x, y) {
+                        cx.notify();
+                        return;
+                    }
+                }
+                _ => {}
             }
         }
         cx.notify();

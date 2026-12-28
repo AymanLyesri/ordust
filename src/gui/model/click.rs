@@ -1,4 +1,4 @@
-use super::{Action, GuiState, TreeRow};
+use super::{tree_row_top, Action, GuiState, TreeRow, AGENT_MENU_RIGHT, HEADER_HEIGHT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -10,6 +10,7 @@ pub enum ClickTarget {
     SidebarRow(usize),
     ToggleCollapse(usize),
     WorkspaceRemoveButton(usize),
+    AgentMenu(usize),
     NewWorkspaceButton,
     SlashItem(usize),
     ThemeButton,
@@ -79,6 +80,14 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
         ClickTarget::Content => {
             view.focus = Focus::Sidebar;
             Action::Redraw
+        }
+        ClickTarget::AgentMenu(index) => {
+            let x = view.sidebar_width - AGENT_MENU_RIGHT - 4.0;
+            let y = tree_row_top(&view.rows, index, HEADER_HEIGHT) + 4.0;
+            if view.open_agent_context_menu(index, x, y) {
+                return Action::Redraw;
+            }
+            Action::None
         }
         ClickTarget::None => Action::None,
     }

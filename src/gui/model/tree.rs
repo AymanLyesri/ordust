@@ -1,4 +1,4 @@
-use super::{ClickTarget, LayoutGeometry};
+use super::{AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, ClickTarget, LayoutGeometry};
 use crate::{Agent, State, VerifyResult, Workspace};
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -9,11 +9,20 @@ use std::sync::{Mutex, OnceLock};
 pub const MAX_TREE_TEXT: usize = 80;
 pub const WORKSPACE_REMOVE_WIDTH: f32 = 24.0;
 pub const WORKSPACE_REMOVE_RIGHT: f32 = 12.0;
+pub const WAITING_GLYPH: &str = "\u{f04b2}";
+pub const NERD_MONO_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
 #[derive(Clone, Debug)]
 pub enum TreeRow {
     Workspace { workspace: Workspace, collapsed: bool, agent_count: usize },
-    Agent { agent: Agent, depth: usize, title_prefix: String, detail: String },
+    Agent {
+        agent: Agent,
+        depth: usize,
+        detail: String,
+        glyph: &'static str,
+        waiting: Option<String>,
+        has_children: bool,
+    },
     Gap,
 }
 
@@ -89,37 +98,7 @@ fn worktree_text(cwd: &str) -> String {
     cap_chars(&text, MAX_TREE_TEXT)
 }
 
-fn title_prefix(depth: usize, ancestors: &[bool], glyph: &str, is_last: bool) -> String {
-    if depth == 0 {
-        return format!("{} ", glyph);
-    }
-    let mut prefix = vec![' '; 4 * depth];
-    for (i, non_last) in ancestors.iter().enumerate() {
-        if *non_last {
-            prefix[4 * (i + 1) + 2] = '│';
-        }
-    }
-    let conn = if is_last { '└' } else { '├' };
-    format!("{}{} {}─ ", prefix.into_iter().collect::<String>(), glyph, conn)
-}
-
-fn detail_prefix(depth: usize, ancestors: &[bool], is_last: bool, has_children: bool) -> String {
-    let mut prefix = vec![' '; 6 + 4 * depth];
-    for (i, non_last) in ancestors.iter().enumerate() {
-        if *non_last {
-            prefix[4 * (i + 1)] = '│';
-        }
-    }
-    if depth >= 1 && !is_last {
-        prefix[4 * depth] = '│';
-    }
-    if has_children {
-        prefix[4 * depth + 4] = '│';
-    }
-    prefix.into_iter().collect()
-}
-
-fn sort_key(a: &Agent, index: usize) -> (usize, usize, String, u64, usize) {
+fn sort_key(a: &Agent, index: usize, has_children: bool, waiting: bool) -> (usize, usize, usize, usize, String, u64, usize) {
     let status_rank = match a.status.as_str() {
         "error" | "blocked" => 0,
         "working" => 1,
@@ -138,22 +117,42 @@ fn sort_key(a: &Agent, index: usize) -> (usize, usize, String, u64, usize) {
             _ => 6,
         })
         .unwrap_or(6);
-    (status_rank, role_rank, a.name.to_lowercase(), a.created, index)
+    (usize::from(!waiting), usize::from(!has_children), status_rank, role_rank, a.name.to_lowercase(), a.created, index)
+}
+
+fn is_descendant(state: &State, candidate: &Agent, ancestor_id: &str) -> bool {
+    let mut current = candidate.parent_id.as_deref();
+    let mut seen = HashSet::new();
+    while let Some(pid) = current {
+        if pid == ancestor_id {
+            return true;
+        }
+        if !seen.insert(pid) {
+            return false;
+        }
+        current = state.agents.iter().find(|a| a.id == pid).and_then(|a| a.parent_id.as_deref());
+    }
+    false
+}
+
+pub fn waiting_descendants(state: &State, agent: &Agent) -> usize {
+    state.agents.iter()
+        .filter(|a| a.id != agent.id && is_descendant(state, a, &agent.id))
+        .filter(|a| matches!(a.status.as_str(), "working" | "blocked"))
+        .count()
 }
 
 struct Emitted<'a> {
     agent: &'a Agent,
     depth: usize,
-    ancestors: Vec<bool>,
-    is_last: bool,
+    workspace: &'a str,
     has_children: bool,
 }
 
 fn emit<'a>(
     agent: &'a Agent,
     depth: usize,
-    ancestors: Vec<bool>,
-    is_last: bool,
+    workspace: &'a str,
     by_parent: &HashMap<Option<&'a str>, Vec<(usize, &'a Agent)>>,
     seen: &mut HashSet<&'a str>,
     out: &mut Vec<Emitted<'a>>,
@@ -162,19 +161,28 @@ fn emit<'a>(
         return 0;
     }
     let pos = out.len();
-    out.push(Emitted { agent, depth, ancestors: ancestors.clone(), is_last, has_children: false });
+    out.push(Emitted { agent, depth, workspace, has_children: false });
     let kids = by_parent.get(&Some(agent.id.as_str())).cloned().unwrap_or_default();
-    let mut child_ancestors = ancestors;
-    if depth >= 1 {
-        child_ancestors.push(!is_last);
-    }
     let mut emitted = 0;
-    let last = kids.len().saturating_sub(1);
-    for (i, (_, kid)) in kids.iter().enumerate() {
-        emitted += emit(kid, depth + 1, child_ancestors.clone(), i == last, by_parent, seen, out);
+    for (_, kid) in kids.iter() {
+        emitted += emit(kid, depth + 1, workspace, by_parent, seen, out);
     }
     out[pos].has_children = emitted > 0;
     1 + emitted
+}
+
+pub fn tree_waiting_text(row: &TreeRow) -> Option<&str> {
+    match row {
+        TreeRow::Agent { waiting, .. } => waiting.as_deref(),
+        _ => None,
+    }
+}
+
+pub fn tree_row_top(rows: &[TreeRow], idx: usize, top: f32) -> f32 {
+    top + rows.iter().take(idx).map(|r| match r {
+        TreeRow::Agent { .. } => super::AGENT_ROW_HEIGHT,
+        _ => super::ROW_HEIGHT,
+    }).sum::<f32>()
 }
 
 pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {
@@ -182,8 +190,8 @@ pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {
         TreeRow::Workspace { workspace, collapsed, agent_count } => {
             format!("{} {} ({})", if *collapsed { "▸" } else { "▾" }, workspace.name, agent_count)
         }
-        TreeRow::Agent { agent, title_prefix, .. } => {
-            let mut text = format!("{}{}", title_prefix, cap_chars(&agent.name, MAX_TREE_TEXT));
+        TreeRow::Agent { agent, glyph, .. } => {
+            let mut text = format!("{} {}", glyph, cap_chars(&agent.name, MAX_TREE_TEXT));
             if queued > 0 {
                 text.push_str(&format!("  {} queued", queued));
             }
@@ -207,44 +215,69 @@ pub fn tree_detail_line(row: &TreeRow) -> Option<String> {
 }
 
 pub fn tree_rows(state: &State, collapsed: &HashSet<String>) -> Vec<TreeRow> {
+    let ids: HashSet<&str> = state.agents.iter().map(|a| a.id.as_str()).collect();
+    let parents: HashSet<&str> = state.agents.iter()
+        .filter_map(|a| a.parent_id.as_deref().filter(|p| ids.contains(*p)))
+        .collect();
+    let mut indexed: Vec<(usize, &Agent)> = state.agents.iter().enumerate().collect();
+    indexed.sort_by_key(|(i, a)| sort_key(
+        a, *i, parents.contains(a.id.as_str()),
+        !matches!(a.status.as_str(), "error" | "blocked") && waiting_descendants(state, a) > 0,
+    ));
+    let mut by_parent: HashMap<Option<&str>, Vec<(usize, &Agent)>> = HashMap::new();
+    for (i, a) in &indexed {
+        let parent = a.parent_id.as_deref().filter(|p| ids.contains(*p));
+        by_parent.entry(parent).or_default().push((*i, a));
+    }
+    let mut seen = HashSet::new();
+    let mut emitted = Vec::new();
+    let roots = by_parent.get(&None).cloned().unwrap_or_default();
+    for (_, root) in roots.iter() {
+        emit(root, 0, root.workspace.as_str(), &by_parent, &mut seen, &mut emitted);
+    }
+    for (_, a) in &indexed {
+        if !seen.contains(a.id.as_str()) {
+            emit(a, 0, a.workspace.as_str(), &by_parent, &mut seen, &mut emitted);
+        }
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for node in &emitted {
+        let n = counts.get(node.workspace).copied().unwrap_or(0) + 1;
+        counts.insert(node.workspace, n);
+    }
     let mut rows = Vec::new();
     for (w_idx, ws) in state.workspaces.iter().enumerate() {
         if w_idx > 0 {
             rows.push(TreeRow::Gap);
         }
         let is_collapsed = collapsed.contains(&ws.id);
-        let agent_count = state.agents.iter().filter(|a| a.workspace == ws.id).count();
+        let agent_count = counts.get(ws.id.as_str()).copied().unwrap_or(0);
         rows.push(TreeRow::Workspace { workspace: ws.clone(), collapsed: is_collapsed, agent_count });
         if is_collapsed {
             continue;
         }
-        let mut indexed: Vec<(usize, &Agent)> = state.agents.iter().enumerate()
-            .filter(|(_, a)| a.workspace == ws.id)
-            .collect();
-        indexed.sort_by_key(|(i, a)| sort_key(a, *i));
-        let ids: HashSet<&str> = indexed.iter().map(|(_, a)| a.id.as_str()).collect();
-        let mut by_parent: HashMap<Option<&str>, Vec<(usize, &Agent)>> = HashMap::new();
-        for (i, a) in &indexed {
-            let parent = a.parent_id.as_deref().filter(|p| ids.contains(*p));
-            by_parent.entry(parent).or_default().push((*i, a));
-        }
-        let roots = by_parent.get(&None).cloned().unwrap_or_default();
-        let mut seen = HashSet::new();
-        let mut emitted = Vec::new();
-        let last = roots.len().saturating_sub(1);
-        for (i, (_, root)) in roots.iter().enumerate() {
-            emit(root, 0, Vec::new(), i == last, &by_parent, &mut seen, &mut emitted);
-        }
-        for node in emitted {
-            let glyph = status_glyph(&node.agent.status);
-            let title_prefix = title_prefix(node.depth, &node.ancestors, glyph, node.is_last);
-            let prefix = detail_prefix(node.depth, &node.ancestors, node.is_last, node.has_children);
-            let detail_text = worktree_text(&node.agent.cwd);
+        for node in emitted.iter().filter(|n| n.workspace == ws.id) {
+            let active = waiting_descendants(state, node.agent);
+            let waiting = if !node.has_children {
+                None
+            } else if active > 0 {
+                Some(format!("waiting on {} {}", active, if active == 1 { "child" } else { "children" }))
+            } else {
+                let n = by_parent.get(&Some(node.agent.id.as_str())).map(|v| v.len()).unwrap_or(0);
+                Some(format!("{} {}", n, if n == 1 { "child" } else { "children" }))
+            };
+            let glyph = if active > 0 && !matches!(node.agent.status.as_str(), "error" | "blocked") {
+                WAITING_GLYPH
+            } else {
+                status_glyph(&node.agent.status)
+            };
             rows.push(TreeRow::Agent {
                 agent: node.agent.clone(),
                 depth: node.depth,
-                title_prefix,
-                detail: format!("{}{}", prefix, cap_chars(&detail_text, MAX_TREE_TEXT)),
+                detail: worktree_text(&node.agent.cwd),
+                glyph,
+                waiting,
+                has_children: node.has_children,
             });
         }
     }
@@ -277,6 +310,12 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
                     && x < g.sidebar_width - WORKSPACE_REMOVE_RIGHT
                 {
                     return ClickTarget::WorkspaceRemoveButton(idx);
+                }
+                if matches!(row, TreeRow::Agent { .. })
+                    && x >= g.sidebar_width - AGENT_MENU_RIGHT - AGENT_MENU_WIDTH
+                    && x < g.sidebar_width - AGENT_MENU_RIGHT
+                {
+                    return ClickTarget::AgentMenu(idx);
                 }
                 return if matches!(row, TreeRow::Gap) {
                     ClickTarget::None

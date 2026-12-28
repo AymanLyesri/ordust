@@ -221,6 +221,29 @@ impl GuiState {
         true
     }
 
+    pub fn open_agent_context_menu(&mut self, row_index: usize, x: f32, y: f32) -> bool {
+        let Some(TreeRow::Agent { agent, has_children, .. }) = self.rows.get(row_index).cloned() else {
+            return false;
+        };
+        let hint = if has_children {
+            "also closes children · Esc"
+        } else {
+            "removes row · Esc"
+        };
+        self.context_menu.open(
+            x,
+            y,
+            vec![ContextItem {
+                label: "Close agent".into(),
+                enabled: true,
+                destructive: true,
+                action: Action::Remove { agent_id: agent.id },
+            }],
+            hint,
+        );
+        true
+    }
+
     pub fn close_context_menu(&mut self) {
         self.context_menu.close();
     }
