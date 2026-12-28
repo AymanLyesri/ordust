@@ -1,5 +1,5 @@
 use super::{agent_depth, run_agent};
-use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, save_state};
+use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, save_merged_state};
 use crate::default_state_dir;
 use crate::types::{AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Runtime};
 use std::collections::{HashMap, HashSet};
@@ -70,11 +70,13 @@ fn run_root_inner(
         .unwrap_or(crate::profiles::DEFAULT_PROFILE).to_string();
     state.agents.push(agent.clone());
     let depth = agent_depth(&state, &agent);
-    save_state(state_dir, &state)?;
+    let owned = HashSet::from([agent.id.clone()]);
+    save_merged_state(state_dir, &state, &owned)?;
     let runtime = Arc::new(Runtime {
         state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(),
         events: None, asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
         cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
+        owned_agents: Mutex::new(owned),
     });
     let ctx = AgentCtx {
         id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth,

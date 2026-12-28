@@ -380,7 +380,8 @@ fn record_usage(rt: &Arc<Runtime>, agent_id: &str, messages: &[Message], text: &
             a.last_tok_s = tok_per_s(completion, ms);
         }
     }
-    let _ = save_state(&rt.state_dir, &state);
+    drop(state);
+    let _ = rt.save_state();
 }
 
 fn session_cost(config: &Config, agent: &Agent) -> f64 {

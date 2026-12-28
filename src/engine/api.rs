@@ -29,6 +29,7 @@ impl Engine {
             state: Mutex::new(state), config, state_dir, events: Some(tx.clone()),
             asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
             cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
+            owned_agents: Mutex::new(HashSet::new()),
         });
         (Self { rt, tx, queue: Arc::new(Mutex::new(QueueState::default())) }, rx)
     }

@@ -232,6 +232,7 @@ fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
         events: None, asks: Mutex::new(std::collections::HashMap::new()),
         ask_condvar: std::sync::Condvar::new(), cancels: Mutex::new(std::collections::HashMap::new()),
         active: Mutex::new(std::collections::HashSet::new()), active_condvar: std::sync::Condvar::new(),
+        owned_agents: Mutex::new(std::collections::HashSet::new()),
     })
 }
 

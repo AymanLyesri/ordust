@@ -261,9 +261,24 @@ pub struct Runtime {
     pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active: Mutex<HashSet<String>>,
     pub active_condvar: Condvar,
+    pub owned_agents: Mutex<HashSet<String>>,
 }
 
 impl Runtime {
+    pub(crate) fn own_agent(&self, id: &str) {
+        self.owned_agents.lock().unwrap().insert(id.to_string());
+    }
+
+    pub(crate) fn save_state(&self) -> Result<(), String> {
+        let owned = self.owned_agents.lock().unwrap();
+        if owned.is_empty() {
+            let state = self.state.lock().unwrap();
+            return crate::save_state(&self.state_dir, &state);
+        }
+        let state = self.state.lock().unwrap();
+        crate::state::save_merged_state(&self.state_dir, &state, &owned)
+    }
+
     pub fn cancel_token(&self, agent_id: &str) -> Arc<AtomicBool> {
         self.cancels.lock().unwrap()
             .entry(agent_id.to_string())
