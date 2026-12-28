@@ -23,14 +23,6 @@ impl GuiState {
         Action::Redraw
     }
 
-    pub fn disarm_workspace_remove(&mut self) {
-        if self.armed_workspace_remove.take().is_some()
-            && self.status_line.starts_with("click − again")
-        {
-            self.status_line.clear();
-        }
-    }
-
     pub fn set_workspace_prompt(&mut self, workspace_id: &str, prompt: &str) {
         let value = if prompt.trim().is_empty() { None } else { Some(prompt.to_string()) };
         if let Some(ws) = self.state.workspaces.iter_mut().find(|w| w.id == workspace_id) {

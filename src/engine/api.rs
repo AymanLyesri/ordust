@@ -347,6 +347,27 @@ impl Engine {
         super::super::create_workspace(&self.rt.state_dir, &mut state, path)
     }
 
+    pub fn add_agent(&self, workspace_id: &str) -> Result<crate::Agent, String> {
+        let mut state = self.rt.state.lock().unwrap();
+        let ws = state.workspaces.iter().find(|w| w.id == workspace_id).cloned()
+            .ok_or_else(|| format!("unknown workspace {}", workspace_id))?;
+        let profile = crate::profiles::DEFAULT_PROFILE;
+        let existing: HashSet<String> = state.agents.iter().map(|a| a.name.clone()).collect();
+        let name = if !existing.contains(profile) {
+            profile.to_string()
+        } else {
+            (2..).map(|n| format!("{}-{}", profile, n))
+                .find(|candidate| !existing.contains(candidate))
+                .unwrap_or_else(|| format!("{}-{}", profile, existing.len() + 1))
+        };
+        let mut agent = crate::state::new_agent(&mut state, None, &name, &ws.id, Path::new(&ws.path), &self.rt.state_dir);
+        agent.profile = profile.to_string();
+        agent.status = "idle".into();
+        state.agents.push(agent.clone());
+        save_state(&self.rt.state_dir, &state)?;
+        Ok(agent)
+    }
+
     pub fn rename_workspace(&self, id: &str, name: &str) -> Result<String, String> {
         let mut state = self.rt.state.lock().unwrap();
         let out = super::workspaces::rename_in_state(&mut state, id, name)?;

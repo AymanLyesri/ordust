@@ -202,7 +202,7 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
     let g = req.geometry;
     let idx = match target {
         super::ClickTarget::SidebarRow(i) | super::ClickTarget::ToggleCollapse(i)
-        | super::ClickTarget::WorkspaceRemoveButton(i) | super::ClickTarget::AgentMenu(i) => i,
+        | super::ClickTarget::WorkspaceAddAgentButton(i) | super::ClickTarget::AgentMenu(i) => i,
         _ => return None,
     };
     let row = view.rows.get(idx)?;
@@ -211,8 +211,8 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
             let (id, label, action) = match target {
                 super::ClickTarget::ToggleCollapse(_) => (
                     format!("workspace-collapse-{}", workspace.id), "Collapse workspace".to_string(), "toggle-collapse"),
-                super::ClickTarget::WorkspaceRemoveButton(_) => (
-                    format!("workspace-remove-{}", workspace.id), "Remove workspace".to_string(), "arm-workspace-remove"),
+                super::ClickTarget::WorkspaceAddAgentButton(_) => (
+                    format!("workspace-add-agent-{}", workspace.id), "Add agent".to_string(), "add-agent"),
                 _ => (format!("workspace-{}", workspace.id), workspace.name.clone(), "select-workspace"),
             };
             let h = g.row_height;

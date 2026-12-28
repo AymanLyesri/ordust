@@ -4,7 +4,7 @@ use crate::gui::model::{
     compact_path, needs_attention, tree_detail_line, tree_glyph_at, tree_waiting_text, verify_badge,
     Agent, TreeRow, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, AGENT_NEST_INDENT, AGENT_PANEL_INDENT,
     AGENT_ROW_HEIGHT, ARROW_WIDTH, FOOTER_INSPECT_WIDTH, HEADER_HEIGHT, MAX_TREE_TEXT,
-    NERD_MONO_FONT, ROW_HEIGHT, STATUS_HEIGHT, WAITING_GLYPH, WORKSPACE_REMOVE_WIDTH,
+    NERD_MONO_FONT, ROW_HEIGHT, STATUS_HEIGHT, WAITING_GLYPH, WORKSPACE_ADD_WIDTH,
 };
 use crate::gui::theme::{RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context, Hsla};
@@ -237,9 +237,8 @@ impl GuiView {
                         el = el.child(div().px(px(SPACE_XS)).rounded(px(RADIUS_SM))
                             .bg(c.error).text_color(c.on_color).text_xs().child(text));
                     }
-                    let armed = self.model.armed_workspace_remove.as_deref() == Some(workspace.id.as_str());
-                    list = list.child(el.child(small_button(format!("remove-ws-{}", workspace.id), "−", armed, &c)
-                        .w(px(WORKSPACE_REMOVE_WIDTH))
+                    list = list.child(el.child(small_button(format!("add-agent-ws-{}", workspace.id), "+", false, &c)
+                        .w(px(WORKSPACE_ADD_WIDTH))
                         .h(px(20.0))));
                     idx += 1;
                 }

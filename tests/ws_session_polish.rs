@@ -149,8 +149,9 @@ fn workspace_remove_confirms_active_subtree_and_accepts_dropped_folders() {
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
     assert_eq!(view.selected_agent().map(|a| a.id.as_str()), Some("a1"));
     let ws_row = view.rows.iter().position(|r| matches!(r, ordust::gui::model::TreeRow::Workspace { workspace, .. } if workspace.id == "w1")).unwrap();
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(ws_row)), Action::Redraw);
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(ws_row)), Action::Redraw);
+    assert_eq!(view.click_target(ClickTarget::WorkspaceAddAgentButton(ws_row)),
+        Action::AddAgent { workspace_id: "w1".into() });
+    assert_eq!(view.start_workspace_remove_for("w1"), Action::Redraw);
     assert_eq!(view.confirm_workspace_remove.as_deref(), Some("w1"));
     assert!(view.workspace_remove_prompt().unwrap().contains("1 active"));
     assert_eq!(view.handle_key(key("n")), Action::Redraw);

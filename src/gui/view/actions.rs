@@ -69,6 +69,23 @@ impl super::GuiView {
                 self.model.status_line = status;
                 self.sync_input_state("", window, cx);
             }
+            Action::AddAgent { workspace_id } => {
+                let status = match self.engine.add_agent(&workspace_id) {
+                    Ok(agent) => {
+                        let id = agent.id.clone();
+                        let name = agent.name.clone();
+                        let ws = agent.workspace.clone();
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                        self.model.collapsed.remove(&ws);
+                        self.model.rebuild_rows();
+                        self.model.select_agent(&id);
+                        format!("added agent {} to workspace", name)
+                    }
+                    Err(e) => e,
+                };
+                self.model.status_line = status;
+                self.sync_input_state("", window, cx);
+            }
             Action::RenameWorkspace { workspace_id, name } => {
                 let status = match self.engine.rename_workspace(&workspace_id, &name) {
                     Ok(saved) => {
@@ -111,6 +128,8 @@ impl super::GuiView {
                 self.model.status_line = status;
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                 self.model.reload_transcript(&agent_id);
+                self.model.follow_output();
+                self.apply_scroll_offset();
             }
             Action::WorktreeWorkspace { repo, branch } => {
                 let status = match self.engine.create_worktree_workspace(&repo, &branch) {
@@ -223,6 +242,8 @@ impl super::GuiView {
                     Ok(archive) => {
                         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                         self.model.reload_transcript(&agent_id);
+                        self.model.follow_output();
+                        self.apply_scroll_offset();
                         if archive.is_empty() {
                             "started new session".into()
                         } else {
@@ -249,6 +270,8 @@ impl super::GuiView {
                     Ok(()) => {
                         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                         self.model.reload_transcript(&agent_id);
+                        self.model.follow_output();
+                        self.apply_scroll_offset();
                         format!("loaded session {}", file)
                     }
                     Err(e) => e,

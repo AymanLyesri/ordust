@@ -3,9 +3,10 @@ use crate::common;
 use common::{sandbox, FakeServer, Reply};
 use ordust::gui::model::{
     hit_test, status_bar_text, wheel_scroll_lines, Action, ClickTarget, GuiState, InputAction,
-    KeyInput, LayoutGeometry, TreeRow, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH,
+    KeyInput, LayoutGeometry, TreeRow, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH,
 };
-use ordust::{load_state, save_state, Engine, EngineEvent};
+use ordust::{load_state, save_state, Engine, EngineEvent, Message};
+use std::fs;
 
 const CAP: usize = 60_000;
 
@@ -135,64 +136,119 @@ fn submit_still_sends_normal_prompts_and_set_model_updates_status_bar() {
 }
 
 #[test]
-fn minus_hit_test_arms_red_then_second_click_removes_workspace_and_agents() {
-    let sb = sandbox("minus-remove");
+fn plus_hit_test_adds_angel_agent_to_workspace() {
+    let sb = sandbox("plus-add-agent");
     let state = two_ws_state();
     save_state(&sb.state, &state).unwrap();
     let (engine, _rx) = Engine::new(common::config("http://127.0.0.1:1", CAP), state.clone(), sb.state.clone());
     let mut view = GuiState::with_model(state.clone(), &sb.state, "fake-model", CAP);
     let g = geom(view.rows.len());
-    let x = g.sidebar_width - WORKSPACE_REMOVE_RIGHT - WORKSPACE_REMOVE_WIDTH / 2.0;
+    let x = g.sidebar_width - WORKSPACE_ADD_RIGHT - WORKSPACE_ADD_WIDTH / 2.0;
 
-    assert_eq!(hit_test(x, row_y(&view.rows, 0), &g, &view.rows), ClickTarget::WorkspaceRemoveButton(0));
-    assert_eq!(hit_test(x, row_y(&view.rows, 4), &g, &view.rows), ClickTarget::WorkspaceRemoveButton(4));
+    assert_eq!(hit_test(x, row_y(&view.rows, 0), &g, &view.rows), ClickTarget::WorkspaceAddAgentButton(0));
+    assert_eq!(hit_test(x, row_y(&view.rows, 4), &g, &view.rows), ClickTarget::WorkspaceAddAgentButton(4));
     assert_eq!(hit_test(100.0, row_y(&view.rows, 0), &g, &view.rows), ClickTarget::SidebarRow(0));
     assert_eq!(hit_test(10.0, row_y(&view.rows, 0), &g, &view.rows), ClickTarget::ToggleCollapse(0));
 
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(0)), Action::Redraw);
-    assert_eq!(view.armed_workspace_remove.as_deref(), Some("w1"));
-    assert!(view.status_line.contains("click − again to remove workspace proj"), "{}", view.status_line);
-    assert_eq!(view.click_target(ClickTarget::SidebarRow(4)), Action::Redraw);
-    assert_eq!(view.armed_workspace_remove, None, "clicking elsewhere disarms");
+    assert_eq!(view.click_target(ClickTarget::WorkspaceAddAgentButton(0)),
+        Action::AddAgent { workspace_id: "w1".into() });
+    assert_eq!(view.click_target(ClickTarget::WorkspaceAddAgentButton(4)),
+        Action::AddAgent { workspace_id: "w2".into() });
 
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(0)), Action::Redraw);
-    assert_eq!(view.armed_workspace_remove.as_deref(), Some("w1"));
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(4)), Action::Redraw);
-    assert_eq!(view.armed_workspace_remove.as_deref(), Some("w2"), "clicking another − re-arms");
-    assert!(view.status_line.contains("other"), "{}", view.status_line);
-
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(4)), Action::RemoveWorkspace { workspace_id: "w2".into() });
-    assert_eq!(view.armed_workspace_remove, None);
+    let first = engine.add_agent("w1").unwrap();
+    assert_eq!(first.name, "angel");
+    assert_eq!(first.profile, "angel");
+    assert_eq!(first.status, "idle");
+    assert_eq!(first.workspace, "w1");
+    assert_eq!(first.cwd, "/work/proj");
+    assert_eq!(first.parent_id, None);
+    let second = engine.add_agent("w1").unwrap();
+    assert_eq!(second.name, "angel-2");
+    assert_eq!(second.profile, "angel");
+    assert_eq!(second.status, "idle");
+    let third = engine.add_agent("w2").unwrap();
+    assert_eq!(third.name, "angel-3");
+    let disk = load_state(&sb.state).unwrap();
+    assert_eq!(disk.agents.len(), 6);
+    assert!(disk.agents.iter().any(|a| a.id == first.id && a.status == "idle"));
+    view.refresh_state(disk);
+    assert!(view.select_agent(&first.id));
+    assert_eq!(view.selected_agent().unwrap().profile, "angel");
     engine.remove_workspace("w2").unwrap();
     view.refresh_state(load_state(&sb.state).unwrap());
     view.remove_workspace_from_view("w2");
     assert!(view.state.workspaces.iter().all(|w| w.id != "w2"));
     assert!(view.state.agents.iter().all(|a| a.workspace != "w2"));
-    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.rows.len(), 5, "w1 row + its 4 agents");
 }
 
 #[test]
-fn minus_first_click_then_second_removes_and_esc_disarms() {
-    let sb = sandbox("minus-esc");
+fn workspace_remove_confirm_via_keyboard_and_esc() {
+    let sb = sandbox("plus-remove-confirm");
     let state = two_ws_state();
     save_state(&sb.state, &state).unwrap();
     let (engine, _rx) = Engine::new(common::config("http://127.0.0.1:1", CAP), state.clone(), sb.state.clone());
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
-
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(0)), Action::Redraw);
+    view.selected = 0;
+    assert_eq!(view.handle_key(key("X")), Action::Redraw);
+    assert_eq!(view.confirm_workspace_remove.as_deref(), Some("w1"));
     assert_eq!(view.handle_key(key("escape")), Action::Redraw);
-    assert_eq!(view.armed_workspace_remove, None);
+    assert_eq!(view.confirm_workspace_remove, None);
     assert!(view.status_line.is_empty());
 
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(0)), Action::Redraw);
-    assert_eq!(view.click_target(ClickTarget::WorkspaceRemoveButton(0)),
-        Action::RemoveWorkspace { workspace_id: "w1".into() });
+    assert_eq!(view.handle_key(key("X")), Action::Redraw);
+    assert_eq!(view.handle_key(key("y")), Action::RemoveWorkspace { workspace_id: "w1".into() });
     engine.remove_workspace("w1").unwrap();
     view.refresh_state(load_state(&sb.state).unwrap());
     view.remove_workspace_from_view("w1");
     assert_eq!(view.state.agents.len(), 1);
     assert_eq!(view.state.agents[0].id, "b1");
     assert_eq!(view.state.workspaces.len(), 1);
+}
+
+#[test]
+fn external_reload_follows_selected_new_messages_without_yanking_pinned_scroll() {
+    let sb = sandbox("reload-follow");
+    let mut state = two_ws_state();
+    for a in &mut state.agents {
+        a.session_file = sb.state.join("sessions").join(format!("{}.jsonl", a.id)).display().to_string();
+    }
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
+    assert!(view.select_agent("a1"));
+    assert!(view.auto_follow);
+
+    let b1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("from worker".into()), tool_calls: None, tool_call_id: None, name: None }]).unwrap();
+    fs::write(sb.state.join("sessions/b1.jsonl"), format!("{}\n", b1_line)).unwrap();
+    view.reload_transcript("b1");
+    assert!(view.auto_follow, "non-selected reload must not force follow state");
+    assert_eq!(view.scroll, 0);
+    assert!(view.transcript_lines().is_empty());
+
+    view.apply_event("a1", &EngineEvent::TextDelta("hi".into()));
+    assert_eq!(view.scroll, view.transcript_lines().len());
+    assert!(view.auto_follow);
+
+    view.scroll_transcript(-1);
+    let pinned = view.scroll;
+    assert!(!view.auto_follow);
+    let a1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("later external".into()), tool_calls: None, tool_call_id: None, name: None }]).unwrap();
+    fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n", a1_line)).unwrap();
+    view.reload_transcript("a1");
+    assert!(!view.auto_follow, "external reload must not yank a pinned transcript");
+    assert_eq!(view.scroll, pinned);
+    assert_eq!(view.transcript_lines().last().unwrap().text, "later external");
+
+    fs::write(sb.state.join("sessions/b1.jsonl"), format!("{}\n{}\n", b1_line, b1_line)).unwrap();
+    view.reload_transcript("b1");
+    assert!(!view.auto_follow);
+    assert_eq!(view.scroll, pinned);
+
+    view.scroll_transcript(20);
+    assert!(view.auto_follow);
+    fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n{}\n", a1_line, a1_line)).unwrap();
+    view.reload_transcript("a1");
+    assert_eq!(view.scroll, view.transcript_lines().len(), "following reload must reach bottom");
+    assert!(view.auto_follow);
 }
 
 #[test]
