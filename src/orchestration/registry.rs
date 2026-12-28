@@ -17,6 +17,8 @@ pub struct Record {
     pub family: String,
     pub name: String,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub slug: String,
     pub status: String,
     pub stage: String,

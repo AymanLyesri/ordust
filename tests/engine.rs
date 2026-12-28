@@ -218,6 +218,23 @@ impl EventSink for VecSink {
     }
 }
 
+fn state_for(sb: &Sandbox) -> State {
+    State {
+        ui: Default::default(),
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
+    }
+}
+
+fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
+    Arc::new(Runtime {
+        state: Mutex::new(state), config: config(url), state_dir: state_dir.to_path_buf(),
+        events: None, asks: Mutex::new(std::collections::HashMap::new()),
+        ask_condvar: std::sync::Condvar::new(), cancels: Mutex::new(std::collections::HashMap::new()),
+        active: Mutex::new(std::collections::HashSet::new()), active_condvar: std::sync::Condvar::new(),
+    })
+}
+
 fn user_contents(req: &Value) -> Vec<String> {
     req["messages"].as_array().unwrap().iter()
         .filter(|m| m["role"] == "user")
@@ -232,11 +249,7 @@ fn queued_prompt_delivered_at_turn_boundary() {
         sse_response(&[text_frame("FIRST", Some("stop"))]),
         sse_response(&[text_frame("SECOND", Some("stop"))]),
     ], true);
-    let state = State {
-        ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
-    };
+    let state = state_for(&sb);
     let (engine, rx) = Engine::new(config(&server.url), state, sb.state.clone());
     assert!(engine.submit("a1", "first prompt").unwrap());
     server.received.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -272,22 +285,8 @@ fn engine_emits_events_for_tool_turn() {
         sse_response(&[text_frame("Working: ", None), tool_frame(0, "c1", "write", &args, Some("tool_calls"))]),
         sse_response(&[text_frame("ALL DONE", Some("stop"))]),
     ], false);
-    let state = State {
-        ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
-    };
-    let rt = Arc::new(Runtime {
-        state: Mutex::new(state),
-        config: config(&server.url),
-        state_dir: sb.state.clone(),
-        events: None,
-        asks: Mutex::new(std::collections::HashMap::new()),
-        ask_condvar: std::sync::Condvar::new(),
-        cancels: Mutex::new(std::collections::HashMap::new()),
-        active: Mutex::new(std::collections::HashSet::new()),
-        active_condvar: std::sync::Condvar::new(),
-    });
+    let state = state_for(&sb);
+    let rt = runtime(&server.url, state, &sb.state);
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();
     let out = run_agent_turn(&rt, &a, "write a note", &mut sink).unwrap();
@@ -327,17 +326,7 @@ fn continue_in_gui_loads_session_context() {
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "done")],
     };
-    let rt = Arc::new(Runtime {
-        state: Mutex::new(state),
-        config: config(&server.url),
-        state_dir: sb.state.clone(),
-        events: None,
-        asks: Mutex::new(std::collections::HashMap::new()),
-        ask_condvar: std::sync::Condvar::new(),
-        cancels: Mutex::new(std::collections::HashMap::new()),
-        active: Mutex::new(std::collections::HashSet::new()),
-        active_condvar: std::sync::Condvar::new(),
-    });
+    let rt = runtime(&server.url, state, &sb.state);
     let a = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = VecSink::default();
     assert_eq!(run_agent_turn(&rt, &a, "and now this", &mut sink).unwrap(), "FOLLOW_UP");
@@ -398,6 +387,84 @@ fn run_root_reconciles_stale_working_agents() {
     let saved = load_state(&sb.state).unwrap();
     assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "idle");
     assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
+}
+
+#[test]
+fn bash_tool_passes_agent_id_and_state_dir() {
+    let sb = sandbox("bash-env");
+    let command = "printf '%s|%s' \"$ORDUST_AGENT_ID\" \"$ORDUST_STATE_DIR\"";
+    let args = json!({"command": command}).to_string();
+    let server = FakeServer::start(vec![
+        sse_response(&[tool_frame(0, "c1", "bash", &args, Some("tool_calls"))]),
+        sse_response(&[text_frame("OK", Some("stop"))]),
+    ], false);
+    let state = state_for(&sb);
+    let rt = runtime(&server.url, state, &sb.state);
+    let a = rt.state.lock().unwrap().agents[0].clone();
+    let mut sink = VecSink::default();
+    assert_eq!(run_agent_turn(&rt, &a, "check env", &mut sink).unwrap(), "OK");
+    let result = sink.0.iter().find_map(|e| match e {
+        EngineEvent::ToolResult { name, result } if name == "bash" => Some(result.as_str()),
+        _ => None,
+    }).unwrap();
+    assert!(result.contains(&format!("a1|{}", sb.state.display())), "{}", result);
+}
+
+#[test]
+fn run_root_with_parent_links_child_and_sets_profile() {
+    let sb = sandbox("parent-link");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let server = FakeServer::start(vec![sse_response(&[text_frame("WORKER_OK", Some("stop"))])], false);
+    let state = state_for(&sb);
+    ordust::save_state(&sb.state, &state).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    ordust::engine::run_root_with_parent(&config(&server.url), "do task", "worker-one", &sb.state,
+        Some("a1"), Some("worker"), &mut out, &mut err).unwrap();
+    let saved = load_state(&sb.state).unwrap();
+    let child = saved.agents.iter().find(|a| a.name == "worker-one").unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("a1"));
+    assert_eq!(child.workspace, "w1");
+    assert_eq!(child.cwd, std::env::current_dir().unwrap().display().to_string());
+    assert_eq!(child.profile, "worker");
+    let reqs = server.requests();
+    let sys = reqs[0]["messages"].as_array().unwrap().iter()
+        .find(|m| m["role"] == "system").and_then(|m| m["content"].as_str()).unwrap_or("");
+    assert_eq!(sys.matches("## Role profile: worker (source:").count(), 1, "{}", sys);
+    assert!(!sys.contains("## Role profile: angel"), "{}", sys);
+}
+
+#[test]
+fn run_cli_with_parent_env_links_and_avoids_duplicate_profile() {
+    let sb = sandbox("cli-parent");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let server = FakeServer::start(vec![sse_response(&[text_frame("CLI_OK", Some("stop"))])], false);
+    let state = state_for(&sb);
+    ordust::save_state(&sb.state, &state).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
+        .args(["run", "--name", "worker-one", "--profile", "worker"])
+        .current_dir(&sb.root)
+        .env("ORDUST_CONFIG", sb.root.join("no-config.json"))
+        .env("OPENAI_BASE_URL", &server.url)
+        .env("OPENAI_API_KEY", "test-key")
+        .env("ORDUST_MODEL", "fake-model")
+        .env("ORDUST_STATE_DIR", &sb.state)
+        .env("ORDUST_PARENT_ID", "a1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let saved = load_state(&sb.state).unwrap();
+    let child = saved.agents.iter().find(|a| a.name == "worker-one").unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("a1"));
+    assert_eq!(child.workspace, "w1");
+    assert_eq!(child.profile, "worker");
+    let reqs = server.requests();
+    let sys = reqs[0]["messages"].as_array().unwrap().iter()
+        .find(|m| m["role"] == "system").and_then(|m| m["content"].as_str()).unwrap_or("");
+    assert_eq!(sys.matches("## Role profile: worker (source:").count(), 1, "{}", sys);
+    assert!(!sys.contains("## Role profile: angel"), "{}", sys);
 }
 
 #[test]

@@ -31,7 +31,11 @@ pub fn spawn_agent(paths: &OrdoPaths, rec: &Record, body: &str) -> Result<u32, O
     let mut cmd = Command::new(&bin);
     cmd.args(["run", "--name", &rec.family, "--profile", &rec.role,
         "--state-dir", &paths.state_dir.to_string_lossy()])
-        .current_dir(cwd)
+        .env("ORDUST_STATE_DIR", &paths.state_dir);
+    if let Some(parent) = rec.parent_id.as_deref().filter(|s| !s.is_empty()) {
+        cmd.env("ORDUST_PARENT_ID", parent);
+    }
+    cmd.current_dir(cwd)
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
