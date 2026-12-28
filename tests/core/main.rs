@@ -1,6 +1,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[path = "../compression.rs"]
+mod compression;
 #[path = "../config.rs"]
 mod config;
 #[path = "../context_prompt.rs"]

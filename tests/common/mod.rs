@@ -11,6 +11,17 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub fn decode_gzip(body: &[u8]) -> Vec<u8> {
+    let mut decoder = flate2::read::GzDecoder::new(body);
+    let mut out = Vec::new();
+    let _ = decoder.read_to_end(&mut out);
+    out
+}
+
+pub fn is_gzip_header(headers: &HashMap<String, String>) -> bool {
+    headers.get("content-encoding").map(|v| v.to_ascii_lowercase().contains("gzip")).unwrap_or(false)
+}
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -104,6 +115,8 @@ fn trickle_wait(stream: &std::net::TcpStream, wait: Duration) -> bool {
 pub struct FakeServer {
     pub url: String,
     pub requests: Arc<Mutex<Vec<Value>>>,
+    pub header_log: Arc<Mutex<Vec<HashMap<String, String>>>>,
+    pub reject_gzip: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     pub handle: Option<thread::JoinHandle<()>>,
 }
@@ -114,7 +127,11 @@ impl FakeServer {
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let headers = Arc::new(Mutex::new(Vec::new()));
+        let reject_gzip = Arc::new(AtomicBool::new(false));
         let reqs = requests.clone();
+        let hdrs = headers.clone();
+        let reject_thread = reject_gzip.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = stop.clone();
         let handle = thread::spawn(move || {
@@ -137,6 +154,7 @@ impl FakeServer {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut path = String::new();
                 let mut content_length = 0usize;
+                let mut seen = HashMap::new();
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -148,8 +166,13 @@ impl FakeServer {
                     if path.is_empty() {
                         path = line.split_whitespace().nth(1).unwrap_or("").to_string();
                     }
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        content_length = v.trim().parse().unwrap_or(0);
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim().to_ascii_lowercase();
+                        let value = v.trim().to_string();
+                        if key == "content-length" {
+                            content_length = value.parse().unwrap_or(0);
+                        }
+                        seen.insert(key, value);
                     }
                 }
                 let mut body = vec![0u8; content_length];
@@ -159,6 +182,13 @@ impl FakeServer {
                     let _ = stream.flush();
                     continue;
                 }
+                hdrs.lock().unwrap().push(seen.clone());
+                if reject_thread.load(Ordering::Relaxed) && is_gzip_header(&seen) {
+                    let _ = stream.write_all(http_response("415 Unsupported Media Type", "gzip not supported").as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
+                let body = if is_gzip_header(&seen) { decode_gzip(&body) } else { body };
                 let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let is_summary = parsed["stream"] == false;
                 reqs.lock().unwrap().push(parsed);
@@ -202,7 +232,11 @@ impl FakeServer {
                 }
             }
         });
-        Self { url, requests, stop, handle: Some(handle) }
+        Self { url, requests, header_log: headers, reject_gzip, stop, handle: Some(handle) }
+    }
+
+    pub fn headers(&self) -> Vec<HashMap<String, String>> {
+        self.header_log.lock().unwrap().clone()
     }
 
     pub fn requests(&self) -> Vec<Value> {

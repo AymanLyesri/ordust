@@ -101,7 +101,8 @@ impl FakeServer {
                     let _ = stream.flush();
                     continue 'accept;
                 }
-                if let Ok(v) = serde_json::from_slice::<Value>(&body) {
+                let decoded = if body.starts_with(&[0x1f, 0x8b]) { crate::common::decode_gzip(&body) } else { body };
+                if let Ok(v) = serde_json::from_slice::<Value>(&decoded) {
                     reqs.lock().unwrap().push(v);
                 }
                 let _ = tx.send(());

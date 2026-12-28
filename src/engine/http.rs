@@ -1,8 +1,12 @@
 use crate::config::credential::{auth_headers, ensure_token, force_refresh};
 use crate::types::{check_cancelled, Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::AtomicBool;
+use std::sync::{LazyLock, Mutex};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -64,6 +68,23 @@ pub(crate) fn tool_schemas() -> Value {
 
 const MAX_RETRY_AFTER_MS: u64 = 30_000;
 
+static COMPRESSION_DISABLED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn gzip_payload(payload: &str) -> Option<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::new(6));
+    encoder.write_all(payload.as_bytes()).ok()?;
+    let bytes = encoder.finish().ok()?;
+    (bytes.len() < payload.len()).then_some(bytes)
+}
+
+fn compression_disabled(base_url: &str) -> bool {
+    COMPRESSION_DISABLED.lock().unwrap().contains(base_url)
+}
+
+fn disable_compression(base_url: &str) {
+    COMPRESSION_DISABLED.lock().unwrap().insert(base_url.to_string());
+}
+
 fn retry_after_ms(response: &ureq::Response) -> Option<u64> {
     let raw = response.header("retry-after")?.trim();
     let seconds: u64 = raw.parse().ok()?;
@@ -77,17 +98,24 @@ fn post_with_retries<T>(
     cancel: &AtomicBool,
     mut handle: impl FnMut(Box<dyn Read + Send>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+    let base_url = config.base_url.trim_end_matches('/').to_string();
+    let url = format!("{}/chat/completions", base_url);
     let payload = serde_json::to_string(body).map_err(|e| format!("serialize request: {}", e))?;
-    let mut last_error = String::new();
+    let mut last_error;
     let mut refreshed = false;
-    for attempt in 0..=config.max_retries {
+    let mut attempt = 0usize;
+    loop {
         check_cancelled(cancel)?;
         let mut retry_after: Option<u64> = None;
         ensure_token(config, cancel)?;
+        let compressed = if compression_disabled(&base_url) { None } else { gzip_payload(&payload) };
+        let gzipped = compressed.is_some();
         let mut req = ureq::post(&url)
             .set("Content-Type", "application/json")
             .set("Accept", accept);
+        if gzipped {
+            req = req.set("Content-Encoding", "gzip");
+        }
         let headers = auth_headers(config);
         if !headers.contains_key("Authorization") {
             req = req.set("Authorization", &format!("Bearer {}", config.api_key));
@@ -95,7 +123,11 @@ fn post_with_retries<T>(
         for (k, v) in &headers {
             req = req.set(k.as_str(), v.as_str());
         }
-        match req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload) {
+        let response = match &compressed {
+            Some(bytes) => req.timeout(Duration::from_secs(config.request_timeout_s)).send_bytes(bytes),
+            None => req.timeout(Duration::from_secs(config.request_timeout_s)).send_string(&payload),
+        };
+        match response {
             Ok(response) => return handle(Box::new(response.into_reader())),
             Err(ureq::Error::Status(401, r)) => {
                 let mut detail = String::new();
@@ -109,6 +141,10 @@ fn post_with_retries<T>(
                 continue;
             }
             Err(ureq::Error::Status(code, r)) => {
+                if gzipped && (code == 400 || code == 415 || code == 422) {
+                    disable_compression(&base_url);
+                    continue;
+                }
                 if code == 429 || code == 503 {
                     retry_after = retry_after_ms(&r);
                 }
@@ -130,6 +166,7 @@ fn post_with_retries<T>(
             check_cancelled(cancel)?;
             thread::sleep(Duration::from_millis(25).min(deadline - Instant::now()));
         }
+        attempt += 1;
     }
     if refreshed {
         return Err(format!("{} (after credential refresh)", last_error));
@@ -309,5 +346,23 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
         Some(other) => Err(format!("request stopped: finish_reason={}", other)),
         None if saw_done => Err("truncated SSE: missing finish_reason".into()),
         None => Err("truncated SSE: stream ended before completion".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gzip_payload;
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
+    #[test]
+    fn small_payload_stays_uncompressed_and_large_payload_roundtrips() {
+        assert!(gzip_payload("{}").is_none());
+        let plain = "a".repeat(4096);
+        let compressed = gzip_payload(&plain).unwrap();
+        assert!(compressed.len() < plain.len());
+        let mut decoded = String::new();
+        GzDecoder::new(&compressed[..]).read_to_string(&mut decoded).unwrap();
+        assert_eq!(decoded, plain);
     }
 }
