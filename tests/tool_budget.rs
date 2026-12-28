@@ -109,8 +109,24 @@ fn tool_output_cap_config_default_precedence_and_validation() {
     clean.insert("OPENAI_API_KEY".into(), "k".into());
     clean.insert("ORDUST_MODEL".into(), "m".into());
     let defaults = resolve(CliOverrides::default(), &clean).unwrap();
-    assert_eq!(defaults.config.tool_output_cap, DEFAULT_TOOL_OUTPUT_CAP);
+    assert_eq!(DEFAULT_TOOL_OUTPUT_CAP, 50 * 1024);
+    assert_eq!(defaults.config.tool_output_cap, 50 * 1024);
     assert_eq!(defaults.config.max_session_tokens, DEFAULT_MAX_SESSION_TOKENS);
+
+    fs::write(&path, r#"{"api_key":"k","model":"m","tool_output_cap":51200}"#).unwrap();
+    assert_eq!(resolve(CliOverrides::default(), &no_env_cap).unwrap().config.tool_output_cap, 51200);
+    fs::write(&path, r#"{"api_key":"k","model":"m","tool_output_cap":51201}"#).unwrap();
+    let err = resolve(CliOverrides::default(), &no_env_cap).unwrap_err();
+    assert!(err.contains("tool_output_cap must be between 1 and 51200 bytes"), "{}", err);
+    let mut env_high = no_env_cap.clone();
+    env_high.insert("ORDUST_TOOL_OUTPUT_CAP".into(), "51201".into());
+    let err = resolve(CliOverrides::default(), &env_high).unwrap_err();
+    assert!(err.contains("tool_output_cap must be between 1 and 51200 bytes"), "{}", err);
+    let (over_high, _) = parse_args(["--tool-output-cap", "51201"].into_iter().map(str::to_string), false).unwrap();
+    let err = resolve(over_high, &no_env_cap).unwrap_err();
+    assert!(err.contains("tool_output_cap must be between 1 and 51200 bytes"), "{}", err);
+    let (over_max, _) = parse_args(["--tool-output-cap", "51200"].into_iter().map(str::to_string), false).unwrap();
+    assert_eq!(resolve(over_max, &no_env_cap).unwrap().config.tool_output_cap, 51200);
 }
 
 #[test]
@@ -145,10 +161,10 @@ fn tool_output_cap_applies_to_bash_read_grep_and_glob_with_markers() {
     assert_eq!(results.len(), 4, "results: {:?}", results);
     for result in &results {
         assert!(result.contains("... [truncated"), "not truncated: {}", &result[..result.len().min(120)]);
-        assert!(result.chars().count() <= 360, "cap exceeded: {}", result.chars().count());
+        assert!(result.len() <= 300, "byte cap exceeded: {}", result.len());
     }
-    assert!(results[1].contains("chars"), "read marker should report omitted chars: {}", results[1]);
-    assert!(results[0].contains("lines"), "bash line cap should report omitted lines: {}", results[0]);
+    assert!(results[1].contains("bytes"), "read marker should report omitted bytes: {}", results[1]);
+    assert!(results[0].contains("bytes"), "bash marker should report omitted bytes: {}", results[0]);
     drop(server);
 }
 
@@ -159,10 +175,17 @@ fn default_line_cap_bounds_many_short_lines_and_huge_file_read() {
     fs::create_dir_all(&cwd).unwrap();
     let lines: String = (1..=600).map(|i| format!("row{}\n", i)).collect();
     fs::write(cwd.join("many.txt"), &lines).unwrap();
+    let tall: String = (1..=2500).map(|i| format!("row{}-{}\n", i, "x".repeat(30))).collect();
+    fs::write(cwd.join("tall.txt"), &tall).unwrap();
+    let long = "L".repeat(60_000);
+    fs::write(cwd.join("long.txt"), &long).unwrap();
+    let utf8 = "é".repeat(30_000);
+    fs::write(cwd.join("utf8.txt"), &utf8).unwrap();
     let calls = vec![
-        tool_frame(0, Some("c1"), Some("bash"), Some(&json!({"command": "cat many.txt"}).to_string()), None),
-        tool_frame(1, Some("c2"), Some("read"), Some(&json!({"path": "many.txt"}).to_string()), None),
-        tool_frame(2, Some("c3"), Some("grep"), Some(&json!({"pattern": "row"}).to_string()), Some("tool_calls")),
+        tool_frame(0, Some("c1"), Some("read"), Some(&json!({"path": "many.txt"}).to_string()), None),
+        tool_frame(1, Some("c2"), Some("read"), Some(&json!({"path": "tall.txt"}).to_string()), None),
+        tool_frame(2, Some("c3"), Some("read"), Some(&json!({"path": "long.txt"}).to_string()), None),
+        tool_frame(3, Some("c4"), Some("read"), Some(&json!({"path": "utf8.txt"}).to_string()), Some("tool_calls")),
     ];
     let server = FakeServer::start(vec![
         Reply::sse(&calls),
@@ -175,11 +198,56 @@ fn default_line_cap_bounds_many_short_lines_and_huge_file_read() {
     let history = raw.lines().rev().find_map(|l| serde_json::from_str::<Vec<ordust::Message>>(l).ok()).unwrap();
     let results: Vec<&str> = history.iter().filter(|m| m.role == "tool")
         .map(|m| m.content.as_deref().unwrap_or("")).collect();
-    assert_eq!(results.len(), 3);
-    for result in results {
+    assert_eq!(results.len(), 4);
+    assert_eq!(results[0], lines.trim_end(), "600 lines fit in 50KB/2000-line cap");
+    for result in &results[1..] {
         assert!(result.contains("... [truncated"), "not truncated: {}", &result[..result.len().min(120)]);
-        assert!(result.chars().count() <= 4096 + 300, "cap exceeded: {}", result.chars().count());
+        assert!(result.len() <= 50 * 1024, "byte cap exceeded: {}", result.len());
+        assert!(result.lines().count() <= 2000, "line cap exceeded: {}", result.lines().count());
+        assert!(!result.contains('\u{FFFD}'), "invalid UTF-8 boundary in truncated output");
     }
+    assert!(results[1].contains("bytes") && results[1].contains("lines"), "tall marker: {}", &results[1][..results[1].len().min(200)]);
+    assert!(results[2].contains("bytes"), "long marker: {}", &results[2][..results[2].len().min(200)]);
+    drop(server);
+}
+
+#[test]
+fn universal_hard_cap_covers_write_edit_spawn_and_errors() {
+    let sb = sandbox("universal-cap");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(&cwd).unwrap();
+    let huge = format!("{}MARKER{}", "X".repeat(3900), "X".repeat(3900));
+    let child_text = "C".repeat(4000);
+    let calls = vec![
+        tool_frame(0, Some("c1"), Some("write"), Some(&json!({"path": "a.txt", "content": huge}).to_string()), None),
+        tool_frame(1, Some("c2"), Some("edit"), Some(&json!({"path": "a.txt", "old": "MARKER", "new": "Y".repeat(3900)}).to_string()), None),
+        tool_frame(2, Some("c3"), Some("spawn_agent"), Some(&json!({"prompt": "hi"}).to_string()), None),
+        tool_frame(3, Some("c4"), Some("spawn_agent"), Some(&json!({"prompt": "hi", "role": "z".repeat(4000)}).to_string()), None),
+        tool_frame(4, Some("c5"), Some("unknown_tool"), Some(&json!({}).to_string()), Some("tool_calls")),
+    ];
+    let server = FakeServer::start(vec![
+        Reply::sse(&calls),
+        Reply::sse(&[text_frame(&child_text, Some("stop"))]),
+        Reply::sse(&[text_frame("done", Some("stop"))]),
+    ]);
+    let (ok, _, stderr) = run_with_env(&server.url, "root", &cwd, &sb.root, &sb.state, &["--tool-output-cap", "1000"]);
+    assert!(ok, "stderr: {}", stderr);
+    let state = load_state(&sb.state).unwrap();
+    let raw = fs::read_to_string(&state.agents[0].session_file).unwrap();
+    let history = raw.lines().rev().find_map(|l| serde_json::from_str::<Vec<ordust::Message>>(l).ok()).unwrap();
+    let results: Vec<&str> = history.iter().filter(|m| m.role == "tool")
+        .map(|m| m.content.as_deref().unwrap_or("")).collect();
+    assert_eq!(results.len(), 5, "results: {:?}", results.iter().map(|r| &r[..r.len().min(60)]).collect::<Vec<_>>());
+    for result in &results {
+        assert!(result.len() <= 1000, "cap exceeded: {} bytes", result.len());
+        assert!(result.lines().count() <= 2000, "line cap exceeded");
+        assert!(!result.contains('\u{FFFD}'), "invalid UTF-8 boundary");
+    }
+    assert!(results[0].contains("... [truncated") && results[0].contains("bytes"), "write diff not capped: {}", &results[0][..results[0].len().min(120)]);
+    assert!(results[1].contains("... [truncated") && results[1].contains("bytes"), "edit diff not capped: {}", &results[1][..results[1].len().min(120)]);
+    assert!(results[2].contains("... [truncated") && results[2].contains("bytes"), "spawn_agent output not capped: {}", &results[2][..results[2].len().min(120)]);
+    assert!(results[3].starts_with("error:") && results[3].contains("... [truncated"), "tool error not capped: {}", &results[3][..results[3].len().min(120)]);
+    assert_eq!(results[4], "error: unknown tool unknown_tool", "short outputs unchanged: {}", results[4]);
     drop(server);
 }
 
