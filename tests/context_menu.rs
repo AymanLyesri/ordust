@@ -105,6 +105,58 @@ fn workspace_right_click_delete_arms_existing_confirm_flow() {
 }
 
 #[test]
+fn agent_kebab_and_right_click_open_close_agent_menu_without_changing_selection() {
+    use ordust::gui::model::{hit_test, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, AGENT_ROW_HEIGHT, ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT};
+    let sb = sandbox("ctxmenu-agent");
+    let mut state = fixture_state(&sb);
+    state.agents.push(agent("a2", "kid", &sb.root, &sb.state));
+    state.agents[1].parent_id = Some("a1".into());
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
+    let g = ordust::gui::model::LayoutGeometry {
+        sidebar_width: 300.0,
+        header_height: HEADER_HEIGHT,
+        row_height: ROW_HEIGHT,
+        arrow_width: ARROW_WIDTH,
+        row_count: view.rows.len(),
+        input_top: 650.0,
+        footer_top: 690.0,
+    };
+    let menu_x = g.sidebar_width - AGENT_MENU_RIGHT - AGENT_MENU_WIDTH / 2.0;
+    let row_top = |rows: &[TreeRow], idx: usize| -> f32 {
+        HEADER_HEIGHT + rows.iter().take(idx).map(|r| match r {
+            TreeRow::Agent { .. } => AGENT_ROW_HEIGHT,
+            _ => ROW_HEIGHT,
+        }).sum::<f32>()
+    };
+    let child_idx = view.rows.iter().position(|r| matches!(r, TreeRow::Agent { agent, .. } if agent.id == "a2")).unwrap();
+    let parent_idx = view.rows.iter().position(|r| matches!(r, TreeRow::Agent { agent, .. } if agent.id == "a1")).unwrap();
+    view.select_agent("a1");
+    let selected_before = view.selected;
+
+    for idx in [parent_idx, child_idx] {
+        let y = row_top(&view.rows, idx) + AGENT_ROW_HEIGHT / 2.0;
+        assert_eq!(hit_test(menu_x, y, &g, &view.rows), ordust::gui::model::ClickTarget::AgentMenu(idx));
+        assert_eq!(hit_test(100.0, y, &g, &view.rows), ordust::gui::model::ClickTarget::SidebarRow(idx));
+        assert_eq!(view.click_target(ordust::gui::model::ClickTarget::AgentMenu(idx)), Action::Redraw);
+        assert_eq!(view.selected, selected_before, "kebab must not change selection");
+        assert!(view.context_menu.is_open());
+        assert_eq!(view.context_menu.items.len(), 1);
+        assert_eq!(view.context_menu.items[0].label, "Close agent");
+        assert!(view.context_menu.items[0].destructive);
+        assert_eq!(view.context_menu.items[0].action, Action::Remove { agent_id: if idx == parent_idx { "a1" } else { "a2" }.into() });
+        assert!(view.context_menu.hint.contains("Esc"));
+        assert_eq!(view.handle_key(key("down")), Action::Redraw);
+        assert_eq!(view.handle_key(key("enter")), Action::Remove { agent_id: if idx == parent_idx { "a1" } else { "a2" }.into() });
+        assert!(!view.context_menu.is_open());
+    }
+
+    assert!(view.open_agent_context_menu(child_idx, menu_x, row_top(&view.rows, child_idx) + 6.0));
+    assert_eq!(view.context_menu.items[0].action, Action::Remove { agent_id: "a2".into() });
+    assert_eq!(view.handle_key(key("escape")), Action::Redraw);
+    assert!(!view.context_menu.is_open());
+}
+
+#[test]
 fn message_right_click_revert_maps_every_line_of_a_message() {
     let sb = sandbox("ctxmenu-lines");
     let history = vec![

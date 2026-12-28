@@ -65,7 +65,7 @@ fn detail_y(rows: &[TreeRow], idx: usize) -> f32 {
 }
 
 #[test]
-fn tree_geometry_renders_rails_and_connectors_to_depth_three() {
+fn tree_geometry_emits_parents_before_descendants_to_depth_three() {
     let state_dir = sandbox("gui-geometry");
     let state = State {
         ui: Default::default(),
@@ -84,22 +84,20 @@ fn tree_geometry_renders_rails_and_connectors_to_depth_three() {
     assert_eq!(titles, vec![
         "▾ proj (6)",
         "○ worker-a",
-        "    ○ ├─ worker-b",
-        "      │ ○ ├─ worker-c",
-        "      │   │ ○ └─ worker-d",
-        "      │ ○ └─ worker-y",
-        "    ○ └─ worker-z",
+        "○ worker-b",
+        "○ worker-c",
+        "○ worker-d",
+        "○ worker-y",
+        "○ worker-z",
     ]);
+    let depths: Vec<usize> = view.rows.iter().filter_map(|r| match r {
+        TreeRow::Agent { depth, .. } => Some(*depth),
+        _ => None,
+    }).collect();
+    assert_eq!(depths, vec![0, 1, 2, 3, 2, 1]);
     let details: Vec<String> = view.rows.iter()
         .filter_map(tree_detail_line).collect();
-    assert_eq!(details, vec![
-        "    │ wt",
-        "    │   │ wt",
-        "    │   │   │ wt",
-        "    │   │         wt",
-        "    │         wt",
-        "          wt",
-    ]);
+    assert_eq!(details, vec!["wt", "wt", "wt", "wt", "wt", "wt"]);
 }
 
 #[test]
@@ -162,13 +160,13 @@ fn worktree_detail_shows_home_basename_and_cached_git_branch() {
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let details: Vec<String> = view.rows.iter().filter_map(tree_detail_line).collect();
     let home_detail = match git_branch(&home) {
-        Some(b) => format!("      ~ · {}", b),
-        None => "      ~".into(),
+        Some(b) => format!("~ · {}", b),
+        None => "~".into(),
     };
     assert_eq!(details, vec![
-        format!("      {} · feature-tree", repo.file_name().unwrap().to_str().unwrap()),
+        format!("{} · feature-tree", repo.file_name().unwrap().to_str().unwrap()),
         home_detail,
-        "      wt".into(),
+        "wt".into(),
     ]);
 }
 
@@ -184,7 +182,7 @@ fn tree_labels_and_worktree_text_truncate_at_80_codepoints() {
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     assert_eq!(format_tree_row(&view.rows[1], 0), format!("○ {}", "n".repeat(80)));
-    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), format!("      {}", "c".repeat(80)));
+    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), "c".repeat(80));
 }
 
 #[test]
@@ -224,6 +222,36 @@ fn collapse_hides_descendants_and_hit_test_ignores_hidden_and_gap_rows() {
     assert_eq!(view.selected, 2);
     assert_eq!(view.handle_key(key("up")), ordust::gui::model::Action::Redraw);
     assert_eq!(view.selected, 0, "keyboard navigation skips gap rows");
+}
+
+#[test]
+fn linked_tree_places_child_below_parent_even_when_status_and_workspace_disagree() {
+    let state_dir = sandbox("gui-linked");
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+        ],
+        agents: vec![
+            agent("smoke", "worker-smoke", Some("angel"), "w2", "working", 3, "/work/wt"),
+            agent("angel", "angel", None, "w1", "done", 1, "/work/wt"),
+            agent("fix", "worker-fix", Some("angel"), "w1", "idle", 4, "/work/wt"),
+            agent("orphan", "scout-orphan", Some("missing"), "w1", "working", 2, "/work/wt"),
+        ],
+    };
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    let entries: Vec<(usize, &str)> = view.rows.iter().filter_map(|r| match r {
+        TreeRow::Agent { agent, depth, .. } => Some((*depth, agent.id.as_str())),
+        _ => None,
+    }).collect();
+    let pos = |id: &str| entries.iter().position(|(_, x)| *x == id).expect(id);
+    assert!(pos("angel") < pos("smoke"), "parent must precede child: {:?}", entries);
+    assert!(pos("angel") < pos("fix"), "parent must precede child: {:?}", entries);
+    assert_eq!(entries[pos("smoke")].0, 1, "child must be inside parent panel");
+    assert_eq!(entries[pos("fix")].0, 1, "child must be inside parent panel");
+    assert!(entries.iter().any(|(_, id)| *id == "orphan"), "orphans stay roots");
+    assert_eq!(entries[pos("orphan")].0, 0);
 }
 
 #[test]

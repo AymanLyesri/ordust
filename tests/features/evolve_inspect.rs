@@ -167,6 +167,13 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_eq!(agent.value["state"]["parent_id"], Value::Null);
     assert!(agent.value["state"]["session_file"].is_string());
     assert!(agent.value["state"]["model"].is_string());
+    let menu_x = g.sidebar_width - 12.0;
+    assert_eq!(hit_test(menu_x, HEADER_HEIGHT + ROW_HEIGHT + 10.0, &g, &v.rows), ClickTarget::AgentMenu(1));
+    let menu = inspect(&v, menu_x, HEADER_HEIGHT + ROW_HEIGHT + 10.0);
+    assert_schema(&menu, "agent-menu-a1");
+    assert_eq!(menu.value["kind"], "button");
+    assert_eq!(menu.value["action"], "open-agent-menu");
+    assert_eq!(menu.value["bounds"]["w"], 24);
     let plus = inspect(&v, g.sidebar_width - 10.0, 20.0);
     assert_schema(&plus, "new-workspace");
     assert_eq!(plus.value["action"], "pick-folder");

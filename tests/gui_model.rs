@@ -1,8 +1,8 @@
 use ordust::gui::model::{
     compact_path, context_tokens, format_tree_row, hit_test, messages_to_lines,
-    needs_attention, status_bar_text, status_glyph, tree_detail_line, AGENT_ROW_HEIGHT, ClickTarget,
-    EngineEvent, Focus, GuiState, KeyInput, LayoutGeometry, Message, State, TranscriptKind, TreeRow,
-    Workspace,
+    needs_attention, status_bar_text, status_glyph, tree_detail_line, tree_waiting_text,
+    AGENT_ROW_HEIGHT, ClickTarget, EngineEvent, Focus, GuiState, KeyInput, LayoutGeometry, Message,
+    State, TranscriptKind, TreeRow, Workspace, WAITING_GLYPH,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -100,11 +100,12 @@ fn sidebar_rows_show_workspaces_indented_agents_status_and_queued() {
     assert_eq!(needs_attention("working"), None);
     assert_eq!(needs_attention("done"), None);
     assert_eq!(format_tree_row(&view.rows[0], 0), "▾ proj (2)");
-    assert_eq!(format_tree_row(&view.rows[1], 0), "✓ root-name");
-    assert_eq!(format_tree_row(&view.rows[2], 3), "    ● └─ kid-name  3 queued");
+    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name", WAITING_GLYPH));
+    assert_eq!(tree_waiting_text(&view.rows[1]), Some("waiting on 1 child"));
+    assert_eq!(format_tree_row(&view.rows[2], 3), "● kid-name  3 queued");
     assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
-    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), "    │ proj");
-    assert_eq!(tree_detail_line(&view.rows[2]).unwrap(), "          proj");
+    assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), "proj");
+    assert_eq!(tree_detail_line(&view.rows[2]).unwrap(), "proj");
     assert_eq!(tree_detail_line(&view.rows[0]), None);
 }
 
@@ -394,6 +395,33 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
 }
 
 #[test]
+fn waiting_parent_uses_nerd_sleep_glyph_and_waits_for_active_descendants() {
+    use ordust::gui::model::{tree_waiting_text, waiting_descendants, WAITING_GLYPH};
+    let state_dir = sandbox("gui-waiting");
+    let mut state = fixture();
+    let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
+    assert_eq!(waiting_descendants(&state, &state.agents[0]), 1);
+    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name", WAITING_GLYPH));
+    assert_eq!(tree_waiting_text(&view.rows[1]), Some("waiting on 1 child"));
+    assert_eq!(format_tree_row(&view.rows[2], 0), "● kid-name");
+
+    state.agents[1].status = "done".into();
+    view.refresh_state(state.clone());
+    assert_eq!(waiting_descendants(&state, &state.agents[0]), 0);
+    assert_eq!(format_tree_row(&view.rows[1], 0), "✓ root-name");
+    assert_eq!(tree_waiting_text(&view.rows[1]), Some("1 child"));
+
+    state.agents[0].status = "error".into();
+    state.agents[1].status = "working".into();
+    view.refresh_state(state.clone());
+    assert_eq!(format_tree_row(&view.rows[1], 0), "✗ root-name  error");
+
+    state.agents[0].status = "blocked".into();
+    view.refresh_state(state);
+    assert_eq!(format_tree_row(&view.rows[1], 0), "? root-name  needs you");
+}
+
+#[test]
 fn blocked_agent_shows_needs_you_badge_status_hint_and_reply_action() {
     let state_dir = sandbox("gui-blocked");
     let mut state = fixture();
@@ -442,7 +470,7 @@ fn status_bar_reports_usage_and_badges_stay_error_only() {
     assert!(text.contains("/work/proj"), "{}", text);
     assert!(!text.contains('\n'));
 
-    assert_eq!(format_tree_row(&view.rows[1], 2), "○ root-name  2 queued");
+    assert_eq!(format_tree_row(&view.rows[1], 2), format!("{} root-name  2 queued", WAITING_GLYPH));
     assert_eq!(needs_attention("idle"), None);
     assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
     view.toggle_collapse("w1");

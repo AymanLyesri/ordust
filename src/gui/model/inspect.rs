@@ -1,8 +1,10 @@
 use super::{
-    empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten, status_bar_parts, GuiState,
-    LayoutGeometry, TreeRow, CARD_MARGIN, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD,
-    CONTEXT_MENU_ROW_HEIGHT, HELP_ROW_HEIGHT, HELP_WIDTH, MENTION_ROW_HEIGHT, PALETTE_ROW_HEIGHT,
-    PALETTE_WIDTH, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, STATUS_HEIGHT,
+    empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten, status_bar_parts,
+    tree_row_top, GuiState, LayoutGeometry, TreeRow, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH,
+    AGENT_ROW_HEIGHT, CARD_MARGIN, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD,
+    CONTEXT_MENU_ROW_HEIGHT, HEADER_HEIGHT, HELP_ROW_HEIGHT, HELP_WIDTH, MENTION_ROW_HEIGHT,
+    PALETTE_ROW_HEIGHT, PALETTE_WIDTH, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
+    STATUS_HEIGHT,
 };
 use serde_json::{json, Value};
 
@@ -200,7 +202,7 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
     let g = req.geometry;
     let idx = match target {
         super::ClickTarget::SidebarRow(i) | super::ClickTarget::ToggleCollapse(i)
-        | super::ClickTarget::WorkspaceRemoveButton(i) => i,
+        | super::ClickTarget::WorkspaceRemoveButton(i) | super::ClickTarget::AgentMenu(i) => i,
         _ => return None,
     };
     let row = view.rows.get(idx)?;
@@ -214,31 +216,32 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
                 _ => (format!("workspace-{}", workspace.id), workspace.name.clone(), "select-workspace"),
             };
             let h = g.row_height;
-            let y = g.header_height + view.rows.iter().take(idx).map(|r| match r {
-                TreeRow::Agent { .. } => super::AGENT_ROW_HEIGHT,
-                _ => g.row_height,
-            }).sum::<f32>();
+            let y = tree_row_top(&view.rows, idx, g.header_height);
             Some(build("main", "src/gui/view/render/sidebar.rs", &id, "workspace-row", &label,
                 &workspace.path, (0.0, y, g.sidebar_width, h), action,
                 json!({ "collapsed": collapsed, "agent_count": agent_count, "verify": workspace.verify, "path": workspace.path })))
         }
-        TreeRow::Agent { agent, depth, .. } => {
+        TreeRow::Agent { agent, depth, waiting, .. } => {
             let queued = view.queued.get(&agent.id).copied().unwrap_or(0);
             let title = format_tree_row_at(row, queued, view.spinner_tick);
-            let h = super::AGENT_ROW_HEIGHT;
-            let y = g.header_height + view.rows.iter().take(idx).map(|r| match r {
-                TreeRow::Agent { .. } => super::AGENT_ROW_HEIGHT,
-                _ => g.row_height,
-            }).sum::<f32>();
+            let h = AGENT_ROW_HEIGHT;
+            let y = tree_row_top(&view.rows, idx, HEADER_HEIGHT);
+            let state = json!({
+                "depth": depth, "selected": view.selected == idx, "status": agent.status,
+                "profile": agent.profile, "cwd": agent.cwd, "queued": queued,
+                "model": agent.model.clone().unwrap_or_else(|| view.effective_model().to_string()),
+                "parent_id": agent.parent_id, "session_file": agent.session_file,
+                "pending_question": agent.pending_question, "pending_approval": agent.pending_approval,
+                "waiting": waiting
+            });
+            if matches!(target, super::ClickTarget::AgentMenu(_)) {
+                return Some(build("main", "src/gui/view/render/sidebar.rs",
+                    &format!("agent-menu-{}", agent.id), "button", "Agent menu", "⋯",
+                    (g.sidebar_width - AGENT_MENU_WIDTH - AGENT_MENU_RIGHT, y,
+                        AGENT_MENU_WIDTH, AGENT_ROW_HEIGHT), "open-agent-menu", state));
+            }
             Some(build("main", "src/gui/view/render/sidebar.rs", &format!("agent-{}", agent.id),
-                "agent-row", &agent.name, &title, (0.0, y, g.sidebar_width, h), "select-agent",
-                json!({
-                    "depth": depth, "selected": view.selected == idx, "status": agent.status,
-                    "profile": agent.profile, "cwd": agent.cwd, "queued": queued,
-                    "model": agent.model.clone().unwrap_or_else(|| view.effective_model().to_string()),
-                    "parent_id": agent.parent_id, "session_file": agent.session_file,
-                    "pending_question": agent.pending_question, "pending_approval": agent.pending_approval
-                })))
+                "agent-row", &agent.name, &title, (0.0, y, g.sidebar_width, h), "select-agent", state))
         }
         TreeRow::Gap => None,
     }
