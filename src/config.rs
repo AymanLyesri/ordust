@@ -1,6 +1,6 @@
 pub mod credential;
 
-use crate::{parse_pricing, Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS, DEFAULT_TOOL_OUTPUT_CAP};
+use crate::{parse_pricing, Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS, DEFAULT_TOOL_OUTPUT_CAP, HARD_MAX_TOOL_OUTPUT_BYTES};
 use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
@@ -218,7 +218,11 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let tool_output_cap = overrides.tool_output_cap
         .map(|n| n as u64)
         .or(positive_u64("ORDUST_TOOL_OUTPUT_CAP", "tool_output_cap", file.tool_output_cap.map(|n| n as u64))?)
-        .unwrap_or(DEFAULT_TOOL_OUTPUT_CAP as u64) as usize;
+        .unwrap_or(DEFAULT_TOOL_OUTPUT_CAP as u64);
+    if tool_output_cap == 0 || tool_output_cap > HARD_MAX_TOOL_OUTPUT_BYTES as u64 {
+        return Err(format!("tool_output_cap must be between 1 and {} bytes (CLI --tool-output-cap, env ORDUST_TOOL_OUTPUT_CAP, or JSON tool_output_cap)", HARD_MAX_TOOL_OUTPUT_BYTES));
+    }
+    let tool_output_cap = tool_output_cap as usize;
     let max_session_tokens = overrides.max_session_tokens
         .or(nonneg_u64("ORDUST_MAX_SESSION_TOKENS", "max_session_tokens", file.max_session_tokens)?)
         .unwrap_or(DEFAULT_MAX_SESSION_TOKENS);

@@ -14,9 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use crate::state::{new_agent, set_blocked};
 use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
-use crate::{MAX_CHILDREN, MAX_DEPTH};
-
-const MAX_OUTPUT_LINES: usize = 200;
+use crate::{HARD_MAX_TOOL_OUTPUT_BYTES, MAX_CHILDREN, MAX_DEPTH, MAX_OUTPUT_LINES};
 use crate::engine::run_agent;
 
 fn resolve_path(path: &str, cwd: &Path) -> PathBuf {
@@ -66,6 +64,12 @@ pub(crate) fn needs_approval(name: &str, args: &Value, cwd: &Path, mode: Permiss
 }
 
 pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool) -> String {
+    let cap = rt.config.tool_output_cap.min(HARD_MAX_TOOL_OUTPUT_BYTES);
+    let result = execute_tool_inner(name, arguments, rt, ctx, cancel, cap);
+    truncate(&result, cap)
+}
+
+fn execute_tool_inner(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool, cap: usize) -> String {
     if cancel.load(Ordering::SeqCst) {
         return crate::CANCELLED.into();
     }
@@ -76,7 +80,6 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
     if !args.is_object() {
         return "error: tool arguments must be a JSON object".into();
     }
-    let cap = rt.config.tool_output_cap;
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
@@ -93,7 +96,7 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
             }
             let limit = args["limit"].as_u64().map(|n| n as usize).unwrap_or(usize::MAX);
             let selected: String = content.lines().skip(offset - 1).take(limit).collect::<Vec<_>>().join("\n");
-            truncate(&selected, cap)
+            truncate_head(&selected, cap)
         }
         "write" => {
             let (Some(path), Some(content)) = (path_of("path"), field("content")) else {
@@ -313,31 +316,90 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id
         None if cancel.load(Ordering::SeqCst) => "cancelled".into(),
         None => format!("timed out after {}s", timeout_s),
     };
-    format!("{}\n{}", header, truncate(&output, cap))
+    format!("{}\n{}", header, truncate_tail(&output, cap.saturating_sub(header.len() + 1)))
+}
+
+fn byte_prefix(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn byte_suffix(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut start = s.len() - max;
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
+}
+
+fn bounded_prefix(s: &str, max_bytes: usize, max_lines: usize) -> String {
+    let limited = if s.lines().count() > max_lines {
+        s.lines().take(max_lines).collect::<Vec<_>>().join("\n")
+    } else {
+        s.to_string()
+    };
+    byte_prefix(&limited, max_bytes).to_string()
+}
+
+fn bounded_suffix(s: &str, max_bytes: usize, max_lines: usize) -> String {
+    let limited = if s.lines().count() > max_lines {
+        let lines: Vec<&str> = s.lines().collect();
+        let start = lines.len().saturating_sub(max_lines);
+        lines[start..].join("\n")
+    } else {
+        s.to_string()
+    };
+    byte_suffix(&limited, max_bytes).to_string()
+}
+
+fn truncate_preview(s: &str, max: usize, head_share: usize) -> String {
+    let cap = max.min(HARD_MAX_TOOL_OUTPUT_BYTES);
+    let omit_bytes = s.len().saturating_sub(cap);
+    let omit_lines = s.lines().count().saturating_sub(MAX_OUTPUT_LINES);
+    if omit_bytes == 0 && omit_lines == 0 {
+        return s.to_string();
+    }
+    let marker = match (omit_bytes, omit_lines) {
+        (0, lines) => format!("... [truncated {} lines] ...", lines),
+        (bytes, 0) => format!("... [truncated {} bytes] ...", bytes),
+        (bytes, lines) => format!("... [truncated {} bytes, {} lines] ...", bytes, lines),
+    };
+    let sep = if head_share < 4 { 2 } else { 1 };
+    if marker.len() + sep > cap {
+        return bounded_prefix(s, cap, MAX_OUTPUT_LINES);
+    }
+    let budget = cap - marker.len() - sep;
+    let head_bytes = budget * head_share / 4;
+    let tail_bytes = budget - head_bytes;
+    let line_budget = MAX_OUTPUT_LINES.saturating_sub(sep);
+    let head_lines = line_budget * head_share / 4;
+    let tail_lines = line_budget - head_lines;
+    let head = bounded_prefix(s, head_bytes, head_lines);
+    let tail = bounded_suffix(s, tail_bytes, tail_lines);
+    if tail.is_empty() {
+        format!("{}\n{}", head, marker)
+    } else {
+        format!("{}\n{}\n{}", head, marker, tail)
+    }
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {
-    let char_count = s.chars().count();
-    let line_count = s.lines().count();
-    let char_omit = char_count.saturating_sub(max);
-    let line_omit = line_count.saturating_sub(MAX_OUTPUT_LINES);
-    if char_omit == 0 && line_omit == 0 {
-        return s.to_string();
-    }
-    let marker = match (char_omit, line_omit) {
-        (0, lines) => format!("... [truncated {} lines] ...", lines),
-        (chars, 0) => format!("... [truncated {} chars] ...", chars),
-        (chars, lines) => format!("... [truncated {} chars, {} lines] ...", chars, lines),
-    };
-    let (head_src, tail_src) = if line_omit > 0 {
-        let lines: Vec<&str> = s.lines().collect();
-        let head = lines[..MAX_OUTPUT_LINES * 3 / 4].join("\n");
-        let tail = lines[lines.len() - MAX_OUTPUT_LINES / 4..].join("\n");
-        (head, tail)
-    } else {
-        (s.to_string(), s.to_string())
-    };
-    let head: String = head_src.chars().take(max.saturating_mul(3) / 4).collect();
-    let tail: String = tail_src.chars().skip(tail_src.chars().count().saturating_sub(max / 4)).collect();
-    format!("{}\n{}\n{}", head, marker, tail)
+    truncate_preview(s, max, 3)
+}
+
+fn truncate_head(s: &str, max: usize) -> String {
+    truncate_preview(s, max, 4)
+}
+
+fn truncate_tail(s: &str, max: usize) -> String {
+    truncate_preview(s, max, 1)
 }
