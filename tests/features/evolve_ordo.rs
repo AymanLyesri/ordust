@@ -281,7 +281,6 @@ fn dispatch_queue_promotion_preserves_parent_id() {
         if !ordust::orchestration::registry::pid_alive(pid as u32) { break; }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    fs::write(&release, b"go").unwrap();
     let status = ordo(&state, &["status"], None, Some(script.to_str().unwrap()));
     assert!(status.status.success(), "{}", text(&status));
     assert_eq!(registry(&state)["worker-child-two"]["parent_id"], "a1-caller");
@@ -292,7 +291,9 @@ fn dispatch_queue_promotion_preserves_parent_id() {
     }
     let calls_text = fs::read_to_string(&calls).unwrap_or_default();
     assert_eq!(calls_text.matches("PARENT=a1-caller").count(), 2, "{}", calls_text);
+    fs::write(&release, b"go").unwrap();
     let _ = Command::new("kill").args(["-TERM", &promoted_pid.to_string()]).stderr(Stdio::null()).status();
+    wait_dead(promoted_pid);
 }
 
 #[test]
