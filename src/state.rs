@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,6 +58,36 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
         save_state(state_dir, &state)?;
     }
     Ok(state)
+}
+
+pub fn merge_external_state(local: &mut State, disk: &State, local_active: &HashSet<String>) -> bool {
+    let mut changed = false;
+    for dw in &disk.workspaces {
+        if let Some(lw) = local.workspaces.iter_mut().find(|w| w.id == dw.id) {
+            if serde_json::to_value(&*lw).ok() != serde_json::to_value(dw).ok() {
+                lw.clone_from(dw);
+                changed = true;
+            }
+        } else {
+            local.workspaces.push(dw.clone());
+            changed = true;
+        }
+    }
+    for da in &disk.agents {
+        if local_active.contains(&da.id) {
+            continue;
+        }
+        if let Some(la) = local.agents.iter_mut().find(|a| a.id == da.id) {
+            if serde_json::to_value(&*la).ok() != serde_json::to_value(da).ok() {
+                la.clone_from(da);
+                changed = true;
+            }
+        } else {
+            local.agents.push(da.clone());
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn session_path(state_dir: &Path, agent_id: &str) -> PathBuf {

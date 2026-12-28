@@ -399,3 +399,31 @@ fn run_root_reconciles_stale_working_agents() {
     assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "idle");
     assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
 }
+
+#[test]
+fn run_root_json_skips_stale_reconcile_when_live_gui_exists() {
+    let sb = sandbox("live-gui-run");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let server = FakeServer::start(vec![sse_response(&[text_frame("OK", Some("stop"))])], false);
+    let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        agents: vec![stale],
+    };
+    ordust::save_state(&sb.state, &state).unwrap();
+    let info = serde_json::json!({
+        "pid": std::process::id(),
+        "exe": "ordust",
+        "args": [],
+        "socket": "control.sock",
+        "started": 0u64,
+    });
+    fs::write(sb.state.join("instance.json"), info.to_string()).unwrap();
+    let result = ordust::run_root_json(&config(&server.url), "hello", "root", &sb.state);
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["text"], "OK");
+    let saved = load_state(&sb.state).unwrap();
+    assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "working");
+    assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
+}

@@ -5,7 +5,9 @@ mod input;
 mod inspect;
 mod reload;
 mod render;
+mod state;
 mod transcript_interaction;
+use state::state_file_stamp;
 pub use transcript_interaction::clean_selected_text;
 
 use super::model::{
@@ -53,6 +55,7 @@ pub struct GuiView {
     pending_picks: Vec<PathBuf>,
     notifier: NotificationTracker,
     notified_state: State,
+    state_stamp: Option<(std::time::SystemTime, u64)>,
     pending_focus: Option<String>,
     _input_subscription: Subscription,
 }
@@ -144,6 +147,7 @@ impl GuiView {
             pending_picks: Vec::new(),
             notifier: NotificationTracker::new(config.notifications),
             notified_state: state,
+            state_stamp: state_file_stamp(state_dir),
             pending_focus: None,
             _input_subscription: input_subscription,
         };
@@ -170,6 +174,7 @@ impl GuiView {
                     }
                     view.drain_control(cx);
                     view.check_reload();
+                    view.sync_external_state(cx);
                 });
                 if update.is_err() {
                     break;

@@ -58,7 +58,11 @@ fn run_root_inner(
     fs::create_dir_all(state_dir.join("sessions"))
         .map_err(|e| format!("cannot create sessions dir: {}", e))?;
     let cwd = std::env::current_dir().map_err(|e| format!("cannot get cwd: {}", e))?;
-    let mut state = reconcile_stale_status(state_dir)?;
+    let mut state = if crate::control::instance_info(state_dir).is_some() {
+        crate::state::load_state(state_dir)?
+    } else {
+        reconcile_stale_status(state_dir)?
+    };
     let ws = ensure_workspace(&mut state, &cwd);
     let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
     state.agents.push(agent.clone());

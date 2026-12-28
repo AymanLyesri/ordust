@@ -189,3 +189,60 @@ fn gui_spawn_child_and_stop_subtree_are_reachable_by_key_and_button() {
     assert_eq!(view.handle_key(key("n")), Action::Redraw);
     assert!(view.prompt_spawn_child.is_some());
 }
+
+#[test]
+fn merge_external_state_adds_external_workers_and_protects_active_agents() {
+    use std::collections::HashSet;
+
+    let sb = sandbox("merge-external-add");
+    let mut local = state_with(&sb.root, &sb.state);
+    local.ui.theme = "light".into();
+    local.agents[0].status = "working".into();
+    local.agents[0].token_ratio = 1.5;
+    let mut disk = local.clone();
+    disk.ui.theme = "dark".into();
+    disk.agents[0].status = "idle".into();
+    disk.agents[0].token_ratio = 1.0;
+    let mut worker = common::agent("a99", "worker-ext", &sb.root, &sb.state);
+    worker.parent_id = None;
+    worker.profile = "worker".into();
+    worker.status = "working".into();
+    disk.agents.push(worker);
+    disk.workspaces.push(ordust::Workspace {
+        id: "w2".into(), name: "other".into(), path: sb.root.display().to_string(),
+        system_prompt: None, acceptance_cmd: None, verify: None,
+    });
+    let active = HashSet::from(["a1".to_string()]);
+    assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
+    assert_eq!(local.ui.theme, "light");
+    let root = local.agents.iter().find(|a| a.id == "a1").unwrap();
+    assert_eq!(root.status, "working");
+    assert_eq!(root.token_ratio, 1.5);
+    assert!(local.agents.iter().any(|a| a.id == "a99" && a.profile == "worker"));
+    assert!(local.workspaces.iter().any(|w| w.id == "w2"));
+    assert!(!ordust::state::merge_external_state(&mut local, &disk, &active));
+}
+
+#[test]
+fn merge_external_state_updates_idle_agents_and_workspaces_and_keeps_local_only_agents() {
+    use std::collections::HashSet;
+
+    let sb = sandbox("merge-external-update");
+    let mut local = state_with(&sb.root, &sb.state);
+    let mut local_only = common::agent("a7", "local-only", &sb.root, &sb.state);
+    local_only.status = "done".into();
+    local.agents.push(local_only);
+    let mut disk = local.clone();
+    disk.agents.retain(|a| a.id != "a7");
+    disk.agents[0].status = "done".into();
+    disk.agents[0].prompt_tokens = 42;
+    disk.workspaces[0].name = "renamed-by-worker".into();
+    let active = HashSet::new();
+    assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
+    assert_eq!(local.workspaces[0].name, "renamed-by-worker");
+    let root = local.agents.iter().find(|a| a.id == "a1").unwrap();
+    assert_eq!(root.status, "done");
+    assert_eq!(root.prompt_tokens, 42);
+    assert!(local.agents.iter().any(|a| a.id == "a7"));
+    assert!(!ordust::state::merge_external_state(&mut local, &disk, &active));
+}
