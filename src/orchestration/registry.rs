@@ -73,12 +73,40 @@ pub fn family(role: &str, slug: &str) -> String {
     format!("{}-{}", role, slug)
 }
 
+pub fn validate_family(family: &str) -> Result<(), OrdoError> {
+    let Some((role, slug)) = family.split_once('-') else {
+        return Err(OrdoError::new(2, format!("refusing: invalid family {:?}", family)));
+    };
+    validate_role(role)?;
+    validate_slug(slug)?;
+    Ok(())
+}
+
+pub fn canonical_dir(raw: &str) -> Result<String, OrdoError> {
+    if raw.is_empty() || raw.contains('\0') || raw.split('/').any(|c| c == "..") {
+        return Err(OrdoError::new(1, format!("refusing: unsafe worktree path: {:?}", raw)));
+    }
+    let path = fs::canonicalize(raw)
+        .map_err(|e| OrdoError::new(1, format!("refusing: worktree does not exist: {} ({})", raw, e)))?;
+    if !path.is_dir() {
+        return Err(OrdoError::new(1, format!("refusing: worktree is not a directory: {}", raw)));
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub fn load(paths: &OrdoPaths) -> Result<Registry, OrdoError> {
     let path = paths.registry();
     match fs::read_to_string(&path) {
         Ok(raw) if raw.trim().is_empty() => Ok(Registry::new()),
-        Ok(raw) => serde_json::from_str(&raw)
-            .map_err(|e| OrdoError::new(1, format!("registry unreadable: {}: {}", path.display(), e))),
+        Ok(raw) => match serde_json::from_str::<Registry>(&raw) {
+            Ok(reg) => Ok(reg),
+            Err(e) => {
+                let quarantined = PathBuf::from(format!("{}.corrupt.{}", path.display(), iso()));
+                let _ = fs::rename(&path, &quarantined);
+                eprintln!("registry unreadable, quarantined to {}: {}", quarantined.display(), e);
+                Ok(Registry::new())
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::new()),
         Err(e) => Err(OrdoError::new(1, format!("cannot read {}: {}", path.display(), e))),
     }
@@ -103,10 +131,15 @@ pub fn find_key(reg: &Registry, slug: &str) -> Option<String> {
 
 pub fn get_record(paths: &OrdoPaths, slug: &str) -> Result<(String, Record), OrdoError> {
     validate_slug(slug)?;
-    let reg = refresh(paths)?;
-    let key = find_key(&reg, slug)
-        .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
-    Ok((key.clone(), reg[&key].clone()))
+    super::lock::with_lock(paths, || {
+        let (reg, dirty) = super::lock::load_refreshed(paths)?;
+        if dirty {
+            save(paths, &reg)?;
+        }
+        let key = find_key(&reg, slug)
+            .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
+        Ok((key.clone(), reg[&key].clone()))
+    })
 }
 
 #[cfg(unix)]
@@ -177,26 +210,35 @@ pub fn pid_matches(pid: u32, family: &str) -> bool {
     }
 }
 
-pub fn is_busy(rec: &Record) -> bool {
-    rec.pid.is_some_and(pid_alive) || rec.status == "working" || rec.status == "blocked"
+pub fn is_busy(rec: &Record, key: &str) -> bool {
+    rec.pid.is_some_and(|pid| pid_matches(pid, key)) || rec.status == "working" || rec.status == "blocked"
 }
 
-pub fn refresh(paths: &OrdoPaths) -> Result<Registry, OrdoError> {
-    let mut reg = load(paths)?;
+pub fn refresh_in(reg: &mut Registry) -> bool {
     let mut dirty = false;
-    for rec in reg.values_mut() {
-        if rec.pid.is_some_and(|pid| !pid_alive(pid)) {
-            rec.pid = None;
-            if rec.status == "working" || rec.status == "blocked" {
-                rec.status = "idle".into();
+    let keys: Vec<String> = reg.keys().cloned().collect();
+    for key in keys {
+        if let Some(rec) = reg.get_mut(&key) {
+            if rec.pid.is_some_and(|pid| !pid_matches(pid, &key)) {
+                rec.pid = None;
                 dirty = true;
+                if rec.status == "working" || rec.status == "blocked" {
+                    rec.status = "idle".into();
+                }
             }
         }
     }
-    if dirty {
-        save(paths, &reg)?;
-    }
-    Ok(reg)
+    dirty
+}
+
+pub fn refresh(paths: &OrdoPaths) -> Result<Registry, OrdoError> {
+    super::lock::with_lock(paths, || {
+        let (reg, dirty) = super::lock::load_refreshed(paths)?;
+        if dirty {
+            save(paths, &reg)?;
+        }
+        Ok(reg)
+    })
 }
 
 pub fn git_output(dir: &str, args: &[&str]) -> Option<String> {
@@ -225,13 +267,10 @@ pub fn worktree_arg(paths: &OrdoPaths, raw: Option<&str>) -> Result<String, Ordo
         Some(v) => {
             let p = PathBuf::from(v);
             let full = if p.is_absolute() { p } else { paths.state_dir.join(p) };
-            if !full.is_dir() {
-                return Err(OrdoError::new(1, format!("refusing: worktree does not exist: {}", v)));
-            }
-            Ok(full.to_string_lossy().into_owned())
+            canonical_dir(&full.to_string_lossy())
         }
-        None => Ok(std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
-            .to_string_lossy().into_owned()),
+        None => canonical_dir(&std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
+            .to_string_lossy()),
     }
 }
 

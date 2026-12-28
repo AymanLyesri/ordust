@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "evolve_ordo_verify.rs"]
 mod verify_land;
+#[path = "evolve_ordo_hardening.rs"]
+mod hardening;
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -24,7 +26,7 @@ pub fn bin() -> &'static str {
 }
 
 pub fn brief(marker: &str) -> String {
-    format!("lands: worktree /tmp/x branch feat\nseam-owner: foreman\n\n## Decisions\n{}\n", marker)
+    format!("lands: worktree /tmp/x branch feat\nseam-owner: foreman\n\n## Decisions\n{}\n\n## Verifiable check\n```bash\ncargo test --test features evolve_ordo\n```\n", marker)
 }
 
 pub fn report(status: &str, summary: &str) -> String {
@@ -153,8 +155,8 @@ fn retire_matches_exact_family_cmdline_only() {
     let state = dir.join("state");
     let start = ordo(&state, &["start", "worker", "safe-one"], Some(&brief("SAFE")), Some("/bin/true"));
     assert!(start.status.success(), "{}", text(&start));
-    let script = fake_agent(&dir, "#!/bin/bash\nsleep 30\n");
-    let foreign = Command::new(&script).spawn().unwrap();
+    let script = fake_agent(&dir, "#!/bin/bash\nexec sleep 2\n");
+    let mut foreign = Command::new(&script).spawn().unwrap();
     let pid = foreign.id();
     let mut reg = registry(&state);
     reg["worker-safe-one"]["pid"] = serde_json::json!(pid);
@@ -164,6 +166,7 @@ fn retire_matches_exact_family_cmdline_only() {
     assert!(pid_alive(pid), "foreign pid must not be killed");
     let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
     wait_dead(pid as u64);
+    let _ = foreign.wait();
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -279,7 +282,6 @@ fn dispatch_queue_promotion_preserves_parent_id() {
         if !ordust::orchestration::registry::pid_alive(pid as u32) { break; }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    fs::write(&release, b"go").unwrap();
     let status = ordo(&state, &["status"], None, Some(script.to_str().unwrap()));
     assert!(status.status.success(), "{}", text(&status));
     assert_eq!(registry(&state)["worker-child-two"]["parent_id"], "a1-caller");
@@ -290,7 +292,9 @@ fn dispatch_queue_promotion_preserves_parent_id() {
     }
     let calls_text = fs::read_to_string(&calls).unwrap_or_default();
     assert_eq!(calls_text.matches("PARENT=a1-caller").count(), 2, "{}", calls_text);
+    fs::write(&release, b"go").unwrap();
     let _ = Command::new("kill").args(["-TERM", &promoted_pid.to_string()]).stderr(Stdio::null()).status();
+    wait_dead(promoted_pid);
 }
 
 #[test]
