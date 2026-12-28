@@ -1,10 +1,11 @@
 use super::Engine;
 use crate::gui::model::context_menu::message_label;
-use crate::state::{append_session, save_state};
-use crate::types::{EngineEvent, Message, SessionInfo};
-use crate::load_session_history;
+use crate::state::append_session;
+use crate::types::{EngineEvent, Message, Runtime, SessionInfo};
+use crate::{load_session_history, save_state};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn read_messages(path: &Path) -> Vec<Message> {
@@ -30,6 +31,59 @@ fn sanitize(name: &str) -> String {
     if trimmed.is_empty() { "agent".into() } else { trimmed.to_string() }
 }
 
+pub(crate) fn archive_and_reset_session(rt: &Arc<Runtime>, agent_id: &str) -> Result<String, String> {
+    let raw = {
+        let state = rt.state.lock().unwrap();
+        state.agents.iter().find(|a| a.id == agent_id)
+            .map(|a| a.session_file.clone())
+            .ok_or_else(|| format!("unknown agent {}", agent_id))?
+    };
+    let dir = rt.state_dir.join("sessions");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create sessions dir: {}", e))?;
+    let fresh = dir.join(format!("{}.jsonl", agent_id));
+    let path = Path::new(raw.trim());
+    let current = if raw.trim().is_empty() {
+        fresh.clone()
+    } else if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        dir.join(path.file_name().unwrap_or_default())
+    };
+    let mut archive_name = String::new();
+    if current.exists() {
+        let mut n = 1usize;
+        loop {
+            let candidate = format!("{}-{}.jsonl", agent_id, n);
+            if !dir.join(&candidate).exists() {
+                archive_name = candidate;
+                break;
+            }
+            n += 1;
+        }
+        fs::rename(&current, dir.join(&archive_name))
+            .map_err(|e| format!("cannot archive {}: {}", current.display(), e))?;
+    }
+    {
+        let mut state = rt.state.lock().unwrap();
+        if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+            a.session_file = fresh.display().to_string();
+            a.prompt_tokens = 0;
+            a.completion_tokens = 0;
+            a.cached_tokens = 0;
+            a.reported_cost = 0.0;
+            a.last_tok_s = 0.0;
+        }
+    }
+    rt.save_state()?;
+    Ok(archive_name)
+}
+
+pub(crate) fn rollover_session(rt: &Arc<Runtime>, agent_id: &str, history: &[Message]) -> Result<String, String> {
+    let archive = archive_and_reset_session(rt, agent_id)?;
+    append_session(rt, agent_id, history);
+    Ok(archive)
+}
+
 impl Engine {
     pub fn new_session(&self, agent_id: &str) -> Result<String, String> {
         let agent = self.rt.state.lock().unwrap().agents.iter().find(|a| a.id == agent_id).cloned()
@@ -37,41 +91,7 @@ impl Engine {
         if agent.status == "working" || agent.status == "blocked" || self.is_active(agent_id) {
             return Err(format!("agent {} is still active", agent_id));
         }
-        let dir = self.rt.state_dir.join("sessions");
-        fs::create_dir_all(&dir).map_err(|e| format!("cannot create sessions dir: {}", e))?;
-        let fresh = dir.join(format!("{}.jsonl", agent_id));
-        let current = if agent.session_file.is_empty() {
-            fresh.clone()
-        } else {
-            PathBuf::from(&agent.session_file)
-        };
-        let mut archive_name = String::new();
-        if current.exists() {
-            let mut n = 1usize;
-            loop {
-                let candidate = format!("{}-{}.jsonl", agent_id, n);
-                if !dir.join(&candidate).exists() {
-                    archive_name = candidate;
-                    break;
-                }
-                n += 1;
-            }
-            fs::rename(&current, dir.join(&archive_name))
-                .map_err(|e| format!("cannot archive {}: {}", current.display(), e))?;
-        }
-        {
-            let mut state = self.rt.state.lock().unwrap();
-            if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
-                a.session_file = fresh.display().to_string();
-                a.prompt_tokens = 0;
-                a.completion_tokens = 0;
-                a.cached_tokens = 0;
-                a.reported_cost = 0.0;
-                a.last_tok_s = 0.0;
-            }
-            save_state(&self.rt.state_dir, &state)?;
-        }
-        Ok(archive_name)
+        archive_and_reset_session(&self.rt, agent_id)
     }
 
     pub fn list_sessions(&self, agent_id: &str) -> Result<Vec<SessionInfo>, String> {
