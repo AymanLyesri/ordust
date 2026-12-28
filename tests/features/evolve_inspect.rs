@@ -8,6 +8,7 @@ use ordust::gui::model::{
     FOOTER_INSPECT_WIDTH, FOOTER_LARGER_LEFT, FOOTER_SMALLER_LEFT, FOOTER_THEME_LEFT, HEADER_HEIGHT,
     INSPECT_HINT, ROW_HEIGHT, STATUS_HEIGHT,
 };
+use serde_json::Value;
 
 fn geom(view: &GuiState) -> LayoutGeometry {
     LayoutGeometry {
@@ -128,6 +129,7 @@ fn inspect_transcript_uses_variable_row_bounds_for_wrapped_lines() {
     assert_eq!(line_at_y(&bounds, bounds[1].0 + 1.0), Some(1));
     let first = inspect(&v, 700.0, bounds[0].1 - 1.0);
     assert_schema(&first, "transcript-line-0");
+    assert_eq!(first.value["state"]["text_len"], 260);
     assert_eq!(first.value["bounds"]["h"], (bounds[0].1 - bounds[0].0).round() as i32);
     assert!(first.value["text"].as_str().unwrap().chars().count() >= 160);
     let second = inspect(&v, 700.0, bounds[1].0 + 1.0);
@@ -144,17 +146,27 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     let empty = inspect(&v, 600.0, 200.0);
     assert_schema(&empty, "empty-state-panel");
     assert_eq!(empty.value["state"]["profile"], "angel");
+    assert_eq!(empty.value["state"]["agent"], "a1");
+    assert_eq!(empty.value["state"]["agent_name"], "root");
+    assert_eq!(empty.value["state"]["workspace"], "w1");
+    assert!(empty.value["state"]["cwd"].as_str().unwrap().contains("ordust-scratch"));
+    assert!(empty.value["state"]["skills"].as_array().unwrap().iter().any(|s| s == "ordo-orchestration"));
+    assert_eq!(empty.value["state"]["rows"].as_array().unwrap().len(), 7);
 
     let ws = inspect(&v, 100.0, HEADER_HEIGHT + 10.0);
     assert_schema(&ws, "workspace-w1");
     assert_eq!(ws.value["kind"], "workspace-row");
     assert_eq!(ws.value["state"]["agent_count"], 1);
+    assert!(ws.value["state"]["path"].as_str().unwrap().contains("ordust-scratch"));
     let collapse = inspect(&v, 10.0, HEADER_HEIGHT + 10.0);
     assert_schema(&collapse, "workspace-collapse-w1");
     assert_eq!(collapse.value["action"], "toggle-collapse");
     let agent = inspect(&v, 100.0, HEADER_HEIGHT + ROW_HEIGHT + 10.0);
     assert_schema(&agent, "agent-a1");
     assert_eq!(agent.value["state"]["status"], "idle");
+    assert_eq!(agent.value["state"]["parent_id"], Value::Null);
+    assert!(agent.value["state"]["session_file"].is_string());
+    assert!(agent.value["state"]["model"].is_string());
     let plus = inspect(&v, g.sidebar_width - 10.0, 20.0);
     assert_schema(&plus, "new-workspace");
     assert_eq!(plus.value["action"], "pick-folder");
@@ -163,9 +175,13 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_schema(&input, "prompt-input");
     assert_eq!(input.value["kind"], "input");
     assert_eq!(input.value["action"], "input");
+    assert_eq!(input.value["state"]["input_len"], 0);
+    assert_eq!(input.value["state"]["pending_question"], Value::Null);
     let left = inspect(&v, 500.0, g.footer_top + 10.0);
     assert_schema(&left, "status-bar-left-openai");
     assert_eq!(left.value["state"]["context_cap"], 60_000);
+    assert!(left.value["state"]["cwd"].is_string());
+    assert_eq!(left.value["state"]["queued"], 0);
     let right = inspect(&v, 1200.0, g.footer_top + 10.0);
     assert_schema(&right, "status-bar-right");
     assert_eq!(right.value["state"]["inspect_mode"], false);
@@ -178,6 +194,10 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_schema(&line, "transcript-line-1");
     assert_eq!(line.value["state"]["kind"], "Assistant");
     assert_eq!(line.value["text"], "ready");
+    assert_eq!(line.value["state"]["text_len"], 5);
+    assert_eq!(line.value["state"]["agent_name"], "root");
+    assert_eq!(line.value["state"]["profile"], "angel");
+    assert_eq!(line.value["state"]["cwd"], v.state.agents[0].cwd);
 
     v.state.agents[0].pending_approval = Some(ordust::PendingApproval {
         tool: "bash".into(), summary: "rm -rf /tmp/x".into(),
@@ -193,6 +213,28 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_schema(&answer, "answer-card");
     assert_eq!(answer.value["text"], "which port?");
     assert!(v.transcript_lines().len() == 2, "inspection must not mutate transcript");
+}
+
+#[test]
+fn inspect_empty_state_includes_selected_agent_configuration() {
+    let mut v = view("evolve-inspect-empty-agent");
+    assert!(v.select_agent("a1"));
+    let info = inspect(&v, 600.0, 200.0);
+    assert_schema(&info, "empty-state-panel");
+    let state = &info.value["state"];
+    assert_eq!(state["agent"], "a1");
+    assert_eq!(state["agent_name"], "root");
+    assert_eq!(state["workspace"], "w1");
+    assert!(state["cwd"].as_str().unwrap().contains("ordust-scratch"));
+    assert_eq!(state["profile"], "angel");
+    assert_eq!(state["model"], "fake-model");
+    assert_eq!(state["provider"], "openai");
+    assert_eq!(state["permission_mode"], "yolo");
+    assert_eq!(state["context_cap"], 60_000);
+    assert!(state["skills"].as_array().unwrap().iter().any(|s| s == "ordo-orchestration"));
+    let keys: Vec<&str> = state["rows"].as_array().unwrap().iter()
+        .map(|r| r["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["Profile", "Skills", "Model", "Provider", "Context", "Workspace", "Permission"]);
 }
 
 #[test]
