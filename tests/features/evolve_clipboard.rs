@@ -4,6 +4,14 @@ use ordust::gui::model::{
     status_bar_parts, status_bar_text, tool_preview, Action, GuiState, TranscriptKind, TranscriptLine,
 };
 
+#[test]
+fn window_selection_text_strips_rendering_soft_breaks() {
+    let raw = "highlight this word";
+    let rendered = raw.replacen(' ', "\u{200b} ", 2);
+    assert_eq!(ordust::gui::clean_selected_text(&rendered), raw);
+    assert_eq!(ordust::gui::clean_selected_text("plain text"), "plain text");
+}
+
 fn view(name: &str) -> GuiState {
     let sb = sandbox(name);
     GuiState::with_model(state_with(&sb.root, &sb.state), &sb.state, "fake-model", 60_000)
