@@ -188,7 +188,11 @@ fn agent_loop(
             (used, config.max_session_tokens)
         };
         if limit > 0 && used >= limit {
-            return Err(format!("token budget exceeded ({}/{} tokens); start a new session or raise max_session_tokens", used, limit));
+            let archive = sessions::rollover_session(rt, &ctx.id, &history)?;
+            sink.emit(EngineEvent::Notice(format!(
+                "token budget exceeded ({}/{} tokens); started new session ({})",
+                used, limit, archive
+            )));
         }
         if let Some(cost_limit) = cost_limit {
             let cost = rt.state.lock().unwrap().agents.iter()

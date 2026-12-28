@@ -175,12 +175,6 @@ fn new_session_resets_cumulative_usage_and_allows_turn_under_budget() {
     cfg.max_session_tokens = 100_000;
     let (engine, rx) = Engine::new(cfg, state, sb.state.clone());
 
-    assert_eq!(engine.submit(&a1, "over budget"), Ok(true));
-    let events = wait_events(&rx);
-    assert!(events.iter().any(|e| matches!(e, EngineEvent::Error(m) if m.contains("token budget exceeded"))),
-        "{:?}", events);
-    assert!(server.stream_requests().is_empty());
-
     assert!(engine.new_session(&a1).is_ok());
     let saved = load_state(&sb.state).unwrap();
     let a = saved.agents.iter().find(|a| a.id == a1).unwrap();

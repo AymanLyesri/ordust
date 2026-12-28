@@ -1,8 +1,8 @@
 use crate::common;
 
-use common::{sandbox, sse_frame, text_frame, tool_frame, FakeServer, Reply};
+use common::{assert_no_orphans, msg, runtime, sandbox, sse_frame, state_with, text_frame, tool_frame, FakeServer, Reply, VecSink};
 use ordust::config::{parse_args, resolve, CliOverrides};
-use ordust::{load_state, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_TOOL_OUTPUT_CAP};
+use ordust::{load_state, run_agent_turn, EngineEvent, Message, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_TOOL_OUTPUT_CAP};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
@@ -183,17 +183,27 @@ fn default_line_cap_bounds_many_short_lines_and_huge_file_read() {
     drop(server);
 }
 
+fn session_snapshot(path: &Path) -> Vec<Message> {
+    let raw = fs::read_to_string(path).unwrap();
+    raw.lines().rev().find_map(|l| serde_json::from_str::<Vec<Message>>(l).ok()).unwrap()
+}
+
 #[test]
-fn max_session_tokens_stops_before_next_request_and_zero_is_unlimited() {
+fn max_session_tokens_rolls_over_before_next_request_and_zero_is_unlimited() {
     let usage = sse_frame(json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50}}));
     let s1 = FakeServer::start(vec![
         Reply::sse(&[tool_frame(0, Some("c1"), Some("read"), Some(&json!({"path": "Cargo.toml"}).to_string()), Some("tool_calls")), usage.clone()]),
         Reply::sse(&[text_frame("two", Some("stop")), usage.clone()]),
     ]);
-    let (ok, _, stderr) = run_extra(&s1.url, &["--max-session-tokens", "120"]);
-    assert!(!ok, "should stop at budget; stderr: {}; reqs: {}", stderr, s1.stream_requests().len());
-    assert_eq!(s1.stream_requests().len(), 1, "second request must not be sent");
-    assert!(stderr.contains("token budget exceeded (150/120 tokens); start a new session or raise max_session_tokens"), "stderr: {}", stderr);
+    let (ok, stdout, stderr) = run_extra(&s1.url, &["--max-session-tokens", "120"]);
+    assert!(ok, "should roll over and continue; stderr: {}", stderr);
+    assert_eq!(s1.stream_requests().len(), 2);
+    assert!(stdout.contains("two"), "stdout: {}", stdout);
+    assert!(stderr.contains("token budget exceeded (150/120 tokens); started new session ("), "stderr: {}", stderr);
+    assert!(stderr.contains("-1.jsonl"), "stderr: {}", stderr);
+    let s1_req = s1.stream_requests()[1]["messages"].as_array().unwrap().clone();
+    assert!(s1_req.iter().any(|m| m["role"] == "assistant") && s1_req.iter().any(|m| m["role"] == "tool"), "context lost: {:?}", s1_req);
+    assert_no_orphans(&s1_req);
     drop(s1);
 
     let s2 = FakeServer::start(vec![
@@ -203,7 +213,108 @@ fn max_session_tokens_stops_before_next_request_and_zero_is_unlimited() {
     let (ok2, _, stderr2) = run_extra(&s2.url, &["--max-session-tokens", "0"]);
     assert!(ok2, "stderr: {}", stderr2);
     assert_eq!(s2.stream_requests().len(), 2);
+    assert!(!stderr2.contains("started new session"), "stderr: {}", stderr2);
     drop(s2);
+}
+
+#[test]
+fn session_rollover_preserves_history_and_resets_counters() {
+    let sb = sandbox("session-rollover");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(&cwd).unwrap();
+    let usage = sse_frame(json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "cached_tokens": 20}}));
+    let server = FakeServer::start(vec![
+        Reply::sse(&[tool_frame(0, Some("c1"), Some("read"), Some(&json!({"path": "Cargo.toml"}).to_string()), Some("tool_calls")), usage.clone()]),
+        Reply::sse(&[text_frame("final reply", Some("stop")), usage.clone()]),
+    ]);
+    let mut state = state_with(&cwd, &sb.state);
+    state.agents[0].prompt_tokens = 249_960;
+    state.agents[0].completion_tokens = 40;
+    state.agents[0].cached_tokens = 7;
+    state.agents[0].reported_cost = 0.5;
+    state.agents[0].last_tok_s = 12.0;
+    state.agents[0].token_ratio = 1.25;
+    let prior = vec![msg("user", Some("older question")), msg("assistant", Some("older answer"))];
+    fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n", serde_json::to_string(&prior).unwrap())).unwrap();
+    let rt = runtime(&server.url, state, &sb.state, 1_000_000);
+    let mut sink = VecSink::default();
+    let agent = rt.state.lock().unwrap().agents[0].clone();
+    let result = run_agent_turn(&rt, &agent, "brief", &mut sink);
+    assert_eq!(result.unwrap(), "final reply");
+    assert_eq!(server.stream_requests().len(), 2);
+    let notices: Vec<&str> = sink.0.iter().filter_map(|e| match e {
+        EngineEvent::Notice(t) => Some(t.as_str()), _ => None,
+    }).collect();
+    assert!(notices.iter().any(|t| t.contains("token budget exceeded (250000/250000 tokens); started new session (a1-1.jsonl)")), "{:?}", notices);
+    let archive = sb.state.join("sessions/a1-1.jsonl");
+    assert!(archive.exists());
+    let archived = session_snapshot(&archive);
+    assert!(archived.iter().any(|m| m.content.as_deref() == Some("older answer")));
+    assert!(!archived.iter().any(|m| m.role == "tool"));
+    let agent = rt.state.lock().unwrap().agents[0].clone();
+    assert_eq!(agent.session_file, sb.state.join("sessions/a1.jsonl").display().to_string());
+    assert_eq!(agent.prompt_tokens, 200);
+    assert_eq!(agent.completion_tokens, 100);
+    assert_eq!(agent.cached_tokens, 40);
+    assert_eq!(agent.reported_cost, 0.0);
+    assert!((0.5..=2.0).contains(&agent.token_ratio));
+    let fresh = session_snapshot(Path::new(&agent.session_file));
+    assert!(fresh.iter().any(|m| m.content.as_deref() == Some("older answer")));
+    assert!(fresh.iter().any(|m| m.content.as_deref() == Some("brief")));
+    assert!(fresh.iter().any(|m| m.content.as_deref() == Some("final reply")));
+    assert_no_orphans(&fresh.iter().map(|m| serde_json::to_value(m).unwrap()).collect::<Vec<_>>());
+    drop(server);
+}
+
+#[test]
+fn session_rollover_repeats_for_multi_turn_tool_loops() {
+    let sb = sandbox("session-rollover-multi");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(&cwd).unwrap();
+    let usage = sse_frame(json!({"choices": [], "usage": {"prompt_tokens": 249_950, "completion_tokens": 50}}));
+    let call = tool_frame(0, Some("c1"), Some("read"), Some(&json!({"path": "Cargo.toml"}).to_string()), Some("tool_calls"));
+    let server = FakeServer::start(vec![
+        Reply::sse(&[call.clone(), usage.clone()]),
+        Reply::sse(&[call, usage.clone()]),
+        Reply::sse(&[text_frame("done", Some("stop")), usage.clone()]),
+    ]);
+    let state = state_with(&cwd, &sb.state);
+    let rt = runtime(&server.url, state, &sb.state, 1_000_000);
+    let mut sink = VecSink::default();
+    let agent = rt.state.lock().unwrap().agents[0].clone();
+    assert_eq!(run_agent_turn(&rt, &agent, "brief", &mut sink).unwrap(), "done");
+    assert_eq!(server.stream_requests().len(), 3);
+    let notices: Vec<&str> = sink.0.iter().filter_map(|e| match e {
+        EngineEvent::Notice(t) => Some(t.as_str()), _ => None,
+    }).collect();
+    assert!(notices.iter().any(|t| t.contains("a1-1.jsonl")), "{:?}", notices);
+    assert!(notices.iter().any(|t| t.contains("a1-2.jsonl")), "{:?}", notices);
+    assert!(sb.state.join("sessions/a1-1.jsonl").exists());
+    assert!(sb.state.join("sessions/a1-2.jsonl").exists());
+    let agent = rt.state.lock().unwrap().agents[0].clone();
+    assert_eq!(agent.session_file, sb.state.join("sessions/a1.jsonl").display().to_string());
+    assert_eq!(agent.prompt_tokens, 249_950);
+    assert_eq!(agent.completion_tokens, 50);
+    let fresh = session_snapshot(Path::new(&agent.session_file));
+    assert_no_orphans(&fresh.iter().map(|m| serde_json::to_value(m).unwrap()).collect::<Vec<_>>());
+    assert!(fresh.iter().filter(|m| m.role == "tool").count() >= 2);
+    drop(server);
+}
+
+#[test]
+fn session_archive_handles_relative_and_missing_files() {
+    let sb = sandbox("session-archive-paths");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(&cwd).unwrap();
+    let mut state = state_with(&cwd, &sb.state);
+    state.agents[0].session_file = "a1.jsonl".into();
+    let (engine, _rx) = ordust::Engine::new(common::config("http://127.0.0.1:1", 1000), state, sb.state.clone());
+    assert_eq!(engine.new_session("a1").unwrap(), "");
+    assert_eq!(engine.rt.state.lock().unwrap().agents[0].session_file, sb.state.join("sessions/a1.jsonl").display().to_string());
+    fs::write(sb.state.join("sessions/a1.jsonl"), "[]\n").unwrap();
+    assert_eq!(engine.new_session("a1").unwrap(), "a1-1.jsonl");
+    assert!(sb.state.join("sessions/a1-1.jsonl").exists());
+    assert_eq!(engine.new_session("a1").unwrap(), "");
 }
 
 #[test]
