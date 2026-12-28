@@ -63,6 +63,11 @@ impl Engine {
             let mut state = self.rt.state.lock().unwrap();
             if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
                 a.session_file = fresh.display().to_string();
+                a.prompt_tokens = 0;
+                a.completion_tokens = 0;
+                a.cached_tokens = 0;
+                a.reported_cost = 0.0;
+                a.last_tok_s = 0.0;
             }
             save_state(&self.rt.state_dir, &state)?;
         }

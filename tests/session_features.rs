@@ -31,6 +31,21 @@ fn drain(rx: &Receiver<(String, EngineEvent)>) -> Vec<EngineEvent> {
     events
 }
 
+fn wait_events(rx: &Receiver<(String, EngineEvent)>) -> Vec<EngineEvent> {
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok((_, ev)) = rx.recv_timeout(Duration::from_millis(100)) {
+            let done = matches!(ev, EngineEvent::Done(_) | EngineEvent::Error(_));
+            events.push(ev);
+            if done {
+                return events;
+            }
+        }
+    }
+    panic!("turn did not finish");
+}
+
 fn wait_done(rx: &Receiver<(String, EngineEvent)>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -109,7 +124,7 @@ fn new_session_archives_current_and_next_turn_has_fresh_context() {
         Reply::sse(&[text_frame("first answer", Some("stop"))]),
         Reply::sse(&[text_frame("second answer", Some("stop"))]),
     ]);
-    let mut state = fixture_state(&sb);
+    let state = fixture_state(&sb);
     let a1 = state.agents[0].id.clone();
     let (engine, rx) = Engine::new(config(&server.url, CAP), state, sb.state.clone());
 
@@ -139,6 +154,48 @@ fn new_session_archives_current_and_next_turn_has_fresh_context() {
     assert_eq!(users, vec!["second prompt"]);
     assert!(!serde_json::to_string(&reqs[1]).unwrap().contains("first answer"));
     assert!(load_session_history(&sb.state, &a1).iter().any(|m| m.content.as_deref() == Some("second answer")));
+}
+
+#[test]
+fn new_session_resets_cumulative_usage_and_allows_turn_under_budget() {
+    let sb = sandbox("new-session-budget-reset");
+    let server = FakeServer::start(vec![Reply::sse(&[text_frame("after reset answer", Some("stop"))])]);
+    let mut state = fixture_state(&sb);
+    let a1 = state.agents[0].id.clone();
+    {
+        let a = &mut state.agents[0];
+        a.prompt_tokens = 99_900;
+        a.completion_tokens = 200;
+        a.cached_tokens = 400;
+        a.reported_cost = 0.123;
+        a.last_tok_s = 42.5;
+        a.token_ratio = 1.25;
+    }
+    let mut cfg = config(&server.url, CAP);
+    cfg.max_session_tokens = 100_000;
+    let (engine, rx) = Engine::new(cfg, state, sb.state.clone());
+
+    assert_eq!(engine.submit(&a1, "over budget"), Ok(true));
+    let events = wait_events(&rx);
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::Error(m) if m.contains("token budget exceeded"))),
+        "{:?}", events);
+    assert!(server.stream_requests().is_empty());
+
+    assert!(engine.new_session(&a1).is_ok());
+    let saved = load_state(&sb.state).unwrap();
+    let a = saved.agents.iter().find(|a| a.id == a1).unwrap();
+    assert_eq!(a.prompt_tokens, 0);
+    assert_eq!(a.completion_tokens, 0);
+    assert_eq!(a.cached_tokens, 0);
+    assert_eq!(a.reported_cost, 0.0);
+    assert_eq!(a.last_tok_s, 0.0);
+    assert_eq!(a.token_ratio, 1.25);
+
+    assert_eq!(engine.submit(&a1, "after reset"), Ok(true));
+    let events = wait_events(&rx);
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::Done(t) if t == "after reset answer")),
+        "{:?}", events);
+    assert_eq!(server.stream_requests().len(), 1);
 }
 
 #[test]
