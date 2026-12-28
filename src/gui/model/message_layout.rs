@@ -12,7 +12,7 @@ pub fn message_prefix(kind: TranscriptKind) -> &'static str {
     match kind {
         TranscriptKind::User => "",
         TranscriptKind::Assistant => "",
-        TranscriptKind::ToolCall => "tool ",
+        TranscriptKind::ToolCall => "",
         TranscriptKind::ToolResult => "result ",
         TranscriptKind::Notice => "notice ",
         TranscriptKind::Error => "error ",

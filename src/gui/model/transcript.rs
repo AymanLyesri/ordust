@@ -1,6 +1,34 @@
 use super::{diff_view::push_tool_result, status_glyph_at, GuiState};
 use crate::{estimate_cost, estimate_tokens, DiffClass, Message, Pricing};
 
+pub const BASH_TOOL_BG: u32 = 0x1E1E1E;
+
+pub fn tool_call_display(name: &str, arguments: &str) -> String {
+    if name == "bash" {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
+            if let Some(command) = value.get("command").and_then(|v| v.as_str()) {
+                return format!("bash {}", shorten(command, 200));
+            }
+        }
+    }
+    format!("{} {}", name, shorten(arguments, 200))
+}
+
+pub fn tool_color(name: &str) -> Option<u32> {
+    match name {
+        "bash" => Some(0x00FF41),
+        "write" => Some(0x4CAF50),
+        "edit" => Some(0xFFC107),
+        "grep" => Some(0x9C27B0),
+        "glob" => Some(0x00BCD4),
+        "spawn_agent" => Some(0x7C4DFF),
+        "ask_user" => Some(0xFF9800),
+        "web-search" => Some(0x9E9E9E),
+        "read" => Some(0x2196F3),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptKind {
     User,
@@ -39,7 +67,7 @@ pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>,
                     for c in calls {
                         lines.push(TranscriptLine {
                             kind: TranscriptKind::ToolCall,
-                            text: format!("{} {}", c.function.name, shorten(&c.function.arguments, 200)),
+                            text: tool_call_display(&c.function.name, &c.function.arguments),
                         });
                         indices.push(Some(index));
                     }

@@ -253,7 +253,7 @@ fn transcript_lines_from_messages_and_events() {
     assert_eq!(lines[1].kind, TranscriptKind::Assistant);
     assert_eq!(lines[1].text, "thinking");
     assert_eq!(lines[2].kind, TranscriptKind::ToolCall);
-    assert!(lines[2].text.starts_with("bash "));
+    assert_eq!(lines[2].text, "bash ls");
     assert_eq!(lines[3].kind, TranscriptKind::ToolResult);
     assert_eq!(lines[3].text, "bash file1");
 
@@ -386,7 +386,7 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
     let lines = view.transcript_lines();
     assert_eq!(lines.len(), 4, "{:?}", lines);
     assert!(lines.iter().any(|l| l.kind == TranscriptKind::User && l.text == "resume me"));
-    assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolCall && l.text.starts_with("bash ")));
+    assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolCall && l.text == "bash echo hi"));
     assert!(lines.iter().any(|l| l.kind == TranscriptKind::ToolResult && l.text == "bash hi"));
     assert_eq!(view.context_usage().0, context_tokens(&latest));
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));

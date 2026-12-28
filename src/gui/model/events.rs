@@ -1,4 +1,4 @@
-use super::{context_tokens_with_ratio, diff_view::push_tool_result, messages_to_lines, shorten, EngineEvent, GuiState, TranscriptKind, TranscriptLine};
+use super::{context_tokens_with_ratio, diff_view::push_tool_result, messages_to_lines, shorten, tool_call_display, EngineEvent, GuiState, TranscriptKind, TranscriptLine};
 use crate::load_session_history;
 
 impl GuiState {
@@ -22,7 +22,7 @@ impl GuiState {
             EngineEvent::ToolCall { name, arguments } => {
                 added += (name.len() + arguments.len() + 3) / 4 + 1;
                 self.transcripts.entry(agent_id.to_string()).or_default()
-                    .push(TranscriptLine { kind: TranscriptKind::ToolCall, text: format!("{} {}", name, shorten(arguments, 200)) });
+                    .push(TranscriptLine { kind: TranscriptKind::ToolCall, text: tool_call_display(name, arguments) });
             }
             EngineEvent::ToolResult { name, result } => {
                 added += (name.len() + result.len() + 3) / 4 + 1;

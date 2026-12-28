@@ -3,8 +3,8 @@ use crate::common;
 use common::sandbox;
 use ordust::gui::model::{
     at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta,
-    scroll_by_pixels, soft_break_long_tokens, status_bar_text, GuiState, Message, TranscriptKind,
-    TranscriptLine, SOFT_BREAK_CAP,
+    scroll_by_pixels, soft_break_long_tokens, status_bar_text, tool_call_display, tool_color, GuiState,
+    Message, TranscriptKind, TranscriptLine, BASH_TOOL_BG, SOFT_BREAK_CAP,
 };
 use ordust::{EngineEvent, State, Workspace};
 
@@ -59,7 +59,7 @@ fn user_messages_are_right_aligned_without_you_marker() {
     }
     assert_eq!(message_prefix(TranscriptKind::User), "");
     assert_eq!(message_prefix(TranscriptKind::Assistant), "");
-    assert_eq!(message_prefix(TranscriptKind::ToolCall), "tool ");
+    assert_eq!(message_prefix(TranscriptKind::ToolCall), "");
     assert_eq!(message_prefix(TranscriptKind::ToolResult), "result ");
     assert_eq!(message_prefix(TranscriptKind::Notice), "notice ");
     assert_eq!(message_prefix(TranscriptKind::Error), "error ");
@@ -73,6 +73,39 @@ fn user_messages_are_right_aligned_without_you_marker() {
     assert_eq!(lines[1].kind, TranscriptKind::Assistant);
     assert_eq!(lines[1].text, "hello from the model");
     assert!(!view.transcript_lines().iter().any(|l| l.text.starts_with("you")));
+}
+
+#[test]
+fn tool_calls_show_bash_command_and_mapped_colors() {
+    let args = r#"{"command": "echo \"STATE=${ORDUST_STATE_DIR:-unset}\"; ls -d /tmp"}"#;
+    let display = tool_call_display("bash", args);
+    assert_eq!(display, "bash echo \"STATE=${ORDUST_STATE_DIR:-unset}\"; ls -d /tmp");
+    assert_eq!(tool_call_display("bash", "{broken json"), "bash {broken json");
+    assert_eq!(tool_call_display("bash", r#"{"path":"a.txt"}"#), "bash {\"path\":\"a.txt\"}");
+    assert_eq!(tool_call_display("read", r#"{"path":"a.txt"}"#), "read {\"path\":\"a.txt\"}");
+    assert_eq!(BASH_TOOL_BG, 0x1E1E1E);
+    for (name, hex) in [
+        ("bash", 0x00FF41u32),
+        ("write", 0x4CAF50),
+        ("edit", 0xFFC107),
+        ("grep", 0x9C27B0),
+        ("glob", 0x00BCD4),
+        ("spawn_agent", 0x7C4DFF),
+        ("ask_user", 0xFF9800),
+        ("web-search", 0x9E9E9E),
+        ("read", 0x2196F3),
+    ] {
+        assert_eq!(tool_color(name), Some(hex), "{}", name);
+    }
+    assert_eq!(tool_color("unknown"), None);
+
+    let mut view = fixture_view();
+    view.apply_event("a1", &EngineEvent::ToolCall { name: "bash".into(), arguments: args.into() });
+    view.apply_event("a1", &EngineEvent::ToolCall { name: "read".into(), arguments: r#"{"path":"a.txt"}"#.into() });
+    let lines = view.transcript_lines();
+    assert_eq!(lines[0].kind, TranscriptKind::ToolCall);
+    assert_eq!(lines[0].text, display);
+    assert_eq!(lines[1].text, "read {\"path\":\"a.txt\"}");
 }
 
 #[test]
