@@ -97,6 +97,10 @@ pub fn bindings_for(section: &str) -> Vec<&'static KeyBinding> {
     KEYMAP.iter().filter(|b| b.section == section).collect()
 }
 
+pub fn question_key_captures(in_input: bool) -> bool {
+    !in_input
+}
+
 pub fn sidebar_keys() -> Vec<&'static str> {
     KEYMAP.iter()
         .filter(|b| b.scope == "sidebar")

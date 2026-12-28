@@ -82,30 +82,39 @@ fn tool_calls_show_bash_command_and_mapped_colors() {
     assert_eq!(display, "bash echo \"STATE=${ORDUST_STATE_DIR:-unset}\"; ls -d /tmp");
     assert_eq!(tool_call_display("bash", "{broken json"), "bash {broken json");
     assert_eq!(tool_call_display("bash", r#"{"path":"a.txt"}"#), "bash {\"path\":\"a.txt\"}");
-    assert_eq!(tool_call_display("read", r#"{"path":"a.txt"}"#), "read {\"path\":\"a.txt\"}");
+    assert_eq!(tool_call_display("read", r#"{"path":"a.txt"}"#), "read a.txt");
+    assert_eq!(tool_call_display("read", "{broken json"), "read {broken json");
+    assert_eq!(tool_call_display("read", r#"{}"#), "read {}");
+    assert_eq!(tool_call_display("write", r#"{"path":"out.txt","content":"x"}"#), "write out.txt");
+    assert_eq!(tool_call_display("edit", r#"{"path":"src/main.rs"}"#), "edit src/main.rs");
     assert_eq!(BASH_TOOL_BG, 0x1E1E1E);
     for (name, hex) in [
-        ("bash", 0x00FF41u32),
-        ("write", 0x4CAF50),
-        ("edit", 0xFFC107),
-        ("grep", 0x9C27B0),
-        ("glob", 0x00BCD4),
-        ("spawn_agent", 0x7C4DFF),
-        ("ask_user", 0xFF9800),
-        ("web-search", 0x9E9E9E),
-        ("read", 0x2196F3),
+        ("bash", 0x7EA888u32),
+        ("write", 0xA3B882),
+        ("edit", 0xC2A66B),
+        ("grep", 0xA18AB8),
+        ("glob", 0x86AEB5),
+        ("spawn_agent", 0x9990C2),
+        ("ask_user", 0xC09A75),
+        ("web-search", 0x9AA0A6),
+        ("read", 0x7EA0C2),
     ] {
         assert_eq!(tool_color(name), Some(hex), "{}", name);
+        let channels = [((hex >> 16) & 255) as f32, ((hex >> 8) & 255) as f32, (hex & 255) as f32];
+        let spread = (channels.iter().copied().fold(0.0_f32, f32::max)
+            - channels.iter().copied().fold(255.0_f32, f32::min)) / 255.0;
+        assert!(spread < 0.45 && channels.iter().all(|c| *c >= 100.0), "{} color too neon/dark: {:x}", name, hex);
     }
     assert_eq!(tool_color("unknown"), None);
 
     let mut view = fixture_view();
     view.apply_event("a1", &EngineEvent::ToolCall { name: "bash".into(), arguments: args.into() });
-    view.apply_event("a1", &EngineEvent::ToolCall { name: "read".into(), arguments: r#"{"path":"a.txt"}"#.into() });
+    view.apply_event("a1", &EngineEvent::ToolCall { name: "read".into(), arguments: r#"{"path":"/repo/src/main.rs"}"#.into() });
     let lines = view.transcript_lines();
     assert_eq!(lines[0].kind, TranscriptKind::ToolCall);
     assert_eq!(lines[0].text, display);
-    assert_eq!(lines[1].text, "read {\"path\":\"a.txt\"}");
+    assert_eq!(lines[1].kind, TranscriptKind::ToolCall);
+    assert_eq!(lines[1].text, "read /repo/src/main.rs");
 }
 
 #[test]

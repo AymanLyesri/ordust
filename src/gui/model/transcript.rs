@@ -4,10 +4,14 @@ use crate::{estimate_cost, estimate_tokens, DiffClass, Message, Pricing};
 pub const BASH_TOOL_BG: u32 = 0x1E1E1E;
 
 pub fn tool_call_display(name: &str, arguments: &str) -> String {
-    if name == "bash" {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
+        if name == "bash" {
             if let Some(command) = value.get("command").and_then(|v| v.as_str()) {
                 return format!("bash {}", shorten(command, 200));
+            }
+        } else if matches!(name, "read" | "write" | "edit") {
+            if let Some(path) = value.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return format!("{} {}", name, shorten(path, 200));
             }
         }
     }
@@ -16,16 +20,24 @@ pub fn tool_call_display(name: &str, arguments: &str) -> String {
 
 pub fn tool_color(name: &str) -> Option<u32> {
     match name {
-        "bash" => Some(0x00FF41),
-        "write" => Some(0x4CAF50),
-        "edit" => Some(0xFFC107),
-        "grep" => Some(0x9C27B0),
-        "glob" => Some(0x00BCD4),
-        "spawn_agent" => Some(0x7C4DFF),
-        "ask_user" => Some(0xFF9800),
-        "web-search" => Some(0x9E9E9E),
-        "read" => Some(0x2196F3),
+        "bash" => Some(0x7EA888),
+        "write" => Some(0xA3B882),
+        "edit" => Some(0xC2A66B),
+        "grep" => Some(0xA18AB8),
+        "glob" => Some(0x86AEB5),
+        "spawn_agent" => Some(0x9990C2),
+        "ask_user" => Some(0xC09A75),
+        "web-search" => Some(0x9AA0A6),
+        "read" => Some(0x7EA0C2),
         _ => None,
+    }
+}
+
+pub fn context_percent(tokens: usize, cap: usize) -> f64 {
+    if cap == 0 {
+        0.0
+    } else {
+        (tokens as f64 / cap as f64) * 100.0
     }
 }
 
@@ -168,8 +180,8 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let label = format!("{}/{}", shorten(view.effective_provider(), 12), shorten(model, 24));
     let profile = agent.map(|a| a.profile.as_str())
         .filter(|p| !p.is_empty()).unwrap_or(crate::profiles::DEFAULT_PROFILE);
-    let left = format!("{} | {} | {} | {} | ctx {}/{} ", label, view.permission_mode, status_cell,
-        shorten(profile, 16), tokens, cap);
+    let left = format!("{} | {} | {} | {} | ctx {}/{} ({:.1}%) ", label, view.permission_mode, status_cell,
+        shorten(profile, 16), tokens, cap, context_percent(tokens, cap));
     let rate = agent.map(|a| a.last_tok_s).unwrap_or(0.0);
     let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
     let reported_cost = agent.map(|a| a.reported_cost).unwrap_or(0.0);

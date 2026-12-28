@@ -1,8 +1,8 @@
 use ordust::gui::model::{
     compact_path, context_tokens, format_tree_row, hit_test, messages_to_lines,
-    needs_attention, status_bar_text, status_glyph, tree_detail_line, tree_waiting_text,
-    AGENT_ROW_HEIGHT, ClickTarget, EngineEvent, Focus, GuiState, KeyInput, LayoutGeometry, Message,
-    State, TranscriptKind, TreeRow, Workspace, WAITING_GLYPH,
+    needs_attention, question_key_captures, status_bar_text, status_glyph, tree_detail_line,
+    tree_waiting_text, AGENT_ROW_HEIGHT, ClickTarget, EngineEvent, Focus, GuiState, KeyInput,
+    LayoutGeometry, Message, State, TranscriptKind, TreeRow, Workspace, WAITING_GLYPH,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -317,6 +317,24 @@ fn status_bar_text_reports_model_status_context_queued_and_cwd() {
     let long = state_dir.join("a".repeat(40)).join("b".repeat(40));
     let compact = compact_path(&long.display().to_string(), 40);
     assert!(compact.len() <= 41 && compact.ends_with('…'), "{}", compact);
+}
+
+#[test]
+fn question_key_opens_help_only_from_sidebar_and_types_in_input() {
+    assert!(question_key_captures(false));
+    assert!(!question_key_captures(true));
+    let state_dir = sandbox("gui-question");
+    let mut view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
+    assert!(!view.in_input());
+    assert_eq!(view.handle_key(key("?")), ordust::gui::model::Action::Redraw);
+    assert!(view.help_open);
+    assert_eq!(view.handle_key(key("?")), ordust::gui::model::Action::Redraw);
+    assert!(!view.help_open);
+    view.toggle_focus();
+    assert!(view.in_input());
+    assert_eq!(view.handle_key(key("?")), ordust::gui::model::Action::Redraw);
+    assert_eq!(view.input, "?");
+    assert!(!view.help_open);
 }
 
 #[test]
