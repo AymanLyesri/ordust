@@ -7,6 +7,19 @@ BASE=$(mktemp -d /tmp/on-XXXXXX)
 RUNTIME="$BASE/run"
 mkdir -p "$RUNTIME" "$BASE/config" "$BASE/home" "$BASE/cache" "$BASE/state" "$(dirname "$OUT")"
 chmod 700 "$RUNTIME"
+cat > "$BASE/headless_size.c" <<"EOF"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+struct wlr_backend;
+struct wlr_output;
+struct wlr_output *wlr_headless_add_output(struct wlr_backend *b, unsigned int w, unsigned int h) {
+  (void)w; (void)h;
+  static struct wlr_output *(*real)(struct wlr_backend *, unsigned int, unsigned int);
+  if (!real) real = dlsym(RTLD_NEXT, "wlr_headless_add_output");
+  return real ? real(b, 1920, 1080) : 0;
+}
+EOF
+cc -shared -fPIC -O2 -o "$BASE/headless_size.so" "$BASE/headless_size.c" -ldl || { echo "headless size helper build failed"; exit 1; }
 CPID=""
 cleanup() {
   [ -n "$CPID" ] && kill "$CPID" 2>/dev/null
@@ -20,7 +33,7 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
   XDG_STATE_HOME="$BASE/state" XDG_RUNTIME_DIR="$RUNTIME" \
   WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
   LIBGL_ALWAYS_SOFTWARE=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_XWAYLAND=/bin/false \
-  cage -D -- env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
+  LD_PRELOAD="$BASE/headless_size.so" cage -D -- env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
   OPENAI_API_KEY=dummy ORDUST_MODEL=dummy ORDUST_CONFIG="$STATE/config.json" \
   "$BIN" --state-dir "$STATE" > "$BASE/app.log" 2>&1 &
 CPID=$!
