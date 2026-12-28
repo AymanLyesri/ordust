@@ -138,7 +138,7 @@ pub fn resolve_child_profile(
     explicit: Option<&str>,
     name: &str,
 ) -> Result<String, String> {
-    let parent = parent_profile.trim();
+    let parent = parent_profile.trim().to_ascii_lowercase();
     let target = match explicit.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => {
             let lower = raw.to_ascii_lowercase();
@@ -150,10 +150,10 @@ pub fn resolve_child_profile(
         None => infer_role(name).map(str::to_string),
     };
     let Some(target) = target else {
-        return Ok(if parent.is_empty() { DEFAULT_PROFILE.into() } else { parent.into() });
+        return Ok(if parent.is_empty() { DEFAULT_PROFILE.into() } else { parent });
     };
     if !parent.is_empty() && parent != DEFAULT_PROFILE {
-        let allowed = profile_info(parent, cwd).subagents;
+        let allowed = profile_info(&parent, cwd).subagents;
         if !allowed.is_empty() && !allowed.iter().any(|p| p == &target) {
             return Err(format!("error: profile {} cannot spawn {}", parent, target));
         }

@@ -8,7 +8,7 @@ use crate::gui::model::{
     shorten, status_bar_parts, window_title, Action, LayoutGeometry, ROW_HEIGHT, ARROW_WIDTH,
     HEADER_HEIGHT, STATUS_HEIGHT,
 };
-use crate::gui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD};
+use crate::gui::theme::{RADIUS_LG, SPACE_LG};
 use gpui::{div, prelude::*, px, Context, MouseButton, Render, Window};
 use gpui_component::input::Textarea;
 use gpui_component::ActiveTheme;
@@ -183,8 +183,8 @@ impl Render for GuiView {
                             .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .px(px(SPACE_LG))
-                            .gap(px(SPACE_MD))
+                            .px(px(8.0))
+                            .gap(px(4.0))
                             .border_t_1()
                             .border_color(c.border)
                             .bg(c.sidebar_bg)

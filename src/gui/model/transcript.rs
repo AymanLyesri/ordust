@@ -149,13 +149,13 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
     let reported_cost = agent.map(|a| a.reported_cost).unwrap_or(0.0);
     let cost = format_cost(reported_cost, view.pricing.get(model), prompt, completion);
-    let mut right = format!(" | {:.1} tok/s | {} | ↑{} ↓{} | {} | {} queued | {}",
+    let mut right = format!(" {:.1} tok/s,{},↑{} ↓{},{},{} queued,{}",
         rate, format_cache_hit(cached, prompt), prompt, completion, cost, queued, cwd);
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {
-        right.push_str(&format!(" | needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 36)));
+        right.push_str(&format!(",needs you: {}", shorten(&question.replace(['\r', '\n'], " "), 36)));
     }
     if let Some(approval) = agent.and_then(|a| a.pending_approval.as_ref()) {
-        right.push_str(&format!(" | approval pending: {} {}", approval.tool,
+        right.push_str(&format!(",approval pending: {} {}", approval.tool,
             shorten(&approval.summary.replace(['\r', '\n'], " "), 36)));
     }
     let cost_level = view.max_cost_usd.filter(|limit| *limit > 0.0).map(|limit| {

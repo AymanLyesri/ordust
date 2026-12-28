@@ -29,7 +29,7 @@ pub use engine::http::parse_usage;
 pub use gui::model::{is_markdown_line, send_notification, soft_break_long_tokens, Notification, NotificationTracker};
 pub use gui::theme::{Theme, ThemeMode};
 pub use gui::{gui_main, GuiState};
-pub use metadata::{model_context_limit, parse_context_length};
+pub use metadata::{model_context_limit, model_context_limit_cancel, parse_context_length};
 pub use pricing::{estimate_cost, parse_pricing, Pricing};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
 pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};

@@ -35,7 +35,7 @@ fn run_extra(url: &str, extra: &[&str]) -> (bool, String, String) {
 }
 
 #[test]
-fn no_skill_preloading_in_system_prompt_or_help() {
+fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
     let sb = sandbox("no-skills");
     let cwd = sb.root.join("proj");
     let home = sb.root.join("home");

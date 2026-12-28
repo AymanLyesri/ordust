@@ -1,9 +1,10 @@
 use crate::config::credential::{auth_headers, ensure_token, force_refresh};
-use crate::types::Config;
+use crate::types::{check_cancelled, Config};
 use crate::DEFAULT_CONTEXT_CAP;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -73,13 +74,15 @@ pub fn parse_context_length(body: &Value, model: &str) -> Option<usize> {
     None
 }
 
-fn fetch_context_length(config: &Config, model: &str) -> Option<usize> {
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    ensure_token(config, &cancel).ok()?;
+fn fetch_context_length(config: &Config, model: &str, cancel: &AtomicBool) -> Option<usize> {
+    check_cancelled(cancel).ok()?;
+    ensure_token(config, cancel).ok()?;
+    check_cancelled(cancel).ok()?;
     let url = format!("{}/models", config.base_url.trim_end_matches('/'));
     let timeout = Duration::from_secs(config.request_timeout_s.min(10).max(1));
     let mut refreshed = false;
     loop {
+        check_cancelled(cancel).ok()?;
         let mut req = ureq::get(&url).set("Accept", "application/json");
         let headers = auth_headers(config);
         if !headers.contains_key("Authorization") {
@@ -93,24 +96,31 @@ fn fetch_context_length(config: &Config, model: &str) -> Option<usize> {
         }
         match req.timeout(timeout).call() {
             Ok(response) => {
+                check_cancelled(cancel).ok()?;
                 let mut body = String::new();
                 let _ = response.into_reader().take(2 * 1024 * 1024).read_to_string(&mut body);
+                check_cancelled(cancel).ok()?;
                 let json: Value = serde_json::from_str(&body).ok()?;
                 return parse_context_length(&json, model);
             }
             Err(ureq::Error::Status(401, _)) => {
+                check_cancelled(cancel).ok()?;
                 if refreshed || !config.credential.lock().map(|c| c.is_some()).unwrap_or(false) {
                     return None;
                 }
                 refreshed = true;
-                force_refresh(config, &cancel).ok()?;
+                force_refresh(config, cancel).ok()?;
+                check_cancelled(cancel).ok()?;
             }
             Err(_) => return None,
         }
     }
 }
 
-pub fn model_context_limit(config: &Config, model: &str) -> usize {
+pub fn model_context_limit_cancel(config: &Config, model: &str, cancel: &AtomicBool) -> usize {
+    if check_cancelled(cancel).is_err() {
+        return DEFAULT_CONTEXT_CAP;
+    }
     if config.context_cap_explicit {
         return config.context_cap;
     }
@@ -118,7 +128,13 @@ pub fn model_context_limit(config: &Config, model: &str) -> usize {
     if let Some(&cap) = cache().lock().unwrap().get(&key) {
         return cap;
     }
-    let cap = fetch_context_length(config, model).unwrap_or(DEFAULT_CONTEXT_CAP);
-    cache().lock().unwrap().insert(key, cap);
+    let cap = fetch_context_length(config, model, cancel).unwrap_or(DEFAULT_CONTEXT_CAP);
+    if check_cancelled(cancel).is_ok() {
+        cache().lock().unwrap().insert(key, cap);
+    }
     cap
+}
+
+pub fn model_context_limit(config: &Config, model: &str) -> usize {
+    model_context_limit_cancel(config, model, &AtomicBool::new(false))
 }

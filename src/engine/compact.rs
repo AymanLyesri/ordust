@@ -91,7 +91,8 @@ pub fn compact_history(config: &Config, model: &str, history: &[Message], cancel
     };
     let prior_tokens = prior.map(|_| message_tokens_with_ratio(&Message::new("user", Some(prior.unwrap_or("").to_string())), ratio)).unwrap_or(0);
     let group_tokens: Vec<usize> = groups.iter().map(|g| estimate_tokens(g, ratio)).collect();
-    let cap = crate::metadata::model_context_limit(config, model);
+    let cap = crate::metadata::model_context_limit_cancel(config, model, cancel);
+    check_cancelled(cancel)?;
     let total = sys_tokens + prior_tokens + group_tokens.iter().sum::<usize>();
     if total <= cap || groups.len() <= 1 {
         return Ok((history.to_vec(), None, false));

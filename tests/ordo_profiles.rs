@@ -160,6 +160,12 @@ fn spawn_child_profile_explicit_inferred_inherit_and_allowlist() {
     assert_eq!(profiles::resolve_child_profile("planner", cwd, Some("scout"), "generic").unwrap(), "scout");
     assert_eq!(profiles::resolve_child_profile("planner", cwd, None, "generic").unwrap(), "planner");
     assert_eq!(profiles::resolve_child_profile("worker", cwd, None, "scout-x").unwrap(), "scout");
+    assert_eq!(profiles::resolve_child_profile("Angel", cwd, None, "generic").unwrap(), "angel");
+    assert_eq!(profiles::resolve_child_profile("  ANGEL  ", cwd, Some("Foreman"), "generic").unwrap(), "foreman");
+    assert_eq!(profiles::resolve_child_profile("Planner", cwd, None, "generic").unwrap(), "planner");
+    assert_eq!(profiles::resolve_child_profile("Planner", cwd, Some("Scout"), "generic").unwrap(), "scout");
+    assert!(profiles::resolve_child_profile("Planner", cwd, Some("Worker"), "generic").is_err());
+    assert_eq!(profiles::resolve_child_profile("Worker", cwd, None, "Scout-X").unwrap(), "scout");
 
     let calls = vec![tool_frame(0, Some("c1"), Some("spawn_agent"),
         Some(&json!({"prompt": "do work", "name": "foreman-job", "role": "foreman"}).to_string()), Some("tool_calls"))];
