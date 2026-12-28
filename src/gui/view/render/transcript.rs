@@ -2,8 +2,8 @@ use super::super::GuiView;
 use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
     diff_collapse_plan, empty_state_hints, empty_state_rows, is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
-    soft_break_long_tokens, tool_preview, TranscriptKind,
-    SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
+    soft_break_long_tokens, tool_color, tool_preview, TranscriptKind,
+    BASH_TOOL_BG, SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
 use crate::gui::theme::{color, diff_color, palette, Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context, InteractiveElement, MouseButton, MouseDownEvent, Window};
@@ -103,10 +103,14 @@ impl GuiView {
             let is_tool = matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult);
             let is_user = is_right_aligned(line.kind);
             let result_error = line.kind == TranscriptKind::ToolResult && line.text.starts_with("error:");
+            let tool_name = line.text.split_whitespace().next().unwrap_or("");
             let (text_color, block_bg) = match line.kind {
                 TranscriptKind::User => (c.fg, None),
                 TranscriptKind::Assistant => (c.fg, None),
-                TranscriptKind::ToolCall => (c.accent, Some(c.tool_bg)),
+                TranscriptKind::ToolCall => (
+                    tool_color(tool_name).map(color).unwrap_or(c.accent),
+                    Some(if tool_name == "bash" { color(BASH_TOOL_BG) } else { c.tool_bg }),
+                ),
                 TranscriptKind::ToolResult => (if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
                 TranscriptKind::Notice => (c.muted, Some(c.tool_bg)),
                 TranscriptKind::Error => (c.error, Some(c.tool_bg)),
