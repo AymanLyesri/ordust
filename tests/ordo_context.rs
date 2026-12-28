@@ -96,6 +96,9 @@ impl MetaServer {
                 if content_length > 0 {
                     let mut body = vec![0u8; content_length];
                     let _ = reader.read_exact(&mut body);
+                    if crate::common::is_gzip_header(&headers) {
+                        body = crate::common::decode_gzip(&body);
+                    }
                 }
                 recorded.lock().unwrap().push(Recorded { method, path: path.clone(), headers });
                 let response = if path.starts_with("/models") {

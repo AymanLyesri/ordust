@@ -4087,6 +4087,7 @@ dependencies = [
 name = "ordust"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "gpui",
  "gpui-base",
  "gpui-component",

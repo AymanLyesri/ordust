@@ -112,6 +112,7 @@ impl FakeServer {
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                let body = if crate::common::is_gzip_header(&seen) { crate::common::decode_gzip(&body) } else { body };
                 if path.starts_with("/models") {
                     let resp = "{\"data\":[]}";
                     let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp).as_bytes());

@@ -120,6 +120,7 @@ impl Server {
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                let body = if crate::common::is_gzip_header(&headers) { crate::common::decode_gzip(&body) } else { body };
                 if path.starts_with("/models") {
                     let resp = raw_response(200, "application/json", r#"{"data":[]}"#);
                     let _ = stream.write_all(resp.as_bytes());
