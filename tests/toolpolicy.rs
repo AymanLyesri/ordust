@@ -123,6 +123,49 @@ fn bash_guard_allows_read_only_builds_git_and_quoted_or_fd_forms() {
 }
 
 #[test]
+fn bash_guard_blocks_nested_shell_scripts_and_rtk_bypass() {
+    let blocked = [
+        ("bash -c 'echo x > /tmp/x'", "output redirection"),
+        ("bash -c 'printf x > /tmp/x; sed -i s/a/b/ /tmp/x'", "output redirection"),
+        ("bash -lc 'echo x > /tmp/x'", "output redirection"),
+        ("bash -ec 'echo x > /tmp/x'", "output redirection"),
+        ("sh -c 'sed -i s/a/b/ /tmp/x'", "sed -i"),
+        ("dash -c 'echo x >> /tmp/x'", "output redirection"),
+        ("zsh -c 'tee /tmp/x'", "tee"),
+        ("ksh -c 'truncate -s 0 /tmp/x'", "truncate"),
+        ("rtk bypass bash -c 'printf x > /tmp/x; sed -i s/a/b/ /tmp/x'", "output redirection"),
+        ("rtk bypass sh -c 'sed -i s/a/b/ /tmp/x'", "sed -i"),
+        ("rtkguard bypass bash -lc 'echo x > /tmp/x'", "output redirection"),
+        ("bash -c \"sh -c 'echo x > /tmp/x'\"", "output redirection"),
+        ("rtk bypass bash -c 'rtk bypass bash -c \"tee /tmp/x\"'", "tee"),
+        ("rtk bypass bash -c 'echo \"sed -i\" > /tmp/x'", "output redirection"),
+    ];
+    for (cmd, reason) in blocked {
+        assert_eq!(bash_policy_violation(cmd), Some(reason), "command: {}", cmd);
+    }
+}
+
+#[test]
+fn bash_guard_allows_nested_read_only_and_quoted_forms() {
+    let allowed = [
+        "bash -c 'echo hi'",
+        "bash -c 'cat file.txt'",
+        "bash -lc 'cargo test 2>&1'",
+        "bash -c 'git status --short'",
+        "bash -lc 'echo hi > /dev/null'",
+        "rtk bypass bash -c 'git status'",
+        "rtk bypass bash -c 'cargo test 2>&1'",
+        "rtk bypass bash -c 'echo \"sed -i\"'",
+        "bash -c 'echo x' > /dev/null",
+        "bash -c 'echo \"a > b\"'",
+        "bash -c 'cat <<EOF\nhello > world\nEOF'",
+    ];
+    for cmd in allowed {
+        assert_eq!(bash_policy_violation(cmd), None, "command: {}", cmd);
+    }
+}
+
+#[test]
 fn bash_guard_blocks_execution_before_file_is_mutated() {
     let sb = sandbox("policy-block");
     let target = sb.root.join("blocked.txt");
@@ -140,6 +183,27 @@ fn bash_guard_blocks_execution_before_file_is_mutated() {
     let result = reqs[1]["messages"].as_array().unwrap().iter()
         .find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
     assert_eq!(result, policy_error("output redirection"));
+}
+
+#[test]
+fn bash_guard_blocks_nested_execution_before_file_is_mutated() {
+    let sb = sandbox("policy-block-nested");
+    let target = sb.root.join("nested-blocked.txt");
+    fs::write(&target, "ORIGINAL\n").unwrap();
+    let cmd = format!("rtk bypass bash -c 'sed -i s/ORIGINAL/MUTATED/ {}'", target.display());
+    let srv = FakeServer::start(vec![
+        Reply::sse(&[tool_frame(0, Some("c1"), Some("bash"), Some(&json!({"command": cmd}).to_string()), Some("tool_calls"))]),
+        Reply::sse(&[text_frame("done", Some("stop"))]),
+    ]);
+    let cfg = config(&srv.url, 60_000);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    run_root(&cfg, "HI", "root", &sb.state, &mut out, &mut err).unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "ORIGINAL\n");
+    let reqs = srv.stream_requests();
+    let result = reqs[1]["messages"].as_array().unwrap().iter()
+        .find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
+    assert_eq!(result, policy_error("sed -i"));
 }
 
 #[test]
