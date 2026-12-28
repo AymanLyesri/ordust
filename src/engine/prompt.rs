@@ -6,6 +6,8 @@ use std::path::Path;
 
 pub(crate) const MAX_SECTION_CHARS: usize = 16 * 1024;
 
+pub(crate) const TOOL_USE_POLICY: &str = "## Tool use policy\nUse dedicated tools instead of bash for file operations and search:\n- Read files with `read` (never cat/head/tail/sed -n/less).\n- Modify an existing file with `edit` using exact old/new text (never sed -i, perl/ruby -i, tee, shell redirection, or python/node inline file writes).\n- Create or overwrite a file with `write` (never cat >, printf >, echo >, tee).\n- Search files with `grep` and `glob` (never shell grep/rg/find).\n- Use `bash` only for builds, tests, git, package managers, running scripts/processes, and operations with no dedicated tool (mkdir/cp/mv/rm/etc).\n- If a dedicated tool fails, fix or retry it instead of falling back to bash; verify edits with read/grep/tests.";
+
 fn cap_str(raw: &str) -> Option<String> {
     let text: String = raw.chars().take(MAX_SECTION_CHARS).collect();
     (!text.trim().is_empty()).then_some(text.trim_end().to_string())
@@ -21,6 +23,7 @@ pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
     if !base.is_empty() {
         sections.push(base.to_string());
     }
+    sections.push(TOOL_USE_POLICY.to_string());
     if let Some(text) = profiles::ordo_core("SKILL.md").and_then(|s| cap_str(&s)) {
         sections.push(format!("## Ordo skill\n{}", text));
     }
