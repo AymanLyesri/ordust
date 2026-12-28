@@ -292,7 +292,7 @@ pub fn config(url: &str, cap: usize) -> Config {
         system_prompt: String::new(),
         context_cap: cap,
         context_cap_explicit: true,
-        max_turns: 25,
+        max_turns: ordust::DEFAULT_MAX_TURNS,
         headers: HashMap::new(),
         max_retries: 3,
         retry_base_ms: 10,
