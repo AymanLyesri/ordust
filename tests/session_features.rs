@@ -1,6 +1,9 @@
 use crate::common;
 use common::*;
-use ordust::gui::model::{format_tree_row, Action, EngineEvent, Focus, GuiState, KeyInput, TranscriptKind};
+use ordust::gui::model::{
+    format_tree_row, inspect_at, Action, EngineEvent, Focus, GuiState, InspectRequest, KeyInput,
+    LayoutGeometry, TranscriptKind, ARROW_WIDTH, CARD_MARGIN, HEADER_HEIGHT, ROW_HEIGHT, STATUS_HEIGHT,
+};
 use ordust::{load_session_history, load_state, save_state, SessionInfo, State, DEFAULT_CONTEXT_CAP};
 use std::fs;
 use std::path::PathBuf;
@@ -136,6 +139,59 @@ fn new_session_archives_current_and_next_turn_has_fresh_context() {
     assert_eq!(users, vec!["second prompt"]);
     assert!(!serde_json::to_string(&reqs[1]).unwrap().contains("first answer"));
     assert!(load_session_history(&sb.state, &a1).iter().any(|m| m.content.as_deref() == Some("second answer")));
+}
+
+#[test]
+fn new_session_emits_no_notice_and_shows_empty_overview_card() {
+    let sb = sandbox("new-session-overview");
+    let server = FakeServer::start(vec![Reply::sse(&[text_frame("first answer", Some("stop"))])]);
+    let state = fixture_state(&sb);
+    let a1 = state.agents[0].id.clone();
+    let mut view = GuiState::with_model(state.clone(), &sb.state, "fake-model", CAP);
+    assert!(view.select_agent(&a1));
+    let (engine, rx) = Engine::new(config(&server.url, CAP), state, sb.state.clone());
+
+    assert_eq!(engine.submit(&a1, "first prompt"), Ok(true));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut turn_done = false;
+    while Instant::now() < deadline && !turn_done {
+        if let Ok((_, ev)) = rx.recv_timeout(Duration::from_millis(100)) {
+            turn_done = matches!(ev, EngineEvent::Done(_) | EngineEvent::Error(_));
+            view.apply_event(&a1, &ev);
+        }
+    }
+    assert!(turn_done);
+    for ev in drain(&rx) {
+        view.apply_event(&a1, &ev);
+    }
+    view.reload_transcript(&a1);
+    assert!(!view.transcript_lines().is_empty(), "turn must have transcript lines");
+
+    let archive = engine.new_session(&a1).unwrap();
+    assert!(archive.ends_with("-1.jsonl"));
+    let events = drain(&rx);
+    assert!(!events.iter().any(|e| matches!(e, EngineEvent::Notice(n) if n.contains("started new session"))),
+        "new_session must not emit a Notice that blocks the overview card: {:?}", events);
+    for ev in events {
+        view.apply_event(&a1, &ev);
+    }
+    view.refresh_state(load_state(&sb.state).unwrap());
+    view.reload_transcript(&a1);
+    assert!(view.transcript_lines().is_empty(), "overview card requires empty transcript");
+
+    let g = LayoutGeometry {
+        sidebar_width: view.sidebar_width, header_height: HEADER_HEIGHT, row_height: ROW_HEIGHT,
+        arrow_width: ARROW_WIDTH, row_count: view.rows.len(),
+        input_top: 720.0 - STATUS_HEIGHT - view.input_row_height(),
+        footer_top: 720.0 - STATUS_HEIGHT,
+    };
+    let info = inspect_at(&InspectRequest {
+        view: &view, geometry: &g, x: 600.0, y: 200.0, width: 1280.0, height: 720.0,
+        transcript_top: CARD_MARGIN + 1.0, transcript_scroll: 0.0,
+    });
+    assert_eq!(info.value["id"], "empty-state-panel");
+    assert_eq!(info.value["label"], "No messages yet");
+    assert_eq!(info.value["state"]["rows"].as_array().unwrap().len(), 7);
 }
 
 #[test]

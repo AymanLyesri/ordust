@@ -66,12 +66,6 @@ impl Engine {
             }
             save_state(&self.rt.state_dir, &state)?;
         }
-        let notice = if archive_name.is_empty() {
-            "started new session".to_string()
-        } else {
-            format!("started new session (archived {})", archive_name)
-        };
-        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(notice)));
         Ok(archive_name)
     }
 

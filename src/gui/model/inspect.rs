@@ -1,5 +1,5 @@
 use super::{
-    format_tree_row_at, hit_test, hit_test_slash, prefs, shorten, status_bar_parts, GuiState,
+    empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten, status_bar_parts, GuiState,
     LayoutGeometry, TreeRow, CARD_MARGIN, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD,
     CONTEXT_MENU_ROW_HEIGHT, HELP_ROW_HEIGHT, HELP_WIDTH, MENTION_ROW_HEIGHT, PALETTE_ROW_HEIGHT,
     PALETTE_WIDTH, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, STATUS_HEIGHT,
@@ -220,7 +220,7 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
             }).sum::<f32>();
             Some(build("main", "src/gui/view/render/sidebar.rs", &id, "workspace-row", &label,
                 &workspace.path, (0.0, y, g.sidebar_width, h), action,
-                json!({ "collapsed": collapsed, "agent_count": agent_count, "verify": workspace.verify })))
+                json!({ "collapsed": collapsed, "agent_count": agent_count, "verify": workspace.verify, "path": workspace.path })))
         }
         TreeRow::Agent { agent, depth, .. } => {
             let queued = view.queued.get(&agent.id).copied().unwrap_or(0);
@@ -235,11 +235,29 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
                 json!({
                     "depth": depth, "selected": view.selected == idx, "status": agent.status,
                     "profile": agent.profile, "cwd": agent.cwd, "queued": queued,
+                    "model": agent.model.clone().unwrap_or_else(|| view.effective_model().to_string()),
+                    "parent_id": agent.parent_id, "session_file": agent.session_file,
                     "pending_question": agent.pending_question, "pending_approval": agent.pending_approval
                 })))
         }
         TreeRow::Gap => None,
     }
+}
+
+fn empty_state_info(view: &GuiState) -> (Option<String>, Option<String>, String, Vec<String>, Vec<Value>) {
+    let agent = view.selected_agent();
+    let workspace = view.selected_workspace();
+    let cwd = agent.map(|a| a.cwd.as_str())
+        .or_else(|| workspace.as_deref().and_then(|id| view.state.workspaces.iter().find(|w| w.id == id))
+            .map(|w| w.path.as_str()))
+        .unwrap_or("");
+    let rows = empty_state_rows(view);
+    let skills = rows.iter().find(|(key, _)| key == "Skills")
+        .map(|(_, value)| value.split(", ").map(|s| s.split_once(" (")
+            .map(|(name, _)| name.to_string()).unwrap_or_else(|| s.to_string())).collect())
+        .unwrap_or_default();
+    let pairs = rows.into_iter().map(|(key, value)| json!({ "key": key, "value": value })).collect();
+    (agent.map(|a| a.id.clone()), agent.map(|a| a.name.clone()), cwd.to_string(), skills, pairs)
 }
 
 fn main_info(req: &InspectRequest) -> InspectInfo {
@@ -255,18 +273,25 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
         let (left, _, right, _) = status_bar_parts(view);
         let split = (g.sidebar_width + 5.0 + req.width) / 2.0;
         let is_left = x < split;
+        let queued = view.queued_prompts.values().map(|v| v.len()).sum::<usize>();
         let (id, text, state) = if is_left {
             let agent = view.selected_agent();
+            let tokens = agent.map(|a| view.history_tokens.get(&a.id).copied().unwrap_or(0)).unwrap_or(0);
+            let cwd = agent.map(|a| a.cwd.as_str())
+                .or_else(|| view.selected_workspace().and_then(|id| view.state.workspaces.iter().find(|w| w.id == id))
+                    .map(|w| w.path.as_str()))
+                .unwrap_or("");
             (format!("status-bar-left-{}", view.effective_provider()),
                 left, json!({
                     "provider": view.effective_provider(), "model": view.effective_model(),
                     "permission_mode": view.permission_mode, "status": agent.map(|a| a.status.as_str()),
                     "profile": agent.map(|a| a.profile.as_str()), "context_cap": view.context_cap,
-                    "history_tokens": agent.map(|a| view.history_tokens.get(&a.id).copied().unwrap_or(0))
+                    "history_tokens": agent.map(|a| view.history_tokens.get(&a.id).copied().unwrap_or(0)),
+                    "tokens": tokens, "cwd": cwd, "queued": queued
                 }))
         } else {
             ("status-bar-right".to_string(), right.clone(), json!({
-                "status_line": view.status_line, "queued": view.queued_prompts.values().map(|v| v.len()).sum::<usize>(),
+                "status_line": view.status_line, "queued": queued,
                 "inspect_mode": view.inspect_mode
             }))
         };
@@ -303,6 +328,8 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
                 "focus": format!("{:?}", view.focus), "slash_open": view.slash_popover_visible(),
                 "mention_open": view.mention_popover_visible(),
                 "prompt_spawn_child": view.prompt_spawn_child,
+                "input_len": view.input.chars().count(),
+                "pending_question": view.selected_agent().and_then(|a| a.pending_question.clone()),
                 "pending_approval": view.selected_agent().map(|a| a.pending_approval.is_some())
             }));
     }
@@ -328,12 +355,16 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
     }
     let lines = view.transcript_lines();
     if lines.is_empty() {
+        let (agent, agent_name, cwd, skills, rows) = empty_state_info(view);
         return build(screen, "src/gui/view/render/transcript.rs", "empty-state-panel", "panel",
             "No messages yet", "active configuration", (left, content_top, w, g.input_top - content_top),
             "none", json!({
+                "agent": agent, "agent_name": agent_name,
+                "workspace": view.selected_workspace(), "cwd": cwd,
                 "profile": view.selected_agent().map(|a| a.profile.as_str()).unwrap_or("angel"),
                 "model": view.effective_model(), "provider": view.effective_provider(),
-                "permission_mode": view.permission_mode, "context_cap": view.context_cap
+                "permission_mode": view.permission_mode, "context_cap": view.context_cap,
+                "skills": skills, "rows": rows
             }));
     }
     let bounds = super::transcript_line_bounds(&lines, w, content_top, 20.0, |i| view.is_tool_expanded(i));
@@ -343,12 +374,19 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
     let selected = view.selection_range().is_some_and(|(a, b)| idx >= a && idx <= b);
     let matched = if view.search_open { view.search_matches().contains(&idx) } else { false };
     let expanded = view.is_tool_expanded(idx);
+    let agent = view.selected_agent();
+    let workspace = agent.and_then(|a| view.state.workspaces.iter().find(|w| w.id == a.workspace));
     build(screen, "src/gui/view/render/transcript.rs", &format!("transcript-line-{}", idx),
         "transcript-line", &format!("{:?}", line.kind), &shorten(&line.text, 160),
         (left, top - req.transcript_scroll, w, bottom - top), "none",
         json!({
             "kind": format!("{:?}", line.kind), "index": idx, "selected": selected,
-            "search_match": matched, "expanded": expanded, "agent": view.selected_agent().map(|a| a.id.clone())
+            "search_match": matched, "expanded": expanded,
+            "agent": agent.map(|a| a.id.clone()), "agent_name": agent.map(|a| a.name.clone()),
+            "workspace": agent.map(|a| a.workspace.clone()), "cwd": agent.map(|a| a.cwd.clone())
+                .or_else(|| workspace.map(|w| w.path.clone())).unwrap_or_default(),
+            "profile": agent.map(|a| a.profile.clone()).unwrap_or_else(|| "angel".into()),
+            "text_len": line.text.chars().count()
         }))
 }
 
