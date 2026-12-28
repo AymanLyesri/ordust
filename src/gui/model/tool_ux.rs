@@ -85,7 +85,7 @@ impl GuiState {
     pub fn tool_line_text(&self, index: usize) -> Option<String> {
         let lines = self.transcript_lines();
         lines.get(index)
-            .filter(|line| matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult))
+            .filter(|line| matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult | TranscriptKind::Diff(_)))
             .map(|line| line.text.clone())
     }
 }

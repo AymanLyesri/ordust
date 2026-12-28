@@ -103,8 +103,18 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
                     }
                 }
             }
+            let before = fs::read_to_string(&path).unwrap_or_default();
             match fs::write(&path, content) {
-                Ok(()) => format!("wrote {} bytes to {}", content.len(), path.display()),
+                Ok(()) => {
+                    let mut out = format!("wrote {} bytes to {}", content.len(), path.display());
+                    let label = path.strip_prefix(&ctx.cwd).unwrap_or(&path).display().to_string();
+                    let diff = crate::diff::unified_diff(&label, &before, content);
+                    if !diff.is_empty() {
+                        out.push('\n');
+                        out.push_str(&diff);
+                    }
+                    out
+                }
                 Err(e) => format!("error: {}", e),
             }
         }
@@ -120,8 +130,18 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
             if count != 1 {
                 return format!("error: expected exactly 1 match for old text, found {}", count);
             }
-            match fs::write(&path, content.replacen(old, new, 1)) {
-                Ok(()) => format!("edited {}", path.display()),
+            let updated = content.replacen(old, new, 1);
+            match fs::write(&path, &updated) {
+                Ok(()) => {
+                    let mut out = format!("edited {}", path.display());
+                    let label = path.strip_prefix(&ctx.cwd).unwrap_or(&path).display().to_string();
+                    let diff = crate::diff::unified_diff(&label, &content, &updated);
+                    if !diff.is_empty() {
+                        out.push('\n');
+                        out.push_str(&diff);
+                    }
+                    out
+                }
                 Err(e) => format!("error: {}", e),
             }
         }

@@ -1,5 +1,5 @@
-use super::{status_glyph_at, GuiState};
-use crate::{estimate_cost, estimate_tokens, Message, Pricing};
+use super::{diff_view::push_tool_result, status_glyph_at, GuiState};
+use crate::{estimate_cost, estimate_tokens, DiffClass, Message, Pricing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptKind {
@@ -9,6 +9,7 @@ pub enum TranscriptKind {
     ToolResult,
     Notice,
     Error,
+    Diff(DiffClass),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,11 +25,7 @@ pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>,
         match m.role.as_str() {
             "system" => {}
             "tool" => {
-                lines.push(TranscriptLine {
-                    kind: TranscriptKind::ToolResult,
-                    text: format!("{} {}", m.name.as_deref().unwrap_or("tool"), shorten(m.content.as_deref().unwrap_or(""), 400)),
-                });
-                indices.push(Some(index));
+                push_tool_result(&mut lines, &mut indices, index, m.name.as_deref().unwrap_or("tool"), m.content.as_deref().unwrap_or(""));
             }
             role => {
                 if let Some(text) = m.content.as_deref().filter(|s| !s.is_empty()) {

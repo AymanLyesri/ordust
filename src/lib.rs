@@ -1,4 +1,5 @@
 pub mod config;
+pub mod diff;
 pub mod engine;
 pub mod gui;
 pub mod metadata;
@@ -23,6 +24,7 @@ pub const CANCELLED: &str = "cancelled by user";
 
 
 pub use config::credential::Credential;
+pub use diff::{diff_stats, format_diff_entry, parse_unified_diff, unified_diff, DiffClass, DiffEntry, DIFF_MAX_LINES};
 pub use config::derive_provider;
 pub use engine::{calibrate_ratio, compact_history, create_workspace, create_worktree_workspace, estimate_tokens, load_session_history, load_session_history_report, message_tokens_with_ratio, open_workspace_editor, remove_workspace, rename_workspace, run_agent_turn, run_loop, run_root, run_root_json, tok_per_s, Engine};
 pub use engine::http::parse_usage;

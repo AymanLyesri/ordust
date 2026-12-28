@@ -1,11 +1,11 @@
 use super::super::GuiView;
 use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
-    empty_state_hints, empty_state_rows, is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
+    diff_collapse_plan, empty_state_hints, empty_state_rows, is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
     soft_break_long_tokens, tool_needs_toggle, tool_preview, Action, TranscriptKind,
     SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
-use crate::gui::theme::{Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
+use crate::gui::theme::{color, diff_color, palette, Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Window};
 use gpui_component::{
     scroll::{ScrollableElement, Scrollbar},
@@ -100,7 +100,11 @@ impl GuiView {
         let selection = self.model.selection_range();
         let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
         let current_match = self.model.current_match();
+        let (hidden, diff_toggles) = diff_collapse_plan(&lines, &self.model.expanded_lines);
         for (index, line) in lines.iter().enumerate() {
+            if hidden.contains(&index) {
+                continue;
+            }
             let is_tool = matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult);
             let is_user = is_right_aligned(line.kind);
             let result_error = line.kind == TranscriptKind::ToolResult && line.text.starts_with("error:");
@@ -111,6 +115,7 @@ impl GuiView {
                 TranscriptKind::ToolResult => (if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
                 TranscriptKind::Notice => (c.muted, Some(c.tool_bg)),
                 TranscriptKind::Error => (c.error, Some(c.tool_bg)),
+                TranscriptKind::Diff(class) => (color(diff_color(palette(self.theme.mode), class)), None),
             };
             let expanded = self.model.is_tool_expanded(index);
             let (display, _) = if is_tool { tool_preview(&line.text, expanded) } else { (line.text.clone(), false) };
@@ -203,6 +208,21 @@ impl GuiView {
                 item = item.px(px(SPACE_MD)).py(px(SPACE_XS)).rounded(px(RADIUS_MD)).bg(bg);
             }
             body = body.child(item);
+            if let Some(&(_, key, omitted)) = diff_toggles.iter().find(|(at, ..)| *at == index) {
+                let label = if omitted == 0 { "Show less".to_string() } else { format!("Show more ({} lines)", omitted) };
+                body = body.child(
+                    div().px(px(SPACE_MD)).child(
+                        button(format!("diff-toggle-{}", key), label, ButtonKind::Ghost, &c)
+                            .h(px(18.0))
+                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                cx.stop_propagation();
+                                this.model.toggle_tool_expand(key);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
         }
         div()
             .flex_1()

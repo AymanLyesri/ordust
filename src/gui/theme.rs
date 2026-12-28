@@ -180,6 +180,16 @@ pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
+pub fn diff_color(p: Palette, class: crate::diff::DiffClass) -> u32 {
+    use crate::diff::DiffClass;
+    match class {
+        DiffClass::Added => p.done,
+        DiffClass::Deleted => p.error,
+        DiffClass::Modified => p.accent,
+        DiffClass::Context | DiffClass::Header => p.muted,
+    }
+}
+
 fn component_mode(mode: ThemeMode) -> gpui_component::ThemeMode {
     match mode {
         ThemeMode::Dark => gpui_component::ThemeMode::Dark,

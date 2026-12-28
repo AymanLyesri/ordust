@@ -16,6 +16,7 @@ pub fn message_prefix(kind: TranscriptKind) -> &'static str {
         TranscriptKind::ToolResult => "result ",
         TranscriptKind::Notice => "notice ",
         TranscriptKind::Error => "error ",
+        TranscriptKind::Diff(_) => "",
     }
 }
 
