@@ -25,7 +25,7 @@ fn empty_state_rows_show_profile_skills_and_runtime() {
     let rows = empty_state_rows(&view);
     assert_eq!(row(&rows, "Profile"),
         format!("angel — Local scratch companion ({})", agents.join("angel.md").display()));
-    assert_eq!(row(&rows, "Skills"), format!("ordo-orchestration (assets/ordo/SKILL.md), local-skill, ponytail ({})",
+    assert_eq!(row(&rows, "Skills"), format!("ordo-orchestration (assets/ordo/SKILL.md), ordust (assets/ordo/skills/ordust/SKILL.md), local-skill, ponytail ({})",
         ordust::profiles::resolve_skill_source("ponytail").unwrap()));
     assert_eq!(row(&rows, "Model"), "fake-model");
     assert_eq!(row(&rows, "Context"), "128000 tokens");
@@ -43,6 +43,7 @@ fn empty_state_rows_fall_back_when_no_agent_or_workspace() {
     assert!(row(&rows, "Profile").starts_with("angel — "));
     assert!(row(&rows, "Profile").contains("assets/ordo/agents/angel.md"));
     assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
+    assert!(row(&rows, "Skills").contains("ordust (assets/ordo/skills/ordust/SKILL.md)"));
     assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
         ordust::profiles::resolve_skill_source("ponytail").unwrap())));
     assert_eq!(row(&rows, "Model"), "fake-model");
@@ -65,6 +66,7 @@ fn empty_state_rows_follow_agent_overrides_and_permission() {
     assert!(row(&rows, "Profile").starts_with("worker — "));
     assert!(row(&rows, "Profile").contains("assets/ordo/agents/worker.md"));
     assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
+    assert!(row(&rows, "Skills").contains("ordust (assets/ordo/skills/ordust/SKILL.md)"));
     assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
         ordust::profiles::resolve_skill_source("ponytail").unwrap())));
     assert_eq!(row(&rows, "Model"), "override-model");

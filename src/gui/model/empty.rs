@@ -1,5 +1,5 @@
 use super::GuiState;
-use crate::profiles::{empty_state_skills, ordo_core_source, profile_info, resolve_profile_source, resolve_skill_source, DEFAULT_PROFILE};
+use crate::profiles::{empty_state_skills, ordo_core_source, profile_info, resolve_profile_source, resolve_skill_source, DEFAULT_PROFILE, UNIVERSAL_SKILL};
 use std::path::Path;
 
 pub fn empty_state_rows(view: &GuiState) -> Vec<(String, String)> {
@@ -24,7 +24,7 @@ pub fn empty_state_rows(view: &GuiState) -> Vec<(String, String)> {
     } else {
         super::shorten(&info.description.replace(['\r', '\n'], " "), 120)
     };
-    let mut skills = vec!["ordo-orchestration".to_string()];
+    let mut skills = vec!["ordo-orchestration".to_string(), UNIVERSAL_SKILL.to_string()];
     for skill in empty_state_skills(profile, path) {
         if !skills.contains(&skill) {
             skills.push(skill);

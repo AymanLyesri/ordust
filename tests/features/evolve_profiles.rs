@@ -15,6 +15,7 @@ fn bundled_files() -> Vec<PathBuf> {
     for profile in KNOWN_PROFILES {
         files.push(root().join(format!("assets/ordo/agents/{}.md", profile)));
     }
+    files.push(root().join("assets/ordo/skills/ordust/SKILL.md"));
     files.push(root().join("assets/ordo/skills/ponytail/SKILL.md"));
     files
 }
@@ -22,7 +23,10 @@ fn bundled_files() -> Vec<PathBuf> {
 #[test]
 fn bundled_ordo_assets_use_rust_cli_without_legacy_paths() {
     let files = bundled_files();
-    assert_eq!(files.len(), 10);
+    assert_eq!(files.len(), 11);
+    let universal = fs::read(root().join("assets/ordo/skills/ordust/SKILL.md")).unwrap();
+    assert!(universal.len() <= 4096, "universal skill is {} bytes", universal.len());
+    assert!(universal.starts_with(b"---\nname: ordust\n"));
     for path in &files {
         let text = fs::read_to_string(path).unwrap();
         for banned in ["orq.py", "Herdr", ".agents/skills/ordo-orchestration"] {
@@ -55,10 +59,12 @@ fn source_helpers_expose_bundled_and_override_paths() {
     let home = sb.root.join("home");
     let cwd = sb.root.join("proj");
     fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ordust")).unwrap();
     fs::create_dir_all(cwd.join(".ordust/agents")).unwrap();
     fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "IGNORED_CORE").unwrap();
     fs::write(home.join(".agents/skills/ordo-orchestration/AGENTS.md"), "IGNORED_AGENTS").unwrap();
     fs::write(home.join(".agents/skills/ordo-orchestration/agents/angel.md"), "IGNORED_ANGEL").unwrap();
+    fs::write(home.join(".agents/skills/ordust/SKILL.md"), "IGNORED_UNIVERSAL").unwrap();
     let local = cwd.join(".ordust/agents/angel.md");
     fs::write(&local, "---\ndescription: Local\nskills: ponytail\n---\nLOCAL").unwrap();
 
@@ -69,7 +75,10 @@ fn source_helpers_expose_bundled_and_override_paths() {
     assert_eq!(profiles::resolve_profile_source("worker", &cwd).as_deref(),
         Some("assets/ordo/agents/worker.md"));
     assert_eq!(profiles::resolve_skill_source("ordo-orchestration"), None);
+    assert_eq!(profiles::resolve_skill_source("ordust"), Some("assets/ordo/skills/ordust/SKILL.md".into()));
+    assert_eq!(profiles::universal_skill_with_source().unwrap().1, "assets/ordo/skills/ordust/SKILL.md");
     let summary = profiles::profile_summary("angel", &cwd);
+    assert!(summary.contains("ordust (source: assets/ordo/skills/ordust/SKILL.md)"), "{}", summary);
     assert!(summary.contains(&local.display().to_string()), "{}", summary);
     assert!(summary.contains("source:"), "{}", summary);
     assert!(summary.contains("/profile <name>"), "{}", summary);
@@ -103,9 +112,10 @@ fn prompt_and_profile_status_report_source_paths() {
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
     assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", &sys[..sys.len().min(300)]);
     assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", &sys[..sys.len().min(300)]);
+    assert!(sys.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"), "{}", &sys[..sys.len().min(400)]);
     assert!(sys.contains("## Role profile: angel (source: assets/ordo/agents/angel.md)"), "{}", &sys[..sys.len().min(400)]);
     assert!(sys.contains("## Skill: ponytail\nsource: assets/ordo/skills/ponytail/SKILL.md"));
-    assert!(!sys.contains("IGNORED_CORE") && !sys.contains("IGNORED_ANGEL"));
+    assert!(!sys.contains("IGNORED_CORE") && !sys.contains("IGNORED_ANGEL") && !sys.contains("IGNORED_UNIVERSAL"));
 
     let mut state = state_with(&sb.root, &sb.state);
     state.agents[0].cwd = cwd.display().to_string();
@@ -120,6 +130,7 @@ fn prompt_and_profile_status_report_source_paths() {
     let rows = empty_state_rows(&view);
     let skills = rows.iter().find(|(k, _)| k == "Skills").unwrap();
     assert!(skills.1.contains("ordo-orchestration (assets/ordo/SKILL.md)"), "{}", skills.1);
+    assert!(skills.1.contains("ordust (assets/ordo/skills/ordust/SKILL.md)"), "{}", skills.1);
     assert!(skills.1.contains(&ponytail_source), "{}", skills.1);
     let _ = State::default();
 }
@@ -149,7 +160,10 @@ fn bundled_assets_are_loaded_verbatim_into_prompt() {
     let sys = reqs[0]["messages"][0]["content"].as_str().unwrap();
     let skill = fs::read_to_string(root().join("assets/ordo/SKILL.md")).unwrap();
     let agent = fs::read_to_string(root().join("assets/ordo/agents/angel.md")).unwrap();
+    let universal = fs::read_to_string(root().join("assets/ordo/skills/ordust/SKILL.md")).unwrap();
     let ponytail = fs::read_to_string(root().join("assets/ordo/skills/ponytail/SKILL.md")).unwrap();
+    assert!(sys.contains(&format!("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md\n{}", universal.trim_end())),
+        "bundled ordust SKILL.md not verbatim");
     assert!(sys.contains(&skill), "bundled SKILL.md not verbatim");
     assert!(sys.contains(&agent), "bundled angel.md not verbatim");
     assert!(sys.contains(&format!("## Skill: ponytail\nsource: assets/ordo/skills/ponytail/SKILL.md\n{}", ponytail.trim_end())),

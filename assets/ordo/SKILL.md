@@ -9,7 +9,7 @@ _Budget: 6 KB. Trim before adding._
 
 ## Where it lives
 
-Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/ordo/` (`SKILL.md`, `AGENTS.md`, `agents/<role>.md`, `skills/ponytail/SKILL.md`) and preloaded verbatim into the system prompt with source paths. Edit them in-repo. Role overrides: `<cwd>/.ordust/agents/<role>.md` > `~/.config/ordust/agents/<role>.md` > bundled; other skills may be overridden at `~/.agents/skills/<skill>/SKILL.md`. The legacy external Ordo skill directory under `~/.agents` is excluded.
+Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/ordo/` (`SKILL.md`, `AGENTS.md`, `agents/<role>.md`, `skills/ordust/SKILL.md`, `skills/ponytail/SKILL.md`) and preloaded verbatim into the system prompt with source paths. `skills/ordust/SKILL.md` is the universal ordust skill loaded for every profile. Edit them in-repo. Role overrides: `<cwd>/.ordust/agents/<role>.md` > `~/.config/ordust/agents/<role>.md` > bundled; other skills may be overridden at `~/.agents/skills/<skill>/SKILL.md`. The legacy external Ordo skill directory under `~/.agents` is excluded, as is a `~/.agents` override of the universal `ordust` skill.
 
 ## Shared role rules
 **Loaded.** Skills/profiles ship with the role; trust them.
