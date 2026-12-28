@@ -38,7 +38,7 @@ pub use keymap::{bindings_for, help_text, sidebar_keys, KeyBinding, HELP, KEYMAP
 pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
 pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
-pub use message_layout::{at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_by_pixels, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
+pub use message_layout::{at_bottom, clamp_scroll_px, follow_after_scroll, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_after_delta, scroll_by_pixels, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
