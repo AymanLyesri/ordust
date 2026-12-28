@@ -15,6 +15,8 @@ mod gui_fixes;
 mod gui_model;
 #[path = "../gui_model_tree.rs"]
 mod gui_model_tree;
+#[path = "../gui_scroll.rs"]
+mod gui_scroll;
 #[path = "../input_ux.rs"]
 mod input_ux;
 #[path = "../polish.rs"]

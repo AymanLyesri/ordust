@@ -59,12 +59,20 @@ pub fn clamp_scroll_px(offset: f32, max_offset: f32) -> f32 {
     offset.clamp(-max_offset.max(0.0), 0.0)
 }
 
-pub fn scroll_by_pixels(offset: f32, max_offset: f32, delta: f32) -> f32 {
+pub fn scroll_after_delta(offset: f32, max_offset: f32, delta: f32) -> f32 {
     clamp_scroll_px(offset + delta, max_offset)
+}
+
+pub fn scroll_by_pixels(offset: f32, max_offset: f32, delta: f32) -> f32 {
+    scroll_after_delta(offset, max_offset, delta)
 }
 
 pub fn at_bottom(offset: f32, max_offset: f32) -> bool {
     -offset >= max_offset - BOTTOM_TOLERANCE_PX
+}
+
+pub fn follow_after_scroll(auto_follow: bool, offset: f32, max_offset: f32) -> bool {
+    auto_follow && at_bottom(offset, max_offset)
 }
 
 pub fn page_scroll_delta(viewport_px: f32, down: bool) -> f32 {
