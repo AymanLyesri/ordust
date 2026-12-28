@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
-use crate::state::{new_agent, save_state, set_blocked};
+use crate::state::{new_agent, set_blocked};
 use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
 use crate::{MAX_CHILDREN, MAX_DEPTH};
 
@@ -215,11 +215,13 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         let mut child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
         child.profile = profile.clone();
         state.agents.push(child.clone());
-        if let Err(e) = save_state(&rt.state_dir, &state) {
-            return format!("error: saving state: {}", e);
-        }
+        drop(state);
         child
     };
+    rt.own_agent(&child.id);
+    if let Err(e) = rt.save_state() {
+        return format!("error: saving state: {}", e);
+    }
     let child_ctx = AgentCtx {
         id: child.id, name: child.name, profile, workspace: child.workspace, cwd: child_cwd, depth: ctx.depth + 1,
     };

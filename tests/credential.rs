@@ -212,6 +212,7 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
         cancels: Mutex::new(HashMap::new()),
         active: Mutex::new(std::collections::HashSet::new()),
         active_condvar: std::sync::Condvar::new(),
+        owned_agents: Mutex::new(std::collections::HashSet::new()),
     });
     let agent = rt.state.lock().unwrap().agents[0].clone();
     let mut sink = CollectSink(Vec::new());

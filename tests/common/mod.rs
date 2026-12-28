@@ -321,6 +321,7 @@ pub fn runtime(url: &str, s: State, state_dir: &Path, cap: usize) -> Arc<Runtime
         events: None, asks: Mutex::new(HashMap::new()), ask_condvar: std::sync::Condvar::new(),
         cancels: Mutex::new(HashMap::new()), active: Mutex::new(std::collections::HashSet::new()),
         active_condvar: std::sync::Condvar::new(),
+        owned_agents: Mutex::new(std::collections::HashSet::new()),
     })
 }
 

@@ -144,6 +144,32 @@ pub fn save_state(state_dir: &Path, state: &State) -> Result<(), String> {
     fs::rename(&tmp, state_dir.join("state.json")).map_err(|e| format!("rename state: {}", e))
 }
 
+pub(crate) fn save_merged_state(state_dir: &Path, snapshot: &State, owned: &HashSet<String>) -> Result<(), String> {
+    let lock = fs::OpenOptions::new().create(true).write(true).open(state_dir.join("state.json.lock"))
+        .map_err(|e| format!("cannot lock state: {}", e))?;
+    lock.lock().map_err(|e| format!("cannot lock state: {}", e))?;
+    let mut disk = fs::read_to_string(state_dir.join("state.json")).ok()
+        .and_then(|raw| serde_json::from_str::<State>(&raw).ok())
+        .unwrap_or_else(|| snapshot.clone());
+    for a in &snapshot.agents {
+        if owned.contains(&a.id) {
+            if let Some(existing) = disk.agents.iter_mut().find(|x| x.id == a.id) {
+                existing.clone_from(a);
+            } else {
+                disk.agents.push(a.clone());
+            }
+        }
+    }
+    for w in &snapshot.workspaces {
+        if !disk.workspaces.iter().any(|x| x.id == w.id) {
+            disk.workspaces.push(w.clone());
+        }
+    }
+    let result = save_state(state_dir, &disk);
+    let _ = lock.unlock();
+    result
+}
+
 pub fn ensure_workspace(state: &mut State, cwd: &Path) -> Workspace {
     let path = cwd.to_string_lossy().into_owned();
     if let Some(ws) = state.workspaces.iter().find(|w| w.path == path) {
@@ -205,7 +231,8 @@ pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str) {
         a.pending_question = Some(question.to_string());
         a.pending_approval = None;
     }
-    let _ = save_state(&rt.state_dir, &state);
+    drop(state);
+    let _ = rt.save_state();
 }
 
 pub(crate) fn set_blocked_approval(rt: &Runtime, id: &str, approval: &PendingApproval) {
@@ -215,7 +242,8 @@ pub(crate) fn set_blocked_approval(rt: &Runtime, id: &str, approval: &PendingApp
         a.pending_approval = Some(approval.clone());
         a.pending_question = None;
     }
-    let _ = save_state(&rt.state_dir, &state);
+    drop(state);
+    let _ = rt.save_state();
 }
 
 pub(crate) fn set_idle(rt: &Runtime, id: &str) {
@@ -225,7 +253,8 @@ pub(crate) fn set_idle(rt: &Runtime, id: &str) {
         a.pending_question = None;
         a.pending_approval = None;
     }
-    let _ = save_state(&rt.state_dir, &state);
+    drop(state);
+    let _ = rt.save_state();
 }
 
 pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
@@ -235,7 +264,8 @@ pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
         a.pending_question = None;
         a.pending_approval = None;
     }
-    let _ = save_state(&rt.state_dir, &state);
+    drop(state);
+    let _ = rt.save_state();
 }
 
 pub(crate) fn append_session(rt: &Runtime, agent_id: &str, history: &[Message]) {

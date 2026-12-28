@@ -287,3 +287,115 @@ fn merge_external_state_updates_idle_agents_and_workspaces_and_keeps_local_only_
     assert!(local.agents.iter().any(|a| a.id == "a7"));
     assert!(!ordust::state::merge_external_state(&mut local, &disk, &active));
 }
+
+#[test]
+fn headless_run_preserves_fresher_disk_state_for_non_owned_agents() {
+    use common::{http_response, sse_response};
+    use std::fs;
+
+    let sb = sandbox("headless-merge");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let srv = FakeServer::start(vec![Reply::Delay(
+        Duration::from_millis(400),
+        http_response("200 OK", &sse_response(&[text_frame("WORKER_OK", Some("stop"))])),
+    )]);
+    let mut state = state_with(&sb.root, &sb.state);
+    state.agents[0].status = "working".into();
+    state.ui.theme = "light".into();
+    ordust::save_state(&sb.state, &state).unwrap();
+    let info = serde_json::json!({
+        "pid": std::process::id(), "exe": "ordust", "args": [],
+        "socket": "control.sock", "started": 0u64,
+    });
+    fs::write(sb.state.join("instance.json"), info.to_string()).unwrap();
+    let writer = std::thread::spawn({
+        let dir = sb.state.clone();
+        let root = sb.root.clone();
+        move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if ordust::load_state(&dir).ok().is_some_and(|s| s.agents.iter().any(|a| a.name == "worker-one")) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut disk = state_with(&root, &dir);
+            disk.agents[0].status = "done".into();
+            let mut peer = common::agent("a99", "peer", &root, &dir);
+            peer.status = "working".into();
+            disk.agents.push(peer);
+            disk.ui.theme = "dark".into();
+            disk.workspaces.push(ordust::Workspace {
+                id: "w2".into(), name: "other".into(), path: root.display().to_string(),
+                system_prompt: None, acceptance_cmd: None, verify: None,
+            });
+            ordust::save_state(&dir, &disk).unwrap();
+        }
+    });
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    ordust::engine::run_root_with_parent(&config(&srv.url, 20000), "do task", "worker-one", &sb.state,
+        Some("a1"), Some("worker"), &mut out, &mut err).unwrap();
+    writer.join().unwrap();
+    let disk = ordust::load_state(&sb.state).unwrap();
+    assert_eq!(disk.agents.iter().find(|a| a.id == "a1").unwrap().status, "done");
+    assert_eq!(disk.ui.theme, "dark");
+    assert!(disk.agents.iter().any(|a| a.id == "a99" && a.status == "working"));
+    assert!(disk.workspaces.iter().any(|w| w.id == "w2"));
+    assert_eq!(disk.agents.iter().find(|a| a.name == "worker-one").unwrap().status, "done");
+}
+
+#[test]
+fn headless_in_process_child_is_owned_and_merges_with_fresher_disk_state() {
+    use common::{http_response, sse_response, tool_frame};
+    use std::fs;
+
+    let sb = sandbox("headless-child-merge");
+    fs::create_dir_all(sb.state.join("sessions")).unwrap();
+    let args = serde_json::json!({"name": "worker-child", "prompt": "child task"}).to_string();
+    let srv = FakeServer::start(vec![
+        Reply::Delay(Duration::from_millis(300), http_response("200 OK",
+            &sse_response(&[tool_frame(0, Some("c1"), Some("spawn_agent"), Some(&args), Some("tool_calls"))]))),
+        Reply::sse(&[text_frame("CHILD_OK", Some("stop"))]),
+        Reply::sse(&[text_frame("PARENT_OK", Some("stop"))]),
+    ]);
+    let mut state = state_with(&sb.root, &sb.state);
+    state.agents[0].status = "working".into();
+    state.ui.theme = "light".into();
+    ordust::save_state(&sb.state, &state).unwrap();
+    let info = serde_json::json!({
+        "pid": std::process::id(), "exe": "ordust", "args": [],
+        "socket": "control.sock", "started": 0u64,
+    });
+    fs::write(sb.state.join("instance.json"), info.to_string()).unwrap();
+    let writer = std::thread::spawn({
+        let dir = sb.state.clone();
+        let root = sb.root.clone();
+        move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if ordust::load_state(&dir).ok().is_some_and(|s| s.agents.iter().any(|a| a.name == "worker-one")) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut disk = state_with(&root, &dir);
+            disk.agents[0].status = "done".into();
+            disk.ui.theme = "dark".into();
+            ordust::save_state(&dir, &disk).unwrap();
+        }
+    });
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    ordust::engine::run_root_with_parent(&config(&srv.url, 20000), "do task", "worker-one", &sb.state,
+        Some("a1"), None, &mut out, &mut err).unwrap();
+    writer.join().unwrap();
+    let disk = ordust::load_state(&sb.state).unwrap();
+    let root = disk.agents.iter().find(|a| a.name == "worker-one").unwrap();
+    let child = disk.agents.iter().find(|a| a.name == "worker-child").unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some(root.id.as_str()));
+    assert_eq!(child.status, "done");
+    assert_eq!(root.status, "done");
+    assert_eq!(disk.agents.iter().find(|a| a.id == "a1").unwrap().status, "done");
+    assert_eq!(disk.ui.theme, "dark");
+}
