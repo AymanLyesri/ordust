@@ -360,6 +360,21 @@ fn max_turns_exceeded() {
 }
 
 #[test]
+fn max_turns_default_allows_over_25_tool_iterations() {
+    let mut responses = Vec::new();
+    for i in 0..30 {
+        let args = json!({"command": format!("echo turn{}", i)}).to_string();
+        responses.push(sse_response(&[tool_frame(0, Some(&format!("call_{}", i)), Some("bash"), Some(&args), Some("tool_calls"))]));
+    }
+    responses.push(sse_response(&[text_frame("finished", Some("stop"))]));
+    let server = FakeServer::start(responses);
+    let out = run_cli(&server.url, &[], "long loop\n");
+    assert!(out.ok, "stderr: {}", out.stderr);
+    assert_eq!(out.stdout, "finished");
+    assert_eq!(server.requests().len(), 31);
+}
+
+#[test]
 fn edit_tool_requires_exact_single_match() {
     let dir = scratch_dir("edit-tool");
     let file = dir.join("text.txt");
