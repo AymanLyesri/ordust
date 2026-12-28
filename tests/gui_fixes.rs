@@ -40,7 +40,7 @@ fn two_ws_state() -> ordust::State {
         cwd: format!("/work/{}", name), status: "idle".into(),
         session_file: format!("/tmp/ordust-scratch/{}.jsonl", id), created: 1,
         prompt_tokens: 0, completion_tokens: 0, pending_question: None,
-        pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(),
+        pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
     };
     ordust::State {
         ui: Default::default(),

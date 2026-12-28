@@ -79,4 +79,13 @@ impl GuiView {
             cx.notify();
         }
     }
+
+    pub(super) fn deliver_finished_children(&mut self, cx: &mut Context<Self>) {
+        if self.engine.deliver_finished_children() > 0 {
+            self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+            self.model.sync_queued(self.engine.queued_counts());
+            self.model.sync_queued_prompts(self.engine.queued_prompts());
+            cx.notify();
+        }
+    }
 }

@@ -155,6 +155,8 @@ pub struct Agent {
     pub reported_cost: f64,
     #[serde(default = "default_profile")]
     pub profile: String,
+    #[serde(default)]
+    pub parent_notified: bool,
 }
 
 pub fn default_profile() -> String {

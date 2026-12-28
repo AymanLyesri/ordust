@@ -1,5 +1,8 @@
 use crate::common;
 
+#[path = "agent_tree/parentwake.rs"]
+mod parentwake;
+
 use common::{config, sandbox, state_with, text_frame, FakeServer, Reply, Sandbox};
 use ordust::gui::model::{
     format_queue_detail, hit_test, notification_target, window_title, Action, ClickTarget, Focus,

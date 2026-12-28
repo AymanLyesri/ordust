@@ -179,6 +179,7 @@ impl GuiView {
                     view.drain_control(cx);
                     view.check_reload();
                     view.sync_external_state(cx);
+                    view.deliver_finished_children(cx);
                 });
                 if update.is_err() {
                     break;
