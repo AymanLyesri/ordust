@@ -12,7 +12,8 @@ use state::state_file_stamp;
 pub use transcript_interaction::clean_selected_text;
 
 use super::model::{
-    notification_target, page_scroll_delta, send_notification, shorten, sidebar_keys, Action, Focus,
+    notification_target, page_scroll_delta, question_key_captures, send_notification, shorten,
+    sidebar_keys, Action, Focus,
     GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
     ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH,
 };
@@ -357,7 +358,8 @@ impl GuiView {
             || (self.model.confirm_workspace_remove.is_some() && matches!(input.key.as_str(), "y" | "Y" | "n" | "N"))
             || (input.control && matches!(input.key.as_str(), "f" | "n" | "c" | "d" | "k" | "=" | "+" | "-" | "0"))
             || (self.model.model_picker_open && !input.control && !input.alt)
-            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown" | "f1" | "?");
+            || (input.key.as_str() == "?" && question_key_captures(self.model.in_input()))
+            || matches!(input.key.as_str(), "tab" | "escape" | "enter" | "pageup" | "pagedown" | "f1");
         let sidebar_key = !modal && !self.model.in_input()
             && sidebar_keys().contains(&input.key.as_str());
         if !special && !sidebar_key {

@@ -197,6 +197,7 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     let left = inspect(&v, 500.0, g.footer_top + 10.0);
     assert_schema(&left, "status-bar-left-openai");
     assert_eq!(left.value["state"]["context_cap"], 60_000);
+    assert_eq!(left.value["state"]["ctx_percent"], 0.0);
     assert!(left.value["state"]["cwd"].is_string());
     assert_eq!(left.value["state"]["queued"], 0);
     let right = inspect(&v, 1200.0, g.footer_top + 10.0);

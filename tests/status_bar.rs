@@ -136,6 +136,7 @@ fn status_bar_shows_provider_model_rate_cache_and_cost() {
     a.last_tok_s = 12.34;
     a.cached_tokens = 84;
     let mut v = view(a, "gpt-4o-mini");
+    v.history_tokens.insert("a1".into(), 250);
     v.provider = "opencode".into();
     v.pricing.insert("gpt-4o-mini".into(), ordust::Pricing { input_per_mtok: 1.0, output_per_mtok: 2.0 });
     let text = status_bar_text(&v);
@@ -147,6 +148,7 @@ fn status_bar_shows_provider_model_rate_cache_and_cost() {
 
     let (left, _, right, _) = status_bar_parts(&v);
     assert!(left.starts_with("opencode/gpt-4o-mini"));
+    assert!(left.contains("ctx 250/1000 (25.0%) "), "{}", left);
     assert!(right.contains("12.3 tok/s") && right.contains("cache 42%"));
     let cells: Vec<&str> = right.split(" | ").map(str::trim).collect();
     assert_eq!(cells.len(), 6, "{}", right);

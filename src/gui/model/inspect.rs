@@ -1,5 +1,6 @@
 use super::{
-    empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten, status_bar_parts,
+    context_percent, empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten,
+    status_bar_parts,
     tree_row_top, GuiState, LayoutGeometry, TreeRow, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH,
     AGENT_ROW_HEIGHT, CARD_MARGIN, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD,
     CONTEXT_MENU_ROW_HEIGHT, HEADER_HEIGHT, HELP_ROW_HEIGHT, HELP_WIDTH, MENTION_ROW_HEIGHT,
@@ -290,7 +291,8 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
                     "permission_mode": view.permission_mode, "status": agent.map(|a| a.status.as_str()),
                     "profile": agent.map(|a| a.profile.as_str()), "context_cap": view.context_cap,
                     "history_tokens": agent.map(|a| view.history_tokens.get(&a.id).copied().unwrap_or(0)),
-                    "tokens": tokens, "cwd": cwd, "queued": queued
+                    "tokens": tokens, "ctx_percent": context_percent(tokens, view.context_cap),
+                    "cwd": cwd, "queued": queued
                 }))
         } else {
             ("status-bar-right".to_string(), right.clone(), json!({
