@@ -214,6 +214,7 @@ fn tool_spawn_agent(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx) -> String {
         }
         let mut child = new_agent(&mut state, Some(ctx.id.clone()), &name, &ctx.workspace, &child_cwd, &rt.state_dir);
         child.profile = profile.clone();
+        child.parent_notified = true;
         state.agents.push(child.clone());
         drop(state);
         child

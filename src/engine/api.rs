@@ -389,6 +389,48 @@ impl Engine {
         self.queue.lock().unwrap().active.contains(agent_id) || self.rt.is_active(agent_id)
     }
 
+    pub fn deliver_finished_children(&self) -> usize {
+        let state = self.rt.state.lock().unwrap().clone();
+        let mut delivered = 0usize;
+        for child in state.agents.iter().filter(|a| {
+            a.parent_id.is_some() && (a.status == "done" || a.status == "error") && !a.parent_notified
+        }) {
+            let Some(parent) = state.agents.iter().find(|a| Some(a.id.as_str()) == child.parent_id.as_deref()) else {
+                self.mark_parent_notified(&child.id);
+                continue;
+            };
+            if parent.status == "blocked" || (parent.status == "working" && !self.is_active(&parent.id)) {
+                continue;
+            }
+            let final_text = crate::load_session_history(&self.rt.state_dir, &child.id).into_iter().rev()
+                .find(|m| m.role == "assistant").and_then(|m| m.content).unwrap_or_default();
+            let final_text = final_text.trim();
+            if already_reported_to_parent(&self.rt.state_dir, &parent.id, child, final_text) {
+                self.mark_parent_notified(&child.id);
+                continue;
+            }
+            let body = if final_text.is_empty() {
+                format!("(no final response text available; status: {})", child.status)
+            } else {
+                final_text.to_string()
+            };
+            let prompt = format!("Child agent {} ({}, {}) finished. Final response:\n\n{}", child.name, child.id, child.status, body);
+            if self.submit(&parent.id, &prompt).is_ok() {
+                self.mark_parent_notified(&child.id);
+                delivered += 1;
+            }
+        }
+        delivered
+    }
+
+    fn mark_parent_notified(&self, child_id: &str) {
+        let mut state = self.rt.state.lock().unwrap();
+        if let Some(child) = state.agents.iter_mut().find(|a| a.id == child_id) {
+            child.parent_notified = true;
+        }
+        let _ = crate::save_state(&self.rt.state_dir, &state);
+    }
+
     pub fn queued_counts(&self) -> HashMap<String, usize> {
         self.queue.lock().unwrap().pending.iter()
             .filter_map(|(id, q)| (!q.is_empty()).then_some((id.clone(), q.len())))
@@ -400,4 +442,20 @@ impl Engine {
             .map(|(id, q)| (id.clone(), q.iter().cloned().collect()))
             .collect()
     }
+}
+
+fn already_reported_to_parent(state_dir: &Path, parent_id: &str, child: &crate::Agent, final_text: &str) -> bool {
+    crate::load_session_history(state_dir, parent_id).iter().any(|m| {
+        if m.role == "tool" && m.name.as_deref() == Some("spawn_agent") {
+            let content = m.content.as_deref().unwrap_or("");
+            content.contains(&child.name) || (!final_text.is_empty() && content.contains(final_text))
+        } else {
+            m.tool_calls.as_ref().is_some_and(|calls| calls.iter().any(|c| {
+                c.function.name == "spawn_agent"
+                    && serde_json::from_str::<serde_json::Value>(&c.function.arguments).ok()
+                        .and_then(|v| v["name"].as_str().map(str::to_string))
+                        .as_deref() == Some(child.name.as_str())
+            }))
+        }
+    })
 }

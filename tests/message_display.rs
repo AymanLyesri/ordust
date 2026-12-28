@@ -34,7 +34,7 @@ fn fixture_view() -> GuiState {
             cached_tokens: 0,
             token_ratio: 1.0,
             last_tok_s: 0.0,
-            reported_cost: 0.0, profile: "angel".into(),
+            reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
             pending_question: None,
             pending_approval: None,
         }],
