@@ -3,7 +3,6 @@ use std::env;
 use std::path::PathBuf;
 
 pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
-    view.disarm_workspace_remove();
     if view.context_menu.is_open() {
         return match input.key.as_str() {
             "up" => { view.context_menu.move_selection(-1); Action::Redraw }

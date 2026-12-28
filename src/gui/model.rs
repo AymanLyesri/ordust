@@ -42,7 +42,7 @@ pub use message_layout::{at_bottom, clamp_scroll_px, is_right_aligned, line_at_y
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
-pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
+pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
@@ -93,7 +93,6 @@ pub struct GuiState {
     pub prompt_rename: Option<String>,
     pub prompt_ws_rename: Option<String>,
     pub confirm_workspace_remove: Option<String>,
-    pub armed_workspace_remove: Option<String>,
     pub prompt_worktree: bool,
     pub prompt_acceptance_cmd: Option<String>,
     pub prompt_land: Option<String>,
@@ -182,7 +181,6 @@ impl GuiState {
             prompt_rename: None,
             prompt_ws_rename: None,
             confirm_workspace_remove: None,
-            armed_workspace_remove: None,
             prompt_worktree: false,
             prompt_acceptance_cmd: None,
             prompt_land: None,
@@ -422,7 +420,6 @@ impl GuiState {
         self.prompt_rename = None;
         self.prompt_ws_rename = None;
         self.confirm_workspace_remove = None;
-        self.armed_workspace_remove = None;
         self.prompt_worktree = false;
         self.prompt_acceptance_cmd = None;
         self.prompt_land = None;

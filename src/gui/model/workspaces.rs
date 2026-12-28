@@ -177,30 +177,7 @@ impl GuiState {
         actions
     }
 
-    pub fn arm_workspace_remove(&mut self, row_index: usize) -> Action {
-        let Some(TreeRow::Workspace { workspace, .. }) = self.rows.get(row_index).cloned() else {
-            return Action::None;
-        };
-        if self.armed_workspace_remove.as_deref() == Some(workspace.id.as_str()) {
-            self.armed_workspace_remove = None;
-            self.status_line.clear();
-            if self.workspace_active_agents(&workspace.id) > 0 {
-                self.confirm_workspace_remove = Some(workspace.id);
-                self.status_line = self.workspace_remove_prompt().unwrap_or_default();
-                return Action::Redraw;
-            }
-            Action::RemoveWorkspace { workspace_id: workspace.id }
-        } else {
-            self.armed_workspace_remove = Some(workspace.id.clone());
-            self.status_line = format!("click − again to remove workspace {}", workspace.name);
-            Action::Redraw
-        }
-    }
-
     pub fn remove_workspace_from_view(&mut self, workspace_id: &str) {
-        if self.armed_workspace_remove.as_deref() == Some(workspace_id) {
-            self.armed_workspace_remove = None;
-        }
         let ids: Vec<String> = self.state.agents.iter()
             .filter(|a| a.workspace == workspace_id).map(|a| a.id.clone()).collect();
         for id in ids {

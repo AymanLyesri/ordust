@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 pub const MAX_TREE_TEXT: usize = 80;
-pub const WORKSPACE_REMOVE_WIDTH: f32 = 24.0;
-pub const WORKSPACE_REMOVE_RIGHT: f32 = 12.0;
+pub const WORKSPACE_ADD_WIDTH: f32 = 24.0;
+pub const WORKSPACE_ADD_RIGHT: f32 = 12.0;
 pub const WAITING_GLYPH: &str = "\u{f04b2}";
 pub const NERD_MONO_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
@@ -306,10 +306,10 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
                     return ClickTarget::ToggleCollapse(idx);
                 }
                 if matches!(row, TreeRow::Workspace { .. })
-                    && x >= g.sidebar_width - WORKSPACE_REMOVE_RIGHT - WORKSPACE_REMOVE_WIDTH
-                    && x < g.sidebar_width - WORKSPACE_REMOVE_RIGHT
+                    && x >= g.sidebar_width - WORKSPACE_ADD_RIGHT - WORKSPACE_ADD_WIDTH
+                    && x < g.sidebar_width - WORKSPACE_ADD_RIGHT
                 {
-                    return ClickTarget::WorkspaceRemoveButton(idx);
+                    return ClickTarget::WorkspaceAddAgentButton(idx);
                 }
                 if matches!(row, TreeRow::Agent { .. })
                     && x >= g.sidebar_width - AGENT_MENU_RIGHT - AGENT_MENU_WIDTH

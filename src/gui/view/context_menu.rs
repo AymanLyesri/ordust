@@ -76,7 +76,7 @@ impl super::GuiView {
         let row = match target {
             ClickTarget::SidebarRow(index)
             | ClickTarget::AgentMenu(index)
-            | ClickTarget::WorkspaceRemoveButton(index) => Some(index),
+            | ClickTarget::WorkspaceAddAgentButton(index) => Some(index),
             _ => None,
         };
         if let Some(index) = row {

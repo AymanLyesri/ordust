@@ -148,6 +148,13 @@ fn status_bar_shows_provider_model_rate_cache_and_cost() {
     let (left, _, right, _) = status_bar_parts(&v);
     assert!(left.starts_with("opencode/gpt-4o-mini"));
     assert!(right.contains("12.3 tok/s") && right.contains("cache 42%"));
+    let cells: Vec<&str> = right.split(" | ").map(str::trim).collect();
+    assert_eq!(cells.len(), 6, "{}", right);
+    assert_eq!(cells[0], "12.3 tok/s");
+    assert_eq!(cells[1], "cache 42%");
+    assert_eq!(cells[3], "$0.0003");
+    assert_eq!(cells[4], "0 queued");
+    assert!(!right.contains(','), "right cells must use | separators: {}", right);
 }
 
 #[test]
@@ -156,11 +163,13 @@ fn status_bar_stays_contained_with_long_fields() {
     a.prompt_tokens = 0;
     a.cwd = format!("/work/{}/deep/path", "x".repeat(200));
     a.pending_question = Some("q".repeat(300));
+    a.pending_approval = Some(ordust::PendingApproval { tool: "bash".into(), summary: "rm -rf /tmp/x".into() });
     let mut v = view(a, &"m".repeat(120));
     v.provider = "long-provider-name-that-should-be-truncated".into();
     let bar = status_bar_text(&v);
     assert!(bar.len() <= 340, "status bar too long: {}", bar.len());
-    assert!(bar.contains("needs you:"));
+    assert!(bar.contains(" | needs you: "));
+    assert!(bar.contains(" | approval pending: "));
     assert!(bar.contains("$—"));
     assert!(bar.contains("0.0 tok/s"));
     assert!(bar.contains("cache —"));

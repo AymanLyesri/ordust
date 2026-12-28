@@ -1,12 +1,13 @@
 use crate::common;
 use common::*;
 use ordust::gui::model::{
-    hit_test, hit_test_slash, inspect_at, inspect_screen, line_at_y, status_bar_hint, status_bar_text,
+    hit_test, hit_test_slash, inspect_at, inspect_screen, line_at_y, status_bar_hint, status_bar_parts,
+    status_bar_text,
     transcript_line_bounds, Action, ClickTarget, ContextItem, GuiState, InspectRequest,
     LayoutGeometry, TranscriptKind, TranscriptLine,
     ARROW_WIDTH, CARD_MARGIN, FOOTER_BUTTON_WIDTH, FOOTER_INSPECT_LEFT,
     FOOTER_INSPECT_WIDTH, FOOTER_LARGER_LEFT, FOOTER_SMALLER_LEFT, FOOTER_THEME_LEFT, HEADER_HEIGHT,
-    INSPECT_HINT, ROW_HEIGHT, STATUS_HEIGHT,
+    INSPECT_HINT, ROW_HEIGHT, STATUS_HEIGHT, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH,
 };
 use serde_json::Value;
 
@@ -161,6 +162,15 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     let collapse = inspect(&v, 10.0, HEADER_HEIGHT + 10.0);
     assert_schema(&collapse, "workspace-collapse-w1");
     assert_eq!(collapse.value["action"], "toggle-collapse");
+    let add_x = g.sidebar_width - WORKSPACE_ADD_RIGHT - WORKSPACE_ADD_WIDTH / 2.0;
+    assert_eq!(hit_test(add_x, HEADER_HEIGHT + 10.0, &g, &v.rows), ClickTarget::WorkspaceAddAgentButton(0));
+    let add = inspect(&v, add_x, HEADER_HEIGHT + 10.0);
+    assert_schema(&add, "workspace-add-agent-w1");
+    assert_eq!(add.value["kind"], "workspace-row");
+    assert_eq!(add.value["label"], "Add agent");
+    assert_eq!(add.value["action"], "add-agent");
+    assert_eq!(add.value["state"]["agent_count"], 1);
+    assert_eq!(add.value["state"]["collapsed"], false);
     let agent = inspect(&v, 100.0, HEADER_HEIGHT + ROW_HEIGHT + 10.0);
     assert_schema(&agent, "agent-a1");
     assert_eq!(agent.value["state"]["status"], "idle");
@@ -192,6 +202,9 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     let right = inspect(&v, 1200.0, g.footer_top + 10.0);
     assert_schema(&right, "status-bar-right");
     assert_eq!(right.value["state"]["inspect_mode"], false);
+    let (_, _, right_text, _) = status_bar_parts(&v);
+    assert!(right_text.contains(" | "), "{}", right_text);
+    assert!(!right_text.contains(','), "{}", right_text);
 
     v.transcripts.insert("a1".into(), vec![
         TranscriptLine { kind: TranscriptKind::User, text: "hello inspect".into() },

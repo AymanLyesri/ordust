@@ -172,6 +172,8 @@ impl GuiState {
     }
 
     pub fn reload_transcript(&mut self, agent_id: &str) {
+        let is_selected = self.selected_agent().is_some_and(|a| a.id == agent_id);
+        let follow = self.auto_follow;
         let history = self.state.agents.iter().find(|a| a.id == agent_id)
             .map(|a| agent_history(&self.state_dir, a))
             .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
@@ -180,8 +182,13 @@ impl GuiState {
         self.history_tokens.insert(agent_id.to_string(), context_tokens_with_ratio(&history, ratio));
         self.transcripts.insert(agent_id.to_string(), messages_to_lines(&history));
         self.clear_selection();
-        self.close_search();
-        self.follow_output();
+        self.search_open = false;
+        self.search_query.clear();
+        self.search_index = 0;
+        self.auto_follow = follow;
+        if is_selected && follow {
+            self.follow_output();
+        }
     }
 
     pub fn start_rename(&mut self) -> Action {

@@ -9,7 +9,7 @@ pub enum Focus {
 pub enum ClickTarget {
     SidebarRow(usize),
     ToggleCollapse(usize),
-    WorkspaceRemoveButton(usize),
+    WorkspaceAddAgentButton(usize),
     AgentMenu(usize),
     NewWorkspaceButton,
     SlashItem(usize),
@@ -25,14 +25,14 @@ pub enum ClickTarget {
 
 
 pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
-    if !matches!(target, ClickTarget::WorkspaceRemoveButton(_)) {
-        view.disarm_workspace_remove();
-    }
     if target != ClickTarget::None {
         view.clear_selection();
     }
     match target {
-        ClickTarget::WorkspaceRemoveButton(index) => view.arm_workspace_remove(index),
+        ClickTarget::WorkspaceAddAgentButton(index) => match view.rows.get(index).cloned() {
+            Some(TreeRow::Workspace { workspace, .. }) => Action::AddAgent { workspace_id: workspace.id },
+            _ => Action::None,
+        },
         ClickTarget::ToggleCollapse(index) => {
             if let Some(TreeRow::Workspace { workspace, .. }) = view.rows.get(index).cloned() {
                 view.toggle_collapse(&workspace.id);

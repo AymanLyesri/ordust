@@ -8,6 +8,7 @@ pub enum Action {
     Submit { agent_id: String, prompt: String },
     Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },
+    AddAgent { workspace_id: String },
     Cancel { agent_id: String },
     CancelSubtree { agent_id: String },
     SpawnChild { parent_id: String, name: String },

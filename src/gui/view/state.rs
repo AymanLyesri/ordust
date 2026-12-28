@@ -75,6 +75,7 @@ impl GuiView {
             for id in reload {
                 self.model.reload_transcript(&id);
             }
+            self.apply_scroll_offset();
             cx.notify();
         }
     }
