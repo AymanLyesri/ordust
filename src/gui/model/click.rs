@@ -15,6 +15,7 @@ pub enum ClickTarget {
     ThemeButton,
     FontSmallerButton,
     FontLargerButton,
+    InspectButton,
     Input,
     Content,
     None,
@@ -70,6 +71,7 @@ pub(super) fn click_target(view: &mut GuiState, target: ClickTarget) -> Action {
         ClickTarget::ThemeButton => Action::SetTheme { raw: "toggle".into() },
         ClickTarget::FontSmallerButton => Action::SetFont { raw: "-".into() },
         ClickTarget::FontLargerButton => Action::SetFont { raw: "+".into() },
+        ClickTarget::InspectButton => Action::ToggleInspect,
         ClickTarget::Input => {
             view.focus = Focus::Input;
             Action::Redraw

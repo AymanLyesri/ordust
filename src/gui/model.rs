@@ -1,3 +1,4 @@
+mod action;
 mod click; mod empty;
 pub mod command_palette;
 pub(crate) mod context_menu;
@@ -6,6 +7,7 @@ mod diff_view; mod display;
 mod events;
 mod input;
 mod input_history;
+pub mod inspect;
 pub mod keymap;
 mod keys;
 mod layout;
@@ -26,6 +28,7 @@ mod tree;
 mod transcript;
 mod virtual_window;
 mod workspaces;
+pub use action::Action;
 pub use super::notify::{notification_target, send_notification, Notification, NotificationTracker};
 pub use queue::format_queue_detail; pub use empty::{empty_state_hints, empty_state_rows};
 pub use title::window_title;
@@ -33,17 +36,20 @@ pub use click::{ClickTarget, Focus};
 pub use command_palette::{PaletteCommand, PALETTE_COMMANDS, PALETTE_ROW_HEIGHT, PALETTE_WIDTH, HELP_WIDTH, HELP_ROW_HEIGHT};
 pub use keymap::{bindings_for, help_text, sidebar_keys, KeyBinding, HELP, KEYMAP, SECTIONS};
 pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
-pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES}; pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
-pub use message_layout::{at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_by_pixels, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
+pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES};
+pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
+pub use message_layout::{at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_by_pixels, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_rows, verify_badge, TreeRow, MAX_TREE_TEXT, WORKSPACE_REMOVE_RIGHT, WORKSPACE_REMOVE_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_hint, status_bar_parts, status_bar_text, TranscriptKind, TranscriptLine};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use mention::{collect_mention_files, MentionItem, MENTION_LIMIT, MENTION_ROW_HEIGHT};
+pub use inspect::{inspect_at, inspect_screen, InspectInfo, InspectRequest, INSPECT_HINT};
+pub use prefs::{footer_target, FOOTER_BUTTON_WIDTH, FOOTER_INSPECT_LEFT, FOOTER_INSPECT_WIDTH, FOOTER_LARGER_LEFT, FOOTER_SMALLER_LEFT, FOOTER_THEME_LEFT};
 pub use input_history::PROMPT_HISTORY_LIMIT;
 pub use sessions::session_metadata;
 pub use layout::{LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, ARROW_WIDTH, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
@@ -52,47 +58,6 @@ use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DE
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Action {
-    None,
-    Quit,
-    Redraw,
-    Submit { agent_id: String, prompt: String },
-    Reply { agent_id: String, text: String },
-    NewWorkspace { path: PathBuf },
-    Cancel { agent_id: String },
-    CancelSubtree { agent_id: String },
-    SpawnChild { parent_id: String, name: String },
-    Remove { agent_id: String },
-    Approve { agent_id: String, allow: bool },
-    SetWorkspacePrompt { workspace_id: String, prompt: String },
-    SetModel { agent_id: String, model: Option<String> },
-    SetProfile { agent_id: String, profile: String },
-    Compact { agent_id: String },
-    Copy,
-    NewSession { agent_id: String },
-    OpenHistory { agent_id: String },
-    UseSession { agent_id: String, file: String },
-    DeleteSession { agent_id: String, file: String },
-    RenameSession { agent_id: String, file: String, name: String },
-    ExportSession { agent_id: String, file: String },
-    Rename { agent_id: String, name: String },
-    Export { agent_id: String },
-    PickFolder,
-    RenameWorkspace { workspace_id: String, name: String },
-    RemoveWorkspace { workspace_id: String },
-    WorkspaceDelete { workspace_id: String },
-    RevertBefore { agent_id: String, message_index: usize },
-    WorktreeWorkspace { repo: String, branch: String },
-    OpenEditor { workspace_id: String },
-    SetAcceptanceCmd { workspace_id: String, cmd: String },
-    VerifyWorkspace { workspace_id: String },
-    LandWorkspace { workspace_id: String, message: String },
-    SetTheme { raw: String },
-    SetFont { raw: String },
-    SaveUi,
-    CopyText(String),
-}
 pub struct GuiState {
     pub state: State,
     pub transcripts: HashMap<String, Vec<TranscriptLine>>,
@@ -157,6 +122,7 @@ pub struct GuiState {
     pub palette_selected: usize,
     pub help_open: bool,
     pub help_scroll: usize,
+    pub inspect_mode: bool,
     pub context_menu: ContextMenu,
     state_dir: PathBuf,
 }
@@ -245,6 +211,7 @@ impl GuiState {
             palette_selected: 0,
             help_open: false,
             help_scroll: 0,
+            inspect_mode: false,
             context_menu: ContextMenu::default(),
             state_dir: state_dir.to_path_buf(),
         }

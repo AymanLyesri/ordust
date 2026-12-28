@@ -2,7 +2,7 @@ use super::super::GuiView;
 use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
     diff_collapse_plan, empty_state_hints, empty_state_rows, is_destructive_command, is_markdown_line, is_right_aligned, message_prefix, shorten,
-    soft_break_long_tokens, tool_needs_toggle, tool_preview, Action, TranscriptKind,
+    soft_break_long_tokens, tool_preview, TranscriptKind,
     SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
 use crate::gui::theme::{color, diff_color, palette, Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
@@ -119,7 +119,6 @@ impl GuiView {
             };
             let expanded = self.model.is_tool_expanded(index);
             let (display, _) = if is_tool { tool_preview(&line.text, expanded) } else { (line.text.clone(), false) };
-            let toggle_needed = is_tool && tool_needs_toggle(&line.text);
             let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm().flex().flex_col().gap_1();
             if is_user {
                 item = item.items_end().on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
@@ -170,32 +169,6 @@ impl GuiView {
                 cx.stop_propagation();
                 this.open_message_context_menu(index, ev.position.x.as_f32(), ev.position.y.as_f32(), cx);
             }));
-            if is_tool {
-                let mut actions = div().flex().items_center().gap_2().px(px(SPACE_XS));
-                if toggle_needed {
-                    actions = actions.child(
-                        button(format!("tool-toggle-{}", index), if expanded { "Show less" } else { "Show more" }, ButtonKind::Ghost, &c)
-                            .h(px(18.0))
-                            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                cx.stop_propagation();
-                                this.model.toggle_tool_expand(index);
-                                cx.notify();
-                            })),
-                    );
-                }
-                let raw = line.text.clone();
-                actions = actions.child(
-                    button(format!("tool-copy-{}", index), "Copy", ButtonKind::Ghost, &c)
-                        .h(px(18.0))
-                        .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                        .on_click(cx.listener(move |this, _ev, window, cx| {
-                            cx.stop_propagation();
-                            this.perform(Action::CopyText(raw.clone()), window, cx);
-                        })),
-                );
-                item = item.child(actions);
-            }
             let selected = selection.is_some_and(|(a, b)| index >= a && index <= b);
             let matched = matches.contains(&index);
             if selected {

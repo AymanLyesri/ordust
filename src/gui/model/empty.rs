@@ -1,5 +1,5 @@
 use super::GuiState;
-use crate::profiles::{empty_state_skills, profile_info, DEFAULT_PROFILE};
+use crate::profiles::{empty_state_skills, ordo_core_source, profile_info, resolve_profile_source, resolve_skill_source, DEFAULT_PROFILE};
 use std::path::Path;
 
 pub fn empty_state_rows(view: &GuiState) -> Vec<(String, String)> {
@@ -30,6 +30,21 @@ pub fn empty_state_rows(view: &GuiState) -> Vec<(String, String)> {
             skills.push(skill);
         }
     }
+    let skills_value = skills.iter().map(|skill| {
+        let source = if skill == "ordo-orchestration" {
+            ordo_core_source("SKILL.md")
+        } else {
+            resolve_skill_source(skill)
+        };
+        match source {
+            Some(path) => format!("{} ({})", skill, path),
+            None => skill.clone(),
+        }
+    }).collect::<Vec<_>>().join(", ");
+    let profile_value = match resolve_profile_source(profile, path) {
+        Some(source) => format!("{} — {} ({})", profile, description, source),
+        None => format!("{} — {}", profile, description),
+    };
     let workspace_value = match workspace {
         Some(w) if cwd.is_empty() || cwd == w.path => format!("{} · {}", w.name, w.path),
         Some(w) => format!("{} · {} ({})", w.name, cwd, w.path),
@@ -43,8 +58,8 @@ pub fn empty_state_rows(view: &GuiState) -> Vec<(String, String)> {
         other => other,
     };
     vec![
-        ("Profile".into(), format!("{} — {}", profile, description)),
-        ("Skills".into(), skills.join(", ")),
+        ("Profile".into(), profile_value),
+        ("Skills".into(), skills_value),
         ("Model".into(), view.effective_model().to_string()),
         ("Provider".into(), view.effective_provider().to_string()),
         ("Context".into(), format!("{} tokens", view.context_cap)),

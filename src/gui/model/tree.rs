@@ -257,17 +257,7 @@ pub fn hit_test(x: f32, y: f32, g: &LayoutGeometry, rows: &[TreeRow]) -> ClickTa
             return ClickTarget::NewWorkspaceButton;
         }
         if y >= g.footer_top && y < g.footer_top + super::STATUS_HEIGHT {
-            let button = |left: f32| x >= left && x < left + super::prefs::FOOTER_BUTTON_WIDTH;
-            if button(super::prefs::FOOTER_THEME_LEFT) {
-                return ClickTarget::ThemeButton;
-            }
-            if button(super::prefs::FOOTER_SMALLER_LEFT) {
-                return ClickTarget::FontSmallerButton;
-            }
-            if button(super::prefs::FOOTER_LARGER_LEFT) {
-                return ClickTarget::FontLargerButton;
-            }
-            return ClickTarget::None;
+            return super::prefs::footer_target(x);
         }
         let mut top = g.header_height;
         for (idx, row) in rows.iter().enumerate() {

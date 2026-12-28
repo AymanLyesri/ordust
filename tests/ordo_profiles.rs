@@ -37,7 +37,7 @@ fn bundled_ordo_assets_exist_and_are_wired() {
 }
 
 #[test]
-fn home_agents_override_wins_over_bundled_assets() {
+fn home_agents_ordo_orchestration_is_ignored_and_local_overrides_win() {
     let sb = sandbox("ordo-override");
     let home = sb.root.join("home");
     let cwd = sb.root.join("proj");
@@ -69,9 +69,11 @@ fn home_agents_override_wins_over_bundled_assets() {
         .unwrap();
     assert!(status.status.success(), "stderr: {}", String::from_utf8_lossy(&status.stderr));
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys.contains("## Ordo skill\nOVERRIDE_CORE"), "{}", sys);
-    assert!(sys.contains("## Ordo agents\nOVERRIDE_AGENTS"), "{}", sys);
-    assert!(sys.contains("## Role profile: angel\nLOCAL_AGENT"), "{}", sys);
+    assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", sys);
+    assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", sys);
+    assert!(!sys.contains("OVERRIDE_CORE") && !sys.contains("OVERRIDE_AGENTS"), "{}", sys);
+    assert!(sys.contains(&format!("## Role profile: angel (source: {})\nLOCAL_AGENT",
+        cwd.join(".ordust/agents/angel.md").display())), "{}", sys);
     assert!(!sys.contains("CONFIG_AGENT") && !sys.contains("HOME_ORDO_PROFILE_MARKER"), "{}", sys);
     assert!(!sys.contains("## Skill: ponytail"), "{}", sys);
 
@@ -93,7 +95,9 @@ fn home_agents_override_wins_over_bundled_assets() {
         .unwrap();
     assert!(status2.status.success(), "stderr: {}", String::from_utf8_lossy(&status2.stderr));
     let sys2 = server2.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys2.contains("CONFIG_AGENT"), "{}", sys2);
+    assert!(sys2.contains(&format!("## Role profile: angel (source: {})\nCONFIG_AGENT",
+        home.join(".config/ordust/agents/angel.md").display())), "{}", sys2);
+    assert!(sys2.contains("source: assets/ordo/SKILL.md") && sys2.contains("source: assets/ordo/AGENTS.md"), "{}", sys2);
     assert!(!sys2.contains("HOME_ORDO_PROFILE_MARKER"), "{}", sys2);
 }
 
@@ -129,9 +133,11 @@ fn profile_slash_status_set_and_unknown() {
     let mut view = view(&sb);
     view.input = "/profile".into();
     assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
-    assert!(view.status_line.contains("profile: angel"), "{}", view.status_line);
-    assert!(view.status_line.contains("skills: ponytail"), "{}", view.status_line);
+    assert!(view.status_line.contains("profile: angel (source: assets/ordo/agents/angel.md)"), "{}", view.status_line);
+    assert!(view.status_line.contains(&format!("skills: ponytail (source: {})",
+        profiles::resolve_skill_source("ponytail").unwrap())), "{}", view.status_line);
     assert!(view.status_line.contains("foreman") && view.status_line.contains("researcher"), "{}", view.status_line);
+    assert!(view.status_line.contains("/profile <name>"), "{}", view.status_line);
     assert_eq!(view.input, "");
 
     view.input = "/profile worker".into();

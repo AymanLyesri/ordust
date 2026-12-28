@@ -2,7 +2,7 @@ use super::super::GuiView;
 use crate::gui::components::{button, small_button, ButtonKind};
 use crate::gui::model::{
     compact_path, format_tree_row_at, tree_detail_line, verify_badge, TreeRow, AGENT_ROW_HEIGHT,
-    ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, STATUS_HEIGHT, WORKSPACE_REMOVE_WIDTH,
+    ARROW_WIDTH, FOOTER_INSPECT_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, STATUS_HEIGHT, WORKSPACE_REMOVE_WIDTH,
 };
 use crate::gui::theme::{RADIUS_MD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS};
 use gpui::{div, prelude::*, px, Context};
@@ -141,6 +141,9 @@ impl GuiView {
                 .w(px(24.0)).h(px(20.0)).px(px(0.0)))
             .child(button("font-larger", "A+", ButtonKind::Ghost, &c)
                 .w(px(24.0)).h(px(20.0)).px(px(0.0)))
+            .child(button("inspect-toggle", "inspect",
+                if self.model.inspect_mode { ButtonKind::Primary } else { ButtonKind::Ghost }, &c)
+                .w(px(FOOTER_INSPECT_WIDTH)).h(px(20.0)).px(px(0.0)))
             .child(div().flex_1().min_w(px(0.0)).overflow_hidden().text_ellipsis()
                 .child(format!("{} · {}px", self.theme.mode.as_str(), self.theme.font_size)));
         div()

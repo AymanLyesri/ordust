@@ -49,35 +49,59 @@ fn read_override(path: &Path) -> Option<String> {
     (!raw.trim().is_empty()).then_some(raw)
 }
 
-pub fn ordo_core(name: &str) -> Option<String> {
-    if let Some(text) = read_override(&home_dir().join(".agents/skills/ordo-orchestration").join(name)) {
-        return Some(text);
-    }
-    ORDO_CORE.iter().find(|(n, _)| *n == name).map(|(_, text)| (*text).to_string())
+pub fn ordo_core_with_source(name: &str) -> Option<(String, String)> {
+    ORDO_CORE.iter().find(|(n, _)| *n == name)
+        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/{}", name)))
 }
 
-pub fn resolve_profile(profile: &str, cwd: &Path) -> Option<String> {
+pub fn ordo_core(name: &str) -> Option<String> {
+    ordo_core_with_source(name).map(|(text, _)| text)
+}
+
+pub fn ordo_core_source(name: &str) -> Option<String> {
+    ordo_core_with_source(name).map(|(_, source)| source)
+}
+
+pub fn resolve_profile_with_source(profile: &str, cwd: &Path) -> Option<(String, String)> {
     let lower = profile.trim().to_ascii_lowercase();
     let file = format!("{}.md", lower);
     let home = home_dir();
-    if let Some(text) = read_override(&cwd.join(".ordust/agents").join(&file)) {
-        return Some(text);
+    for dir in [cwd.join(".ordust/agents"), home.join(".config/ordust/agents")] {
+        let path = dir.join(&file);
+        if let Some(text) = read_override(&path) {
+            return Some((text, path.display().to_string()));
+        }
     }
-    if let Some(text) = read_override(&home.join(".config/ordust/agents").join(&file)) {
-        return Some(text);
+    PROFILE_BUNDLES.iter().find(|(n, _)| *n == lower)
+        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/agents/{}", file)))
+}
+
+pub fn resolve_profile(profile: &str, cwd: &Path) -> Option<String> {
+    resolve_profile_with_source(profile, cwd).map(|(text, _)| text)
+}
+
+pub fn resolve_profile_source(profile: &str, cwd: &Path) -> Option<String> {
+    resolve_profile_with_source(profile, cwd).map(|(_, source)| source)
+}
+
+pub fn resolve_skill_with_source(skill: &str) -> Option<(String, String)> {
+    let lower = skill.trim().to_ascii_lowercase();
+    if lower != "ordo-orchestration" {
+        let path = home_dir().join(".agents/skills").join(&lower).join("SKILL.md");
+        if let Some(text) = read_override(&path) {
+            return Some((text, path.display().to_string()));
+        }
     }
-    if let Some(text) = read_override(&home.join(".agents/skills/ordo-orchestration/agents").join(&file)) {
-        return Some(text);
-    }
-    PROFILE_BUNDLES.iter().find(|(n, _)| *n == lower).map(|(_, text)| (*text).to_string())
+    SKILL_BUNDLES.iter().find(|(n, _)| *n == lower)
+        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/skills/{}/SKILL.md", lower)))
 }
 
 pub fn resolve_skill(skill: &str) -> Option<String> {
-    let lower = skill.trim().to_ascii_lowercase();
-    if let Some(text) = read_override(&home_dir().join(".agents/skills").join(&lower).join("SKILL.md")) {
-        return Some(text);
-    }
-    SKILL_BUNDLES.iter().find(|(n, _)| *n == lower).map(|(_, text)| (*text).to_string())
+    resolve_skill_with_source(skill).map(|(text, _)| text)
+}
+
+pub fn resolve_skill_source(skill: &str) -> Option<String> {
+    resolve_skill_with_source(skill).map(|(_, source)| source)
 }
 
 pub fn parse_list(raw: &str) -> Vec<String> {
@@ -122,10 +146,15 @@ pub fn profile_info_from(text: &str) -> ProfileInfo {
 pub fn profile_summary(profile: &str, cwd: &Path) -> String {
     let info = profile_info(profile, cwd);
     let description: String = info.description.chars().take(120).collect();
-    let skills = if info.skills.is_empty() { "none".into() } else { info.skills.join(", ") };
-    format!("profile: {} — {} | skills: {} | available: {}", profile,
+    let source = resolve_profile_source(profile, cwd).unwrap_or_default();
+    let skills: Vec<String> = info.skills.iter().map(|skill| match resolve_skill_source(skill) {
+        Some(path) => format!("{} (source: {})", skill, path),
+        None => skill.clone(),
+    }).collect();
+    format!("profile: {} (source: {}) — {} | skills: {} | available: {} | /profile <name>", profile, source,
         if description.is_empty() { "Ordo profile" } else { &description },
-        skills, KNOWN_PROFILES.join(", "))
+        if skills.is_empty() { "none".into() } else { skills.join(", ") },
+        KNOWN_PROFILES.join(", "))
 }
 
 pub fn empty_state_skills(profile: &str, cwd: &Path) -> Vec<String> {

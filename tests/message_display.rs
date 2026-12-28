@@ -127,7 +127,7 @@ fn pixel_scroll_moves_smoothly_over_long_wrapped_messages() {
 }
 
 #[test]
-fn single_click_copies_exact_message_and_shows_copied_in_status_bar() {
+fn drag_copies_exact_message_and_shows_copied_in_status_bar() {
     let mut view = fixture_view();
     let user_text = "a long user prompt ".repeat(30);
     view.apply_event("a1", &EngineEvent::UserPrompt(user_text.clone()));
@@ -135,15 +135,15 @@ fn single_click_copies_exact_message_and_shows_copied_in_status_bar() {
     view.apply_event("a1", &EngineEvent::Notice("a notice".into()));
     view.apply_event("a1", &EngineEvent::TextDelta("second answer".into()));
 
-    let copied = view.copy_line(0);
-    assert_eq!(copied, user_text);
-    assert_eq!(view.selection_range(), Some((0, 0)));
-    view.status_line = "copied".into();
+    view.start_selection(0);
+    view.extend_selection(2);
+    let copied = view.copy_drag_selection();
+    assert_eq!(copied, format!("{}\nfirst answer\na notice", user_text));
+    assert_eq!(view.selection_range(), None);
     assert_eq!(view.status_line, "copied");
     assert!(status_bar_text(&view).contains("copied"));
 
-    let copied = view.copy_line(2);
-    assert_eq!(copied, "a notice");
+    assert_eq!(view.copy_line(2), "a notice");
     assert_eq!(view.selection_range(), Some((2, 2)));
 
     let lines = view.transcript_lines();

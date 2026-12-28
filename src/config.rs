@@ -11,7 +11,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--max-cost-usd X] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--json] [same flags] | ordust tree [--state-dir DIR]\n",
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--max-cost-usd X] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--profile PROFILE] [--json] [same flags] | ordust tree [--state-dir DIR] | ordust ordo [--state-dir DIR] <status|start|dispatch|report|verify|land|retire>\n",
+    "ordo: ordust ordo status [--json] | start <role> <slug> [flags] < brief.md | dispatch <role> <slug> < brief.md | report <role> <slug> < report.md | verify <slug> [--timeout N] | land <slug> [--commit MSG] | retire <slug>; roles: angel, foreman, planner, researcher, reviewer, scout, worker; state: <state_dir>/ordo/; ORDUST_ORDO_AGENT_BIN overrides spawned agent\n",
+    "read: ordust sessions [--state-dir DIR] [--agent ID] [--json] | ordust messages <agent> [--limit N] [--json] | ordust workspaces [--json] | ordust agents [--json] | ordust info [--json] | ordust profiles [--json]\n",
+    "write: ordust send <agent> <prompt> | ordust profile <agent> [name] | ordust model <agent> <model|default> | ordust workspace add|rename|remove | ordust session new|use|rename|delete (all accept --state-dir DIR before or after subcommand)\n",
+    "self: ordust rebuild [--debug] [--reload] [--state-dir DIR] | ordust reload [--force] [--state-dir DIR]; Rust cannot hot-patch process memory: rebuild replaces the binary, reload re-execs the GUI with same args/env preserving state/session/UI prefs; non-force waits for idle, --force interrupts active turns; ORDUST_CARGO_BIN, ORDUST_SOURCE_DIR, ORDUST_RELOAD_BIN\n",
     "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, max_cost_usd, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing, fallback_models)\n",
     "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_MAX_COST_USD, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
@@ -32,6 +36,7 @@ pub struct CliOverrides {
     pub max_session_tokens: Option<u64>,
     pub max_cost_usd: Option<f64>,
     pub state_dir: Option<PathBuf>,
+    pub profile: Option<String>,
     pub json: bool,
 }
 
@@ -100,6 +105,13 @@ pub fn parse_args(
         };
         match flag.as_str() {
             "--name" if allow_name => name = Some(take_value(inline, &mut args, &flag)?),
+            "--profile" if allow_name => {
+                let raw = take_value(inline, &mut args, &flag)?;
+                if !crate::profiles::is_known_profile(&raw) {
+                    return Err(format!("invalid value for {}: unknown profile {}", flag, raw.trim()));
+                }
+                overrides.profile = Some(raw.trim().to_ascii_lowercase());
+            }
             "--json" if allow_name => overrides.json = true,
             "--state-dir" => overrides.state_dir = Some(PathBuf::from(take_value(inline, &mut args, &flag)?)),
             "--model" => overrides.model = Some(take_value(inline, &mut args, &flag)?),

@@ -23,8 +23,10 @@ fn empty_state_rows_show_profile_skills_and_runtime() {
     state.agents[0].profile = "angel".into();
     let view = view_for(&sb, state, 128_000);
     let rows = empty_state_rows(&view);
-    assert_eq!(row(&rows, "Profile"), "angel — Local scratch companion");
-    assert_eq!(row(&rows, "Skills"), "ordo-orchestration, local-skill, ponytail");
+    assert_eq!(row(&rows, "Profile"),
+        format!("angel — Local scratch companion ({})", agents.join("angel.md").display()));
+    assert_eq!(row(&rows, "Skills"), format!("ordo-orchestration (assets/ordo/SKILL.md), local-skill, ponytail ({})",
+        ordust::profiles::resolve_skill_source("ponytail").unwrap()));
     assert_eq!(row(&rows, "Model"), "fake-model");
     assert_eq!(row(&rows, "Context"), "128000 tokens");
     assert!(row(&rows, "Workspace").contains("proj"));
@@ -39,8 +41,10 @@ fn empty_state_rows_fall_back_when_no_agent_or_workspace() {
     let view = view_for(&sb, State::default(), 1_000_000);
     let rows = empty_state_rows(&view);
     assert!(row(&rows, "Profile").starts_with("angel — "));
-    assert!(row(&rows, "Skills").contains("ordo-orchestration"));
-    assert!(row(&rows, "Skills").contains("ponytail"));
+    assert!(row(&rows, "Profile").contains("assets/ordo/agents/angel.md"));
+    assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
+    assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
+        ordust::profiles::resolve_skill_source("ponytail").unwrap())));
     assert_eq!(row(&rows, "Model"), "fake-model");
     assert!(!row(&rows, "Provider").is_empty());
     assert_eq!(row(&rows, "Context"), "1000000 tokens");
@@ -59,8 +63,10 @@ fn empty_state_rows_follow_agent_overrides_and_permission() {
     view.permission_mode = "strict".into();
     let rows = empty_state_rows(&view);
     assert!(row(&rows, "Profile").starts_with("worker — "));
-    assert!(row(&rows, "Skills").contains("ordo-orchestration"));
-    assert!(row(&rows, "Skills").contains("ponytail"));
+    assert!(row(&rows, "Profile").contains("assets/ordo/agents/worker.md"));
+    assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
+    assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
+        ordust::profiles::resolve_skill_source("ponytail").unwrap())));
     assert_eq!(row(&rows, "Model"), "override-model");
     assert_eq!(row(&rows, "Provider"), "custom");
     assert_eq!(row(&rows, "Context"), "64000 tokens");

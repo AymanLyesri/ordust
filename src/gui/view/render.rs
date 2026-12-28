@@ -183,6 +183,7 @@ impl Render for GuiView {
                             .flex_shrink_0()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .px(px(8.0))
                             .gap(px(4.0))
                             .border_t_1()
@@ -191,14 +192,24 @@ impl Render for GuiView {
                             .font_family(mono)
                             .text_xs()
                             .text_color(c.muted)
-                            .child(div().flex_shrink_0().overflow_hidden().truncate().child(status_left))
-                            .when(!self.model.status_line.is_empty(), |s| s.child(
-                                div().flex_shrink_0().overflow_hidden().truncate()
-                                    .text_color(if self.model.status_line == "copied" { c.done } else { c.accent })
-                                    .child(shorten(&self.model.status_line, 40)),
-                            ))
-                            .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar))
-                            .child(div().min_w(px(0.0)).flex_shrink_1().overflow_hidden().truncate().child(status_right)),
+                            .child(
+                                div().flex().items_center().min_w(px(0.0)).flex_shrink_1().gap(px(4.0)).overflow_hidden()
+                                    .when(self.model.inspect_mode, |s| s
+                                        .child(div().min_w(px(0.0)).truncate().text_color(c.accent)
+                                            .child(crate::gui::model::INSPECT_HINT))
+                                        .child(div().flex_shrink_0().text_color(c.muted).child("|")))
+                                    .child(div().min_w(px(0.0)).truncate().child(status_left))
+                                    .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar)),
+                            )
+                            .child(
+                                div().flex().items_center().justify_end().min_w(px(0.0)).flex_shrink_0().gap(px(6.0)).overflow_hidden()
+                                    .child(div().min_w(px(0.0)).truncate().child(status_right))
+                                    .when(!self.model.status_line.is_empty(), |s| s.child(
+                                        div().flex_shrink_0().whitespace_nowrap()
+                                            .text_color(if self.model.status_line == "copied" { c.done } else { c.accent })
+                                            .child(shorten(&self.model.status_line, 40)),
+                                    )),
+                            ),
                     ),
             )
             .child(if self.model.palette_open {
@@ -209,5 +220,11 @@ impl Render for GuiView {
                 div().into_any_element()
             })
             .child(self.render_context_menu(window, cx))
+            .when(self.model.inspect_mode, |s| s.child(
+                div().absolute().top_0().left_0().size_full().id("inspect-capture")
+                    .on_mouse_down(MouseButton::Left, cx.listener(GuiView::on_inspect_mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(GuiView::on_inspect_mouse_down))
+                    .on_click(cx.listener(|_this, _ev, _window, cx| cx.stop_propagation())),
+            ))
     }
 }

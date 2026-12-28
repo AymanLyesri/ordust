@@ -31,3 +31,15 @@ mod ordo_ui;
 mod diffview;
 #[path = "../toolpolicy.rs"]
 mod toolpolicy;
+#[path = "evolve_ordo.rs"]
+mod evolve_ordo;
+#[path = "evolve_clipboard.rs"]
+mod evolve_clipboard;
+#[path = "evolve_inspect.rs"]
+mod evolve_inspect;
+#[path = "evolve_profiles.rs"]
+mod evolve_profiles;
+#[path = "evolve_cli.rs"]
+mod evolve_cli;
+#[path = "evolve_rebuild.rs"]
+mod evolve_rebuild;

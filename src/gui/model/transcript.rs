@@ -162,12 +162,24 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     (left, bar, right, level.max(cost_level))
 }
 
+pub fn status_bar_hint(view: &GuiState) -> String {
+    let mut parts = Vec::new();
+    if view.inspect_mode {
+        parts.push(super::INSPECT_HINT.to_string());
+    }
+    let line = view.status_line.replace(['\r', '\n'], " ");
+    if !line.is_empty() {
+        parts.push(shorten(&line, 40));
+    }
+    parts.join("  |  ")
+}
+
 pub fn status_bar_text(view: &GuiState) -> String {
     let (left, bar, right, _) = status_bar_parts(view);
-    let hint = view.status_line.replace(['\r', '\n'], " ");
+    let hint = status_bar_hint(view);
     if hint.is_empty() {
         format!("{}{}{}", left, bar, right)
     } else {
-        format!("{}{}{}  |  {}", left, bar, right, shorten(&hint, 40))
+        format!("{}{}{}  |  {}", left, bar, right, hint)
     }
 }

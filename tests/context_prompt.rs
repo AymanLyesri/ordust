@@ -114,10 +114,13 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(status2.status.success(), "stderr: {}", String::from_utf8_lossy(&status2.stderr));
     let reqs2 = server2.stream_requests();
     let sys2 = reqs2[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(sys2.contains(&format!("## Role profile: angel (source: {})",
+        home.join(".config/ordust/agents/angel.md").display())));
     assert!(sys2.contains("HOME_ROLE_PROFILE"));
-    assert!(sys2.contains("ORDO_HOME_SKILL"));
-    assert!(sys2.contains("ORDO_HOME_AGENTS"));
-    assert!(sys2.contains("## Skill: ponytail"));
+    assert!(sys2.contains("source: assets/ordo/SKILL.md"));
+    assert!(sys2.contains("source: assets/ordo/AGENTS.md"));
+    assert!(!sys2.contains("ORDO_HOME_SKILL") && !sys2.contains("ORDO_HOME_AGENTS"));
+    assert!(sys2.contains("## Skill: ponytail\nsource: assets/ordo/skills/ponytail/SKILL.md"));
     assert!(sys2.contains("WORKSPACE_SYSTEM"));
     assert!(!sys2.contains("## Project AGENTS.md"));
 }

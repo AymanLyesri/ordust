@@ -56,9 +56,12 @@ fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
     let (ok, _, stderr) = run_with_env(&server.url, "worker-task", &cwd, &home, &sb.state, &[]);
     assert!(ok, "stderr: {}", stderr);
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys.contains("## Ordo skill\nORDO_SKILL_OVERRIDE"), "{}", sys);
-    assert!(sys.contains("## Role profile: angel\n") && sys.contains("ORDO_ROLE_OVERRIDE"), "{}", sys);
-    assert!(sys.contains("## Skill: ponytail\nPONYTAIL_SKILL_OVERRIDE"), "{}", sys);
+    assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", sys);
+    assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", sys);
+    assert!(sys.contains("## Role profile: angel (source: assets/ordo/agents/angel.md)"), "{}", sys);
+    assert!(sys.contains(&format!("## Skill: ponytail\nsource: {}\nPONYTAIL_SKILL_OVERRIDE",
+        home.join(".agents/skills/ponytail/SKILL.md").display())), "{}", sys);
+    assert!(!sys.contains("ORDO_SKILL_OVERRIDE") && !sys.contains("ORDO_ROLE_OVERRIDE"), "{}", sys);
     assert!(!sys.contains("ORDO_SKILL_PRELOADED"), "{}", sys);
     assert!(!sys.contains("Available skills"), "{}", sys);
     assert!(!sys.contains("Loaded skill"), "{}", sys);

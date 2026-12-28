@@ -18,7 +18,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/clear", description: "alias for /new", takes_arg: false },
     SlashCommand { name: "/compact", description: "compact conversation history into a summary", takes_arg: false },
     SlashCommand { name: "/model", description: "/model opens model picker, /model <name> overrides, default clears", takes_arg: true },
-    SlashCommand { name: "/profile", description: "/profile shows or sets the selected agent's Ordo profile", takes_arg: true },
+    SlashCommand { name: "/profile", description: "/profile shows profile + source paths, /profile <name> sets it", takes_arg: true },
     SlashCommand { name: "/export", description: "export transcript to markdown", takes_arg: false },
     SlashCommand { name: "/verify", description: "verify selected workspace (cached)", takes_arg: false },
     SlashCommand { name: "/land", description: "/land [message] verifies and commits workspace", takes_arg: true },

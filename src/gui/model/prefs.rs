@@ -1,10 +1,35 @@
-use super::GuiState;
+use super::{ClickTarget, GuiState};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, Theme, ThemeMode, FONT_DEFAULT, FONT_STEP, SIDEBAR_MAX, SIDEBAR_MIN};
 
 pub const FOOTER_BUTTON_WIDTH: f32 = 24.0;
 pub const FOOTER_THEME_LEFT: f32 = 8.0;
 pub const FOOTER_SMALLER_LEFT: f32 = 36.0;
 pub const FOOTER_LARGER_LEFT: f32 = 64.0;
+pub const FOOTER_INSPECT_LEFT: f32 = 92.0;
+pub const FOOTER_INSPECT_WIDTH: f32 = 48.0;
+
+pub fn footer_target(x: f32) -> ClickTarget {
+    let button = |left: f32, width: f32| x >= left && x < left + width;
+    if button(FOOTER_INSPECT_LEFT, FOOTER_INSPECT_WIDTH) {
+        ClickTarget::InspectButton
+    } else if button(FOOTER_THEME_LEFT, FOOTER_BUTTON_WIDTH) {
+        ClickTarget::ThemeButton
+    } else if button(FOOTER_SMALLER_LEFT, FOOTER_BUTTON_WIDTH) {
+        ClickTarget::FontSmallerButton
+    } else if button(FOOTER_LARGER_LEFT, FOOTER_BUTTON_WIDTH) {
+        ClickTarget::FontLargerButton
+    } else {
+        ClickTarget::None
+    }
+}
+
+impl GuiState {
+    pub fn toggle_inspect(&mut self) -> bool {
+        self.inspect_mode = !self.inspect_mode;
+        self.status_line.clear();
+        self.inspect_mode
+    }
+}
 
 impl GuiState {
     pub fn theme(&self) -> Theme {

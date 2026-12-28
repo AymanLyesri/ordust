@@ -1,4 +1,4 @@
-use super::TranscriptKind;
+use super::{tool_preview, TranscriptKind, TranscriptLine};
 
 pub const USER_BUBBLE_MAX_WIDTH: f32 = 640.0;
 pub const BOTTOM_TOLERANCE_PX: f32 = 2.0;
@@ -22,6 +22,37 @@ pub fn message_prefix(kind: TranscriptKind) -> &'static str {
 
 pub fn line_at_y(bounds: &[(f32, f32)], y: f32) -> Option<usize> {
     bounds.iter().position(|&(top, bottom)| y >= top && y < bottom)
+}
+
+pub fn transcript_line_bounds<F: Fn(usize) -> bool>(
+    lines: &[TranscriptLine],
+    width: f32,
+    top: f32,
+    line_height: f32,
+    expanded: F,
+) -> Vec<(f32, f32)> {
+    let per_row = (((width - 40.0).max(80.0)) / 7.5).floor() as usize;
+    let mut cursor = top;
+    lines.iter().enumerate().map(|(i, line)| {
+        let is_tool = matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult);
+        let display = if is_tool {
+            tool_preview(&line.text, expanded(i)).0
+        } else {
+            line.text.clone()
+        };
+        let text = if is_right_aligned(line.kind) {
+            display
+        } else {
+            format!("{}{}", message_prefix(line.kind), display)
+        };
+        let rows = text.split('\n')
+            .map(|part| (part.chars().count() + per_row - 1) / per_row)
+            .sum::<usize>().max(1);
+        let height = rows as f32 * line_height + 10.0;
+        let bounds = (cursor, cursor + height);
+        cursor += height;
+        bounds
+    }).collect()
 }
 
 pub fn clamp_scroll_px(offset: f32, max_offset: f32) -> f32 {

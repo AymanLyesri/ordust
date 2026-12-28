@@ -1,10 +1,14 @@
+pub mod cli;
 pub mod config;
 pub mod diff;
+pub mod control;
 pub mod engine;
 pub mod gui;
 pub mod metadata;
+pub mod orchestration;
 pub mod pricing;
 pub mod profiles;
+pub mod rebuild;
 pub mod state;
 pub mod tools;
 pub mod types;
@@ -32,6 +36,7 @@ pub use gui::model::{is_markdown_line, send_notification, soft_break_long_tokens
 pub use gui::theme::{Theme, ThemeMode};
 pub use gui::{gui_main, GuiState};
 pub use metadata::{model_context_limit, model_context_limit_cancel, parse_context_length};
+pub use orchestration::{OrdoError, OrdoPaths, Record, Registry};
 pub use pricing::{estimate_cost, parse_pricing, Pricing};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
 pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};

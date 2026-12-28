@@ -51,6 +51,21 @@ impl GuiState {
         self.expanded_lines.contains(&index)
     }
 
+    pub fn line_needs_toggle(&self, index: usize) -> bool {
+        self.tool_line_text(index)
+            .is_some_and(|text| tool_needs_toggle(&text))
+    }
+
+    pub fn toggle_line_expand(&mut self, index: usize) -> bool {
+        if !self.line_needs_toggle(index) {
+            return false;
+        }
+        if !self.expanded_lines.remove(&index) {
+            self.expanded_lines.insert(index);
+        }
+        true
+    }
+
     pub fn toggle_tool_expand(&mut self, index: usize) {
         if !self.expanded_lines.remove(&index) {
             self.expanded_lines.insert(index);
@@ -80,6 +95,15 @@ impl GuiState {
         } else {
             Action::Reply { agent_id: agent.id, text }
         }
+    }
+
+    pub fn copy_drag_selection(&mut self) -> String {
+        let text = self.copied_text();
+        self.selection = None;
+        if !text.is_empty() {
+            self.status_line = "copied".into();
+        }
+        text
     }
 
     pub fn tool_line_text(&self, index: usize) -> Option<String> {

@@ -138,7 +138,8 @@ fn keyboard_and_footer_buttons_map_to_theme_and_font_actions() {
     assert_eq!(hit_test(10.0, 700.0, &geom(), &view.rows), ClickTarget::ThemeButton);
     assert_eq!(hit_test(40.0, 700.0, &geom(), &view.rows), ClickTarget::FontSmallerButton);
     assert_eq!(hit_test(70.0, 700.0, &geom(), &view.rows), ClickTarget::FontLargerButton);
-    assert_eq!(hit_test(120.0, 700.0, &geom(), &view.rows), ClickTarget::None);
+    assert_eq!(hit_test(100.0, 700.0, &geom(), &view.rows), ClickTarget::InspectButton);
+    assert_eq!(hit_test(150.0, 700.0, &geom(), &view.rows), ClickTarget::None);
     assert_eq!(view.click_target(ClickTarget::ThemeButton), Action::SetTheme { raw: "toggle".into() });
     assert_eq!(view.click_target(ClickTarget::FontLargerButton), Action::SetFont { raw: "+".into() });
     assert_eq!(view.click_target(ClickTarget::FontSmallerButton), Action::SetFont { raw: "-".into() });

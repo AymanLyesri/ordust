@@ -368,6 +368,10 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
+            Action::ToggleInspect => {
+                self.model.toggle_inspect();
+                cx.notify();
+            }
             Action::SetTheme { raw } => {
                 self.model.status_line = match self.model.set_theme_mode(&raw) {
                     Ok(mode) => format!("theme: {}", mode.as_str()),

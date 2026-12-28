@@ -1,6 +1,9 @@
 mod actions;
 mod context_menu;
+mod control;
 mod input;
+mod inspect;
+mod reload;
 mod render;
 mod transcript_interaction;
 
@@ -16,7 +19,9 @@ use gpui::{
     KeyDownEvent, ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -25,7 +30,13 @@ pub(super) const CARD_MARGIN: f32 = 10.0;
 pub struct GuiView {
     pub model: GuiState,
     pub(super) theme: Theme,
+    config: Config,
     engine: Arc<Engine>,
+    control: Option<UnixListener>,
+    reload_pending: Arc<AtomicBool>,
+    reload_forced: bool,
+    pending_control: Vec<UnixStream>,
+    pub(super) pending_responses: Vec<(UnixStream, Vec<u8>)>,
     rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
@@ -37,6 +48,7 @@ pub struct GuiView {
     dragging: bool,
     transcript_click: bool,
     pending_click_line: Option<usize>,
+    pending_toggle_line: Option<usize>,
     separator_click: bool,
     resizing_sidebar: Option<f32>,
     picker_tx: mpsc::Sender<PathBuf>,
@@ -63,6 +75,7 @@ impl GuiView {
         state: State,
         engine: Arc<Engine>,
         rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
+        control: Option<UnixListener>,
     ) -> Self {
         let input_state = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(1, 4).submit_on_enter(true).placeholder("Ask the selected agent…")
@@ -100,10 +113,17 @@ impl GuiView {
         model.max_cost_usd = config.max_cost_usd;
         model.permission_mode = config.permission_mode.as_str().to_string();
         let theme = model.theme();
+        let reload_pending = GuiView::reload_flag();
         let view = Self {
             model,
             theme,
+            config: config.clone(),
             engine,
+            control,
+            reload_pending,
+            reload_forced: false,
+            pending_control: Vec::new(),
+            pending_responses: Vec::new(),
             rx,
             focus_handle: cx.focus_handle(),
             input_state,
@@ -123,6 +143,7 @@ impl GuiView {
             dragging: false,
             transcript_click: false,
             pending_click_line: None,
+            pending_toggle_line: None,
             separator_click: false,
             resizing_sidebar: None,
             picker_tx,
@@ -146,9 +167,6 @@ impl GuiView {
                     let guard = picker_rx.lock().unwrap();
                     guard.try_iter().collect()
                 };
-                if pending.is_empty() && picked.is_empty() {
-                    continue;
-                }
                 let update = this.update(cx, |view, cx| {
                     if !pending.is_empty() {
                         view.drain_events(pending, cx);
@@ -157,6 +175,8 @@ impl GuiView {
                         view.pending_picks.extend(picked);
                         cx.notify();
                     }
+                    view.drain_control(cx);
+                    view.check_reload();
                 });
                 if update.is_err() {
                     break;
