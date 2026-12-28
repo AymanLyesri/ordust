@@ -29,3 +29,5 @@ mod ordo_queue;
 mod ordo_ui;
 #[path = "../diffview.rs"]
 mod diffview;
+#[path = "../toolpolicy.rs"]
+mod toolpolicy;

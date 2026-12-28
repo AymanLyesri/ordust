@@ -261,6 +261,9 @@ pub(crate) fn terminate_child(child: &mut Child) {
 
 fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
+    if let Some(reason) = bash_policy_violation(command) {
+        return format!("error: bash file edits are blocked by tool policy ({}); use the edit or write tool for file changes (bash is for builds, tests, git and system commands).", reason);
+    }
     let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(command).current_dir(cwd)
@@ -303,6 +306,158 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> Strin
         None => format!("timed out after {}s", timeout_s),
     };
     format!("{}\n{}", header, truncate(&output, cap))
+}
+
+enum ShellTok {
+    Word(String),
+    Op(char),
+}
+
+fn allowed_redirect_target(target: &str) -> bool {
+    matches!(target, "/dev/null" | "/dev/stdout" | "/dev/stderr")
+}
+
+fn shell_tokens(command: &str) -> Vec<ShellTok> {
+    let mut toks = Vec::new();
+    let mut cur = String::new();
+    let mut active = false;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                active = true;
+                if let Some(n) = chars.next() { cur.push(n); }
+            }
+            '\'' | '"' => {
+                active = true;
+                let q = c;
+                while let Some(n) = chars.next() {
+                    if n == q { break; }
+                    if q == '"' && n == '\\' {
+                        if let Some(e) = chars.next() { cur.push(e); }
+                    } else { cur.push(n); }
+                }
+            }
+            '#' if !active => {
+                while chars.peek().is_some_and(|&n| n != '\n') { chars.next(); }
+            }
+            '<' => {
+                if active { toks.push(ShellTok::Word(std::mem::take(&mut cur))); active = false; }
+                toks.push(ShellTok::Op('<'));
+                let mut count = 1;
+                while chars.peek() == Some(&'<') { chars.next(); toks.push(ShellTok::Op('<')); count += 1; }
+                if count == 2 {
+                    while chars.peek().is_some_and(|c| c.is_whitespace() && *c != '\n') { chars.next(); }
+                    let mut delim = String::new();
+                    while let Some(&n) = chars.peek() {
+                        if n == '\'' || n == '"' { chars.next(); continue; }
+                        if n.is_whitespace() { break; }
+                        delim.push(chars.next().unwrap());
+                    }
+                    if !delim.is_empty() {
+                        loop {
+                            match chars.next() {
+                                None => break,
+                                Some('\n') => {
+                                    let mut line = String::new();
+                                    while let Some(&n) = chars.peek() {
+                                        if n == '\n' { chars.next(); break; }
+                                        line.push(chars.next().unwrap());
+                                    }
+                                    let line = line.trim_end_matches('\r');
+                                    if line == delim || line.trim_start_matches('\t') == delim { break; }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            '>' | '|' | '&' | ';' | '(' | ')' | '\n' => {
+                if active { toks.push(ShellTok::Word(std::mem::take(&mut cur))); active = false; }
+                toks.push(ShellTok::Op(c));
+            }
+            c if c.is_whitespace() => {
+                if active { toks.push(ShellTok::Word(std::mem::take(&mut cur))); active = false; }
+            }
+            _ => { active = true; cur.push(c); }
+        }
+    }
+    if active { toks.push(ShellTok::Word(cur)); }
+    toks
+}
+
+fn redirect_violation(toks: &[ShellTok]) -> Option<&'static str> {
+    for (i, tok) in toks.iter().enumerate() {
+        if !matches!(tok, ShellTok::Op('>')) { continue; }
+        let mut j = i + 1;
+        if matches!(toks.get(j), Some(ShellTok::Op('&'))) {
+            j += 1;
+            if matches!(toks.get(j), Some(ShellTok::Word(fd)) if fd == "-" || fd.chars().all(|c| c.is_ascii_digit())) {
+                continue;
+            }
+        }
+        if matches!(toks.get(j), Some(ShellTok::Op('|'))) { j += 1; }
+        if let Some(ShellTok::Word(target)) = toks.get(j) {
+            if !target.is_empty() && !allowed_redirect_target(target) {
+                return Some("output redirection");
+            }
+        }
+    }
+    None
+}
+
+fn inplace_flag(args: &[String]) -> bool {
+    args.iter().any(|w| {
+        if w == "--in-place" || w == "--inplace" { return true; }
+        match w.strip_prefix('-') {
+            Some(rest) if !rest.is_empty() && !rest.starts_with('-') => {
+                rest.chars().take_while(|c| c.is_ascii_alphabetic()).any(|c| c == 'i')
+            }
+            _ => false,
+        }
+    })
+}
+
+fn command_violation(name: &str, args: &[String]) -> Option<&'static str> {
+    match name {
+        "tee" => Some("tee"),
+        "sed" if inplace_flag(args) => Some("sed -i"),
+        "perl" if inplace_flag(args) => Some("perl -i"),
+        "ruby" if inplace_flag(args) => Some("ruby -i"),
+        "dd" if args.iter().any(|a| a.strip_prefix("of=").is_some_and(|t| !allowed_redirect_target(t))) => Some("dd of="),
+        "truncate" => Some("truncate"),
+        _ => None,
+    }
+}
+
+fn command_violations(toks: &[ShellTok]) -> Option<&'static str> {
+    let mut cmd: Option<String> = None;
+    let mut words: Vec<String> = Vec::new();
+    for tok in toks {
+        match tok {
+            ShellTok::Word(w) => {
+                if cmd.is_none() {
+                    if w.contains('=') || w == "env" || w == "sudo" || w == "command" { continue; }
+                    cmd = Some(Path::new(w).file_name().unwrap_or_default().to_string_lossy().into_owned());
+                } else {
+                    words.push(w.clone());
+                }
+            }
+            ShellTok::Op(_) => {
+                if let Some(name) = cmd.take() {
+                    if let Some(reason) = command_violation(&name, &words) { return Some(reason); }
+                }
+                words.clear();
+            }
+        }
+    }
+    cmd.and_then(|name| command_violation(&name, &words))
+}
+
+pub fn bash_policy_violation(command: &str) -> Option<&'static str> {
+    let toks = shell_tokens(command);
+    redirect_violation(&toks).or_else(|| command_violations(&toks))
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {

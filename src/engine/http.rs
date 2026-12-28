@@ -10,37 +10,37 @@ use std::time::{Duration, Instant};
 pub(crate) fn tool_schemas() -> Value {
     json!([
         {"type": "function", "function": {
-            "name": "bash", "description": "Run a shell command in the current directory.",
+            "name": "bash", "description": "Run a shell command for builds, tests, git, package managers, running scripts or processes, and system operations with no dedicated tool (mkdir/cp/mv/rm/etc). Do NOT use bash to read, search, or edit files; use read, write, edit, grep and glob instead. Shell file edits are blocked by tool policy.",
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"}, "timeout_s": {"type": "number"}
             }, "required": ["command"]}
         }},
         {"type": "function", "function": {
-            "name": "read", "description": "Read a file, optionally starting at line offset (1-based) and taking limit lines.",
+            "name": "read", "description": "Preferred over shell cat/head/tail/sed/less: read a file, optionally starting at line offset (1-based) and taking limit lines.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
             }, "required": ["path"]}
         }},
         {"type": "function", "function": {
-            "name": "write", "description": "Write content to a file, creating parent directories.",
+            "name": "write", "description": "Preferred over shell redirection or tee: write content to a file, creating parent directories.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}, "content": {"type": "string"}
             }, "required": ["path", "content"]}
         }},
         {"type": "function", "function": {
-            "name": "edit", "description": "Replace exact old text with new text in a file; old must occur exactly once.",
+            "name": "edit", "description": "Preferred over sed -i or inline scripts: replace exact old text with new text in a file; old must occur exactly once.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
             }, "required": ["path", "old", "new"]}
         }},
         {"type": "function", "function": {
-            "name": "grep", "description": "Literal substring search across files; returns file:line: text.",
+            "name": "grep", "description": "Preferred over shell grep/rg: literal substring search across files; returns file:line: text.",
             "parameters": {"type": "object", "properties": {
                 "pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}
             }, "required": ["pattern"]}
         }},
         {"type": "function", "function": {
-            "name": "glob", "description": "Find files matching a * ? ** pattern under a directory.",
+            "name": "glob", "description": "Preferred over shell find/ls: find files matching a * ? ** pattern under a directory.",
             "parameters": {"type": "object", "properties": {
                 "pattern": {"type": "string"}, "path": {"type": "string"}
             }, "required": ["pattern"]}
