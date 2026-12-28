@@ -221,9 +221,9 @@ pub fn refresh_in(reg: &mut Registry) -> bool {
         if let Some(rec) = reg.get_mut(&key) {
             if rec.pid.is_some_and(|pid| !pid_matches(pid, &key)) {
                 rec.pid = None;
+                dirty = true;
                 if rec.status == "working" || rec.status == "blocked" {
                     rec.status = "idle".into();
-                    dirty = true;
                 }
             }
         }

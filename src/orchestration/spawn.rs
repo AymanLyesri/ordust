@@ -10,6 +10,7 @@ pub struct PendingLaunch {
     pub key: String,
     pub rec: Record,
     pub body: String,
+    pub pending: String,
 }
 
 fn agent_bin() -> String {
@@ -104,12 +105,13 @@ pub fn take_one_promotion(paths: &OrdoPaths, reg: &mut Registry) -> Result<Optio
             continue;
         }
         let rec = reg.get_mut(&key).ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", key)))?;
-        rec.pending = None;
         rec.status = "working".into();
         rec.stage = "working".into();
         rec.brief = Some(paths.briefs().join(format!("{}.md", rec.family)).to_string_lossy().into_owned());
         registry::touch(rec);
-        return Ok(Some(PendingLaunch { key, rec: rec.clone(), body }));
+        let mut launch_rec = rec.clone();
+        launch_rec.pending = None;
+        return Ok(Some(PendingLaunch { key, rec: launch_rec, body, pending }));
     }
     Ok(None)
 }
@@ -135,6 +137,9 @@ pub fn launch_promotion(paths: &OrdoPaths, promo: PendingLaunch) -> Result<(), O
         if let Some(rec) = reg.get_mut(&promo.key) {
             if rec.status == "working" && rec.pid.is_none() {
                 rec.pid = Some(pid);
+                if rec.pending.as_deref() == Some(promo.pending.as_str()) {
+                    rec.pending = None;
+                }
                 registry::touch(rec);
             }
         }

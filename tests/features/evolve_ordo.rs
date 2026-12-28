@@ -155,8 +155,8 @@ fn retire_matches_exact_family_cmdline_only() {
     let state = dir.join("state");
     let start = ordo(&state, &["start", "worker", "safe-one"], Some(&brief("SAFE")), Some("/bin/true"));
     assert!(start.status.success(), "{}", text(&start));
-    let script = fake_agent(&dir, "#!/bin/bash\nsleep 30\n");
-    let foreign = Command::new(&script).spawn().unwrap();
+    let script = fake_agent(&dir, "#!/bin/bash\nexec sleep 2\n");
+    let mut foreign = Command::new(&script).spawn().unwrap();
     let pid = foreign.id();
     let mut reg = registry(&state);
     reg["worker-safe-one"]["pid"] = serde_json::json!(pid);
@@ -166,6 +166,7 @@ fn retire_matches_exact_family_cmdline_only() {
     assert!(pid_alive(pid), "foreign pid must not be killed");
     let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
     wait_dead(pid as u64);
+    let _ = foreign.wait();
     let _ = fs::remove_dir_all(&dir);
 }
 

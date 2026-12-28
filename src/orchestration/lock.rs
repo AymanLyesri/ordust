@@ -5,13 +5,25 @@ use std::fs::OpenOptions;
 use std::os::unix::fs::PermissionsExt;
 use serde_json::Value;
 
-pub fn with_lock<T>(paths: &OrdoPaths, f: impl FnOnce() -> Result<T, OrdoError>) -> Result<T, OrdoError> {
+fn acquire(paths: &OrdoPaths, name: &str) -> Result<std::fs::File, OrdoError> {
     paths.ensure()?;
-    let path = paths.root.join("ordo.lock");
+    let path = paths.root.join(name);
     let file = OpenOptions::new().create(true).read(true).write(true).open(&path)
         .map_err(|e| OrdoError::new(1, format!("cannot open {}: {}", path.display(), e)))?;
     let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
     file.lock().map_err(|e| OrdoError::new(1, format!("cannot lock {}: {}", path.display(), e)))?;
+    Ok(file)
+}
+
+pub fn with_lock<T>(paths: &OrdoPaths, f: impl FnOnce() -> Result<T, OrdoError>) -> Result<T, OrdoError> {
+    let file = acquire(paths, "ordo.lock")?;
+    let out = f();
+    let _ = file.unlock();
+    out
+}
+
+pub fn with_commit_lock<T>(paths: &OrdoPaths, f: impl FnOnce() -> Result<T, OrdoError>) -> Result<T, OrdoError> {
+    let file = acquire(paths, "land.lock")?;
     let out = f();
     let _ = file.unlock();
     out

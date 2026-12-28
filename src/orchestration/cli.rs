@@ -15,7 +15,7 @@ pub const ORDO_USAGE: &str = concat!(
     "  retire <slug>\n",
     "roles: angel, foreman, planner, researcher, reviewer, scout, worker\n",
     "environment: ORDUST_STATE_DIR (default ~/.local/state/ordust), ORDUST_ORDO_AGENT_BIN (spawn override)\n",
-    "state: <state_dir>/ordo/ (registry.json, ordo.lock, briefs/, out/, logs/, pending/, verify-cache.json)\n",
+    "state: <state_dir>/ordo/ (registry.json, ordo.lock, land.lock, briefs/, out/, logs/, pending/, verify-cache.json)\n",
     "briefs: lands: and seam-owner: headers in first 10 lines; worker briefs require a fenced ## Verifiable check block"
 );
 

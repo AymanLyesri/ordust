@@ -90,7 +90,7 @@ pub fn write_brief(paths: &OrdoPaths, family: &str, body: &str) -> Result<PathBu
 pub fn write_pending(paths: &OrdoPaths, family: &str, body: &str) -> Result<PathBuf, OrdoError> {
     registry::validate_family(family)?;
     validate(body, family.split_once('-').map(|(r, _)| r).unwrap_or(""))?;
-    let path = paths.pending().join(format!("{}.{}.md", family, super::paths::iso()));
+    let path = paths.pending().join(format!("{}.{}.md", family, super::paths::unique_tag()));
     atomic_write(&path, body.as_bytes())?;
     Ok(path)
 }

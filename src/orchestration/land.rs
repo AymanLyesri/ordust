@@ -14,49 +14,51 @@ fn git(dir: &str, args: &[&str]) -> (bool, String) {
 }
 
 pub fn cmd_land(paths: &super::paths::OrdoPaths, slug: &str, commit_msg: Option<String>) -> Result<(), OrdoError> {
-    let (key, worktree, head_before) = lock::with_lock(paths, || {
-        let (reg, dirty) = lock::load_refreshed(paths)?;
-        if dirty {
-            registry::save(paths, &reg)?;
+    lock::with_commit_lock(paths, || {
+        let (key, worktree, head_before) = lock::with_lock(paths, || {
+            let (reg, dirty) = lock::load_refreshed(paths)?;
+            if dirty {
+                registry::save(paths, &reg)?;
+            }
+            let key = registry::find_key(&reg, slug)
+                .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
+            let rec = &reg[&key];
+            if registry::is_busy(rec, &key) {
+                return Err(OrdoError::new(1, format!("refusing: {} is working or blocked; wait or retire it first", key)));
+            }
+            let worktree = if rec.worktree.is_empty() {
+                registry::canonical_dir(&std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
+                    .to_string_lossy())?
+            } else {
+                registry::canonical_dir(&rec.worktree)?
+            };
+            let Some(head) = registry::git_head(&worktree) else {
+                return Err(OrdoError::new(1, format!("refusing: not a git repository: {}", worktree)));
+            };
+            if registry::git_dirty(&worktree) {
+                return Err(OrdoError::new(1, format!("refusing: tree is dirty: {}; land makes no change", worktree)));
+            }
+            Ok((key, worktree, head))
+        })?;
+        let outcome = verify::verify_record(paths, &key, None, true)?;
+        if outcome.timed_out || outcome.exit != Some(0) {
+            return Err(OrdoError::new(1, format!("refusing: {} acceptance failed; final untouched", key)));
         }
-        let key = registry::find_key(&reg, slug)
-            .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
-        let rec = &reg[&key];
-        if registry::is_busy(rec, &key) {
-            return Err(OrdoError::new(1, format!("refusing: {} is working or blocked; wait or retire it first", key)));
-        }
-        let worktree = if rec.worktree.is_empty() {
-            registry::canonical_dir(&std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
-                .to_string_lossy())?
-        } else {
-            registry::canonical_dir(&rec.worktree)?
-        };
-        let Some(head) = registry::git_head(&worktree) else {
-            return Err(OrdoError::new(1, format!("refusing: not a git repository: {}", worktree)));
-        };
-        if registry::git_dirty(&worktree) {
-            return Err(OrdoError::new(1, format!("refusing: tree is dirty: {}; land makes no change", worktree)));
-        }
-        Ok((key, worktree, head))
-    })?;
-    let outcome = verify::verify_record(paths, &key, None, true)?;
-    if outcome.timed_out || outcome.exit != Some(0) {
-        return Err(OrdoError::new(1, format!("refusing: {} acceptance failed; final untouched", key)));
-    }
-    lock::with_lock(paths, || {
-        let (mut reg, dirty) = lock::load_refreshed(paths)?;
-        if dirty {
-            registry::save(paths, &reg)?;
-        }
-        if reg.get(&key).is_some_and(|rec| registry::is_busy(rec, &key)) {
-            return Err(OrdoError::new(1, format!("refusing: {} became busy during acceptance", key)));
-        }
-        if registry::git_head(&worktree).as_deref() != Some(head_before.as_str()) {
-            return Err(OrdoError::new(1, "refusing: HEAD moved during acceptance; final untouched"));
-        }
-        let report_path = paths.out().join(format!("{}.md", key));
         let message = commit_msg.filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| report::commit_from_report(&report_path, &key));
+            .unwrap_or_else(|| report::commit_from_report(&paths.out().join(format!("{}.md", key)), &key));
+        lock::with_lock(paths, || {
+            let (reg, dirty) = lock::load_refreshed(paths)?;
+            if dirty {
+                registry::save(paths, &reg)?;
+            }
+            if reg.get(&key).is_some_and(|rec| registry::is_busy(rec, &key)) {
+                return Err(OrdoError::new(1, format!("refusing: {} became busy during acceptance", key)));
+            }
+            if registry::git_head(&worktree).as_deref() != Some(head_before.as_str()) {
+                return Err(OrdoError::new(1, "refusing: HEAD moved during acceptance; final untouched"));
+            }
+            Ok(())
+        })?;
         let (ok, err) = git(&worktree, &["add", "-A"]);
         if !ok {
             return Err(OrdoError::new(1, format!("git add failed: {}", err.trim())));
@@ -70,13 +72,15 @@ pub fn cmd_land(paths: &super::paths::OrdoPaths, slug: &str, commit_msg: Option<
             };
             return Err(OrdoError::new(1, text));
         }
-        if let Some(rec) = reg.get_mut(&key) {
-            rec.stage = "shipped".into();
-            rec.status = "done".into();
-            rec.pending = None;
-            registry::touch(rec);
-        }
-        registry::save(paths, &reg)?;
+        lock::with_registry(paths, |reg| {
+            if let Some(rec) = reg.get_mut(&key) {
+                rec.stage = "shipped".into();
+                rec.status = "done".into();
+                rec.pending = None;
+                registry::touch(rec);
+            }
+            Ok(())
+        })?;
         let short: String = registry::git_head(&worktree).unwrap_or_default().chars().take(7).collect();
         println!("landed {} in {} ({})", key, short, message);
         Ok(())

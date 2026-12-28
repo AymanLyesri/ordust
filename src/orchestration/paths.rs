@@ -69,14 +69,21 @@ impl OrdoPaths {
     }
 }
 
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn iso() -> String {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis().to_string()
+}
+
+pub fn unique_tag() -> String {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}-{}", std::process::id(), nanos, seq)
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), OrdoError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| OrdoError::new(1, format!("cannot create {}: {}", parent.display(), e)))?;
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp-{}-{}-{}", std::process::id(), iso(), seq));
     let mut file = fs::File::create(&tmp).map_err(|e| OrdoError::new(1, format!("cannot write {}: {}", tmp.display(), e)))?;

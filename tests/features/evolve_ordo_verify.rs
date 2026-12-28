@@ -132,7 +132,9 @@ fn state_dir_before_subcommand_and_working_land_refusal() {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).unwrap();
     init_repo(&repo);
-    let script = fake_agent(&dir, "#!/bin/bash\ncat >/dev/null\nsleep 20\n");
+    let release = dir.join("release");
+    let script = fake_agent(&dir, &format!(
+        "#!/bin/bash\ncat >/dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n", release.display()));
     let start = ordo(&state, &["start", "worker", "busy-one", "--worktree", repo.to_str().unwrap(),
         "--acceptance-cmd", "true"], Some(&brief("BUSY")), Some(script.to_str().unwrap()));
     assert!(start.status.success(), "{}", text(&start));
@@ -143,4 +145,6 @@ fn state_dir_before_subcommand_and_working_land_refusal() {
     let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
     let retired = ordo(&state, &["retire", "busy-one"], None, None);
     assert!(retired.status.success());
+    fs::write(&release, b"go").unwrap();
+    wait_dead(pid);
 }
