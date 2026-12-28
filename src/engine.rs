@@ -69,7 +69,7 @@ fn run_root_inner(
         cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
     });
     let ctx = AgentCtx {
-        id: agent.id.clone(), name: agent.name, workspace: agent.workspace, cwd, depth: 0,
+        id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth: 0,
     };
     run_agent(&runtime, &ctx, brief, sink).map(|text| (text, agent.id))
 }
@@ -156,15 +156,22 @@ pub fn load_session_history(state_dir: &Path, agent_id: &str) -> Vec<Message> {
 }
 
 pub fn run_agent_turn(rt: &Arc<Runtime>, agent: &Agent, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+    run_agent_turn_queued(rt, agent, brief, sink, || None)
+}
+
+pub(crate) fn run_agent_turn_queued(
+    rt: &Arc<Runtime>, agent: &Agent, brief: &str, sink: &mut dyn EventSink,
+    mut next_queued: impl FnMut() -> Option<String>,
+) -> Result<String, String> {
     let depth = {
         let state = rt.state.lock().unwrap();
         agent_depth(&state, agent)
     };
     let ctx = AgentCtx {
-        id: agent.id.clone(), name: agent.name.clone(), workspace: agent.workspace.clone(),
-        cwd: PathBuf::from(&agent.cwd), depth,
+        id: agent.id.clone(), name: agent.name.clone(), profile: agent.profile.clone(),
+        workspace: agent.workspace.clone(), cwd: PathBuf::from(&agent.cwd), depth,
     };
-    run_agent(rt, &ctx, brief, sink)
+    run_agent_queued(rt, &ctx, brief, sink, || next_queued())
 }
 
 fn agent_depth(state: &State, agent: &Agent) -> usize {
@@ -205,12 +212,19 @@ pub(crate) fn descendants(state: &State, root: &str) -> Vec<String> {
 }
 
 pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+    run_agent_queued(rt, ctx, brief, sink, || None)
+}
+
+fn run_agent_queued(
+    rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink,
+    mut next_queued: impl FnMut() -> Option<String>,
+) -> Result<String, String> {
     rt.active.lock().unwrap().insert(ctx.id.clone());
     let _guard = ActiveGuard(rt, &ctx.id);
     set_status(rt, &ctx.id, "working");
     sink.emit(EngineEvent::Status("working".into()));
     sink.emit(EngineEvent::UserPrompt(brief.into()));
-    let result = agent_loop(rt, ctx, brief, sink);
+    let result = agent_loop(rt, ctx, brief, sink, || next_queued());
     if matches!(&result, Err(e) if e == crate::CANCELLED) {
         set_idle(rt, &ctx.id);
         sink.emit(EngineEvent::Status("idle".into()));
@@ -227,7 +241,10 @@ pub(crate) fn run_agent(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &m
     result
 }
 
-fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink) -> Result<String, String> {
+fn agent_loop(
+    rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn EventSink,
+    mut next_queued: impl FnMut() -> Option<String>,
+) -> Result<String, String> {
     let config = &rt.config;
     let cancel = rt.cancel_token(&ctx.id);
     let (ratio, model) = rt.state.lock().unwrap().agents.iter()
@@ -318,6 +335,13 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
                 ..Message::new("assistant", text)
             });
             append_session(rt, &ctx.id, &history);
+            check_cancelled(&cancel)?;
+            if let Some(next) = next_queued() {
+                sink.emit(EngineEvent::UserPrompt(next.clone()));
+                history.push(Message::new("user", Some(next)));
+                append_session(rt, &ctx.id, &history);
+                continue;
+            }
             return Ok(response.text);
         }
         let text = if response.text.is_empty() { None } else { Some(response.text) };
@@ -354,6 +378,12 @@ fn agent_loop(rt: &Arc<Runtime>, ctx: &AgentCtx, brief: &str, sink: &mut dyn Eve
             return Err(e);
         }
         append_session(rt, &ctx.id, &history);
+        check_cancelled(&cancel)?;
+        if let Some(next) = next_queued() {
+            sink.emit(EngineEvent::UserPrompt(next.clone()));
+            history.push(Message::new("user", Some(next)));
+            append_session(rt, &ctx.id, &history);
+        }
     }
     Err(format!("max turns exceeded ({})", config.max_turns))
 }

@@ -48,7 +48,9 @@ pub(crate) fn tool_schemas() -> Value {
         {"type": "function", "function": {
             "name": "spawn_agent", "description": "Spawn a child agent that runs its own loop and returns its final answer.",
             "parameters": {"type": "object", "properties": {
-                "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"}
+                "prompt": {"type": "string"}, "name": {"type": "string"}, "dir": {"type": "string"},
+                "role": {"type": "string", "description": "Ordo profile for the child (alias: profile)"},
+                "profile": {"type": "string", "description": "Ordo profile for the child"}
             }, "required": ["prompt"]}
         }},
         {"type": "function", "function": {

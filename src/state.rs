@@ -163,6 +163,7 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         last_tok_s: 0.0,
         cached_tokens: 0,
         reported_cost: 0.0,
+        profile: crate::profiles::DEFAULT_PROFILE.into(),
     }
 }
 

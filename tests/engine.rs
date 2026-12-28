@@ -60,6 +60,7 @@ impl FakeServer {
         let reqs = requests.clone();
         let handle = thread::spawn(move || {
             for (i, resp) in responses.iter().enumerate() {
+                'accept: loop {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 let mut stream = loop {
                     match listener.accept() {
@@ -75,6 +76,7 @@ impl FakeServer {
                 };
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut path = String::new();
                 let mut content_length = 0usize;
                 loop {
                     let mut line = String::new();
@@ -84,12 +86,21 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = "{\"data\":[]}";
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp).as_bytes());
+                    let _ = stream.flush();
+                    continue 'accept;
+                }
                 if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                     reqs.lock().unwrap().push(v);
                 }
@@ -99,6 +110,8 @@ impl FakeServer {
                 }
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                break;
+                }
             }
         });
         Self { url, requests, received, gate: if gate_first { Some(gate_tx) } else { None }, handle: Some(handle) }
@@ -150,6 +163,7 @@ fn config(url: &str) -> Config {
         max_session_tokens: 250_000,
         system_prompt: String::new(),
         context_cap: DEFAULT_CONTEXT_CAP,
+        context_cap_explicit: true,
         max_turns: DEFAULT_MAX_TURNS,
         max_retries: 3,
         retry_base_ms: 10,
@@ -180,7 +194,7 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         completion_tokens: 0,
         pending_question: None,
         pending_approval: None,
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(),
     }
 }
 
@@ -230,11 +244,23 @@ fn queued_prompt_delivered_at_turn_boundary() {
     let gate = server.gate.as_ref().unwrap();
     gate.send(()).unwrap();
     wait_until(|| !engine.is_active("a1"));
-    drop(rx);
     let reqs = server.requests();
     assert_eq!(reqs.len(), 2, "requests: {:?}", reqs.len());
     assert_eq!(user_contents(&reqs[0]), vec!["first prompt"]);
     assert_eq!(user_contents(&reqs[1]), vec!["first prompt", "second prompt"]);
+    let mut events = Vec::new();
+    while let Ok((_, e)) = rx.try_recv() {
+        events.push(e);
+    }
+    let user_at = events.iter().position(|e| matches!(e, EngineEvent::UserPrompt(p) if p == "second prompt"));
+    let done_at = events.iter().position(|e| matches!(e, EngineEvent::Done(_)));
+    assert!(user_at.is_some(), "queued prompt should emit UserPrompt");
+    assert!(done_at.is_some_and(|d| user_at.unwrap() < d), "queued UserPrompt must precede Done");
+    let dones: Vec<&str> = events.iter().filter_map(|e| match e {
+        EngineEvent::Done(t) => Some(t.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(dones, vec!["SECOND"]);
 }
 
 #[test]

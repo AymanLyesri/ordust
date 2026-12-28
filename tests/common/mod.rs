@@ -135,6 +135,7 @@ impl FakeServer {
                 };
                 stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut path = String::new();
                 let mut content_length = 0usize;
                 loop {
                     let mut line = String::new();
@@ -144,12 +145,20 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let _ = stream.write_all(json_response(r#"{"data":[]}"#).as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
                 let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let is_summary = parsed["stream"] == false;
                 reqs.lock().unwrap().push(parsed);
@@ -248,6 +257,7 @@ pub fn config(url: &str, cap: usize) -> Config {
         max_session_tokens: 250_000,
         system_prompt: String::new(),
         context_cap: cap,
+        context_cap_explicit: true,
         max_turns: 25,
         headers: HashMap::new(),
         max_retries: 3,
@@ -293,6 +303,7 @@ pub fn agent(id: &str, name: &str, root: &Path, state: &Path) -> Agent {
         last_tok_s: 0.0,
         cached_tokens: 0,
         reported_cost: 0.0,
+        profile: "angel".into(),
     }
 }
 

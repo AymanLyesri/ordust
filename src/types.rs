@@ -76,6 +76,7 @@ pub struct Config {
     pub max_session_tokens: u64,
     pub system_prompt: String,
     pub context_cap: usize,
+    pub context_cap_explicit: bool,
     pub max_turns: usize,
     pub max_retries: usize,
     pub retry_base_ms: u64,
@@ -152,6 +153,12 @@ pub struct Agent {
     pub cached_tokens: u64,
     #[serde(default)]
     pub reported_cost: f64,
+    #[serde(default = "default_profile")]
+    pub profile: String,
+}
+
+pub fn default_profile() -> String {
+    crate::profiles::DEFAULT_PROFILE.to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,6 +356,7 @@ impl EventSink for ChannelEventSink {
 pub(crate) struct AgentCtx {
     pub(crate) id: String,
     pub(crate) name: String,
+    pub(crate) profile: String,
     pub(crate) workspace: String,
     pub(crate) cwd: PathBuf,
     pub(crate) depth: usize,

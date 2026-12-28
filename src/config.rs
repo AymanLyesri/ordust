@@ -161,7 +161,9 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     };
     let non_empty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
     let env_val = |key: &str| env.get(key).and_then(|v| if v.trim().is_empty() { None } else { Some(v.clone()) });
-    let context_cap = overrides.context_cap.or(positive(file.context_cap, "context_cap")?).unwrap_or(DEFAULT_CONTEXT_CAP);
+    let explicit_cap = overrides.context_cap.or(positive(file.context_cap, "context_cap")?);
+    let context_cap_explicit = explicit_cap.is_some();
+    let context_cap = explicit_cap.unwrap_or(DEFAULT_CONTEXT_CAP);
     let max_turns = overrides.max_turns.or(positive(file.max_turns, "max_turns")?).unwrap_or(DEFAULT_MAX_TURNS);
     let positive_u64 = |env_key: &str, file_key: &str, file_val: Option<u64>| -> Result<Option<u64>, String> {
         let from_env = match env_val(env_key).as_deref() {
@@ -276,7 +278,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     };
     let fallback_models = parse_fallbacks(file.fallback_models, &home, &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing, fallback_models, max_cost_usd },
+        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, context_cap_explicit, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing, fallback_models, max_cost_usd },
         state_dir,
     })
 }

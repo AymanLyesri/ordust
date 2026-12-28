@@ -28,7 +28,7 @@ impl super::GuiView {
                 let status = match self.engine.submit(&agent_id, &prompt) {
                     Ok(true) => format!("submitted to {}", self.model.state.agents.iter()
                         .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
-                    Ok(false) => "prompt queued until current turn ends".into(),
+                    Ok(false) => "prompt queued: redirects after current model step".into(),
                     Err(e) => e,
                 };
                 self.model.status_line = status;
@@ -178,6 +178,19 @@ impl super::GuiView {
                 };
                 self.model.status_line = status;
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                self.model.refresh_context_cap(&self.engine.rt.config);
+            }
+            Action::SetProfile { agent_id, profile } => {
+                match self.engine.set_profile(&agent_id, &profile) {
+                    Ok(()) => {
+                        self.model.status_line = format!("profile: {}", profile);
+                        self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
+                    }
+                    Err(e) => {
+                        self.model.apply_event(&agent_id, &EngineEvent::Notice(e.clone()));
+                        self.model.status_line = e;
+                    }
+                }
             }
             Action::Compact { agent_id } => {
                 let status = match self.engine.compact(&agent_id) {

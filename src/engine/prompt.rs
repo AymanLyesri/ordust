@@ -1,19 +1,18 @@
+use crate::profiles;
 use crate::types::{AgentCtx, Runtime};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 pub(crate) const MAX_SECTION_CHARS: usize = 16 * 1024;
-const ROLES: &[&str] = &["angel", "foreman", "planner", "worker", "reviewer", "scout"];
 
-pub(crate) fn role_from_name(name: &str) -> Option<&'static str> {
-    let prefix = name.split('-').next()?;
-    ROLES.iter().copied().find(|r| *r == prefix)
+fn cap_str(raw: &str) -> Option<String> {
+    let text: String = raw.chars().take(MAX_SECTION_CHARS).collect();
+    (!text.trim().is_empty()).then_some(text.trim_end().to_string())
 }
 
 fn read_capped(path: &Path) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
-    let text: String = raw.chars().take(MAX_SECTION_CHARS).collect();
-    (!text.trim().is_empty()).then_some(text.trim_end().to_string())
+    cap_str(&fs::read_to_string(path).ok()?)
 }
 
 pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
@@ -22,13 +21,24 @@ pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
     if !base.is_empty() {
         sections.push(base.to_string());
     }
-    if let Some(role) = role_from_name(&ctx.name) {
-        let file = format!("{}.md", role);
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        let local = ctx.cwd.join(".ordust/agents").join(&file);
-        let global = Path::new(&home).join(".config/ordust/agents").join(&file);
-        if let Some(text) = read_capped(&local).or_else(|| read_capped(&global)) {
-            sections.push(format!("## Role profile: {}\n{}", role, text));
+    if let Some(text) = profiles::ordo_core("SKILL.md").and_then(|s| cap_str(&s)) {
+        sections.push(format!("## Ordo skill\n{}", text));
+    }
+    if let Some(text) = profiles::ordo_core("AGENTS.md").and_then(|s| cap_str(&s)) {
+        sections.push(format!("## Ordo agents\n{}", text));
+    }
+    let profile = if ctx.profile.trim().is_empty() { profiles::DEFAULT_PROFILE } else { ctx.profile.as_str() };
+    if let Some(text) = profiles::resolve_profile(profile, &ctx.cwd).and_then(|s| cap_str(&s)) {
+        let info = profiles::profile_info_from(&text);
+        sections.push(format!("## Role profile: {}\n{}", profile, text));
+        let mut seen = HashSet::new();
+        for skill in info.skills {
+            if !seen.insert(skill.clone()) {
+                continue;
+            }
+            if let Some(body) = profiles::resolve_skill(&skill).and_then(|s| cap_str(&s)) {
+                sections.push(format!("## Skill: {}\n{}", skill, body));
+            }
         }
     }
     let ws_prompt = rt.state.lock().unwrap().workspaces.iter()

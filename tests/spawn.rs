@@ -58,6 +58,7 @@ impl FakeServer {
         let reqs = requests.clone();
         let handle = thread::spawn(move || {
             for resp in responses {
+                'accept: loop {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 let mut stream = loop {
                     match listener.accept() {
@@ -73,6 +74,7 @@ impl FakeServer {
                 };
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut path = String::new();
                 let mut content_length = 0usize;
                 loop {
                     let mut line = String::new();
@@ -82,17 +84,28 @@ impl FakeServer {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
                     }
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = "{\"data\":[]}";
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp).as_bytes());
+                    let _ = stream.flush();
+                    continue 'accept;
+                }
                 if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                     reqs.lock().unwrap().push(v);
                 }
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                break;
+                }
             }
         });
         Self { url, requests, handle: Some(handle) }

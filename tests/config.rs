@@ -58,6 +58,7 @@ fn config_resolution_precedence_flags_env_file_defaults() {
     assert_eq!(r.config.model, "file-model");
     assert_eq!(r.config.system_prompt, "FROM FILE PROMPT");
     assert_eq!(r.config.context_cap, 111);
+    assert!(r.config.context_cap_explicit);
     assert_eq!(r.config.max_turns, 4);
     assert_eq!(r.state_dir, file_state);
 
@@ -92,6 +93,7 @@ fn config_resolution_precedence_flags_env_file_defaults() {
     assert_eq!(r.config.model, "flag-model");
     assert_eq!(r.config.system_prompt, "FROM FLAG PROMPT");
     assert_eq!(r.config.context_cap, 222);
+    assert!(r.config.context_cap_explicit);
     assert_eq!(r.config.max_turns, 9);
     assert_eq!(r.state_dir, flag_state);
     assert_eq!(r.config.api_key, "env-key");
@@ -111,7 +113,13 @@ fn config_resolution_precedence_flags_env_file_defaults() {
     assert_eq!(r.config.max_turns, 7);
     assert_eq!(r.config.system_prompt, "");
     assert_eq!(r.state_dir, sb.0.join(".local/state/ordust"));
-    assert_eq!(DEFAULT_CONTEXT_CAP, 60_000);
+    assert_eq!(DEFAULT_CONTEXT_CAP, 1_000_000);
+    assert_eq!(r.config.context_cap, 333);
+    let mut default_env = with_key.clone();
+    default_env.insert("ORDUST_MODEL".into(), "m".into());
+    let default_cap = resolve(CliOverrides::default(), &default_env).unwrap();
+    assert!(!default_cap.config.context_cap_explicit);
+    assert_eq!(default_cap.config.context_cap, 1_000_000);
     assert_eq!(DEFAULT_MAX_TURNS, 25);
     assert!(USAGE.contains("ORDUST_CONFIG") && USAGE.contains("OPENAI_API_KEY"));
 }
@@ -171,6 +179,7 @@ fn gui_flags_parse_and_reach_config() {
     assert_eq!(r.config.model, "my-model");
     assert_eq!(r.config.system_prompt, "SYSTEM PROMPT");
     assert_eq!(r.config.context_cap, 1234);
+    assert!(r.config.context_cap_explicit);
     assert_eq!(r.config.max_turns, 8);
     assert_eq!(r.state_dir, sb.0.join("st"));
 

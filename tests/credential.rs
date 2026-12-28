@@ -120,6 +120,12 @@ impl Server {
                 }
                 let mut body = vec![0u8; content_length];
                 let _ = reader.read_exact(&mut body);
+                if path.starts_with("/models") {
+                    let resp = raw_response(200, "application/json", r#"{"data":[]}"#);
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
                 let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let is_token = path.ends_with("/auth/device/token");
                 let reply = if is_token {
@@ -193,7 +199,7 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),
             session_file: state_dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(),
         }],
     };
     let rt = Arc::new(ordust::Runtime {

@@ -1,5 +1,5 @@
 use super::compact::compact_history;
-use super::{append_session, descendants, load_session_history, record_usage, run_agent_turn, save_state};
+use super::{append_session, descendants, load_session_history, record_usage, run_agent_turn_queued, save_state};
 use crate::types::{check_cancelled, ChannelEventSink, Config, EngineEvent, Runtime, State, Wait, WaitReply};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,7 +69,14 @@ impl Engine {
                 loop {
                     rt.active.lock().unwrap().insert(agent.id.clone());
                     let mut sink = ChannelEventSink { agent_id: agent.id.clone(), tx: tx.clone() };
-                    let _ = run_agent_turn(&rt, &agent, &next_prompt, &mut sink);
+                    let drain_queue = || {
+                        let mut q = queue.lock().unwrap();
+                        if q.removed.contains(&agent.id) {
+                            return None;
+                        }
+                        q.pending.get_mut(&agent.id).and_then(|d| d.pop_front())
+                    };
+                    let _ = run_agent_turn_queued(&rt, &agent, &next_prompt, &mut sink, drain_queue);
                     let next = {
                         let mut q = queue.lock().unwrap();
                         let next = q.pending.get_mut(&agent.id).and_then(|d| d.pop_front());
@@ -167,6 +174,22 @@ impl Engine {
         Ok(effective)
     }
 
+    pub fn set_profile(&self, agent_id: &str, profile: &str) -> Result<(), String> {
+        let name = profile.trim().to_ascii_lowercase();
+        if !crate::profiles::is_known_profile(&name) {
+            return Err(format!("error: unknown profile {}", profile.trim()));
+        }
+        {
+            let mut state = self.rt.state.lock().unwrap();
+            let agent = state.agents.iter_mut().find(|a| a.id == agent_id)
+                .ok_or_else(|| format!("unknown agent {}", agent_id))?;
+            agent.profile = name.clone();
+            save_state(&self.rt.state_dir, &state)?;
+        }
+        let _ = self.tx.send((agent_id.to_string(), EngineEvent::Notice(format!("profile: {}", name))));
+        Ok(())
+    }
+
     pub fn spawn_child(&self, parent_id: &str, name: &str, prompt: Option<&str>) -> Result<crate::Agent, String> {
         let name = name.trim();
         if name.is_empty() {
@@ -190,7 +213,9 @@ impl Engine {
             if depth >= crate::MAX_DEPTH {
                 return Err(format!("error: max depth ({}) exceeded", crate::MAX_DEPTH));
             }
+            let profile = crate::profiles::resolve_child_profile(&parent.profile, Path::new(&parent.cwd), None, name)?;
             let mut child = crate::state::new_agent(&mut state, Some(parent.id.clone()), name, &parent.workspace, Path::new(&parent.cwd), &self.rt.state_dir);
+            child.profile = profile;
             if prompt.is_none() {
                 child.status = "idle".into();
             }

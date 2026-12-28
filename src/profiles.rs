@@ -1,0 +1,162 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_PROFILE: &str = "angel";
+pub const KNOWN_PROFILES: &[&str] = &["angel", "foreman", "planner", "researcher", "reviewer", "scout", "worker"];
+
+const ORDO_CORE: &[(&str, &str)] = &[
+    ("SKILL.md", include_str!("../assets/ordo/SKILL.md")),
+    ("AGENTS.md", include_str!("../assets/ordo/AGENTS.md")),
+];
+
+const PROFILE_BUNDLES: &[(&str, &str)] = &[
+    ("angel", include_str!("../assets/ordo/agents/angel.md")),
+    ("foreman", include_str!("../assets/ordo/agents/foreman.md")),
+    ("planner", include_str!("../assets/ordo/agents/planner.md")),
+    ("researcher", include_str!("../assets/ordo/agents/researcher.md")),
+    ("reviewer", include_str!("../assets/ordo/agents/reviewer.md")),
+    ("scout", include_str!("../assets/ordo/agents/scout.md")),
+    ("worker", include_str!("../assets/ordo/agents/worker.md")),
+];
+
+const SKILL_BUNDLES: &[(&str, &str)] = &[
+    ("ponytail", include_str!("../assets/ordo/skills/ponytail/SKILL.md")),
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct ProfileInfo {
+    pub description: String,
+    pub subagents: Vec<String>,
+    pub skills: Vec<String>,
+}
+
+pub fn home_dir() -> PathBuf {
+    std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."))
+}
+
+pub fn is_known_profile(profile: &str) -> bool {
+    let lower = profile.trim().to_ascii_lowercase();
+    KNOWN_PROFILES.contains(&lower.as_str())
+}
+
+pub fn infer_role(name: &str) -> Option<&'static str> {
+    let prefix = name.split('-').next()?.to_ascii_lowercase();
+    KNOWN_PROFILES.iter().copied().find(|p| *p == prefix)
+}
+
+fn read_override(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    (!raw.trim().is_empty()).then_some(raw)
+}
+
+pub fn ordo_core(name: &str) -> Option<String> {
+    if let Some(text) = read_override(&home_dir().join(".agents/skills/ordo-orchestration").join(name)) {
+        return Some(text);
+    }
+    ORDO_CORE.iter().find(|(n, _)| *n == name).map(|(_, text)| (*text).to_string())
+}
+
+pub fn resolve_profile(profile: &str, cwd: &Path) -> Option<String> {
+    let lower = profile.trim().to_ascii_lowercase();
+    let file = format!("{}.md", lower);
+    let home = home_dir();
+    if let Some(text) = read_override(&cwd.join(".ordust/agents").join(&file)) {
+        return Some(text);
+    }
+    if let Some(text) = read_override(&home.join(".config/ordust/agents").join(&file)) {
+        return Some(text);
+    }
+    if let Some(text) = read_override(&home.join(".agents/skills/ordo-orchestration/agents").join(&file)) {
+        return Some(text);
+    }
+    PROFILE_BUNDLES.iter().find(|(n, _)| *n == lower).map(|(_, text)| (*text).to_string())
+}
+
+pub fn resolve_skill(skill: &str) -> Option<String> {
+    let lower = skill.trim().to_ascii_lowercase();
+    if let Some(text) = read_override(&home_dir().join(".agents/skills").join(&lower).join("SKILL.md")) {
+        return Some(text);
+    }
+    SKILL_BUNDLES.iter().find(|(n, _)| *n == lower).map(|(_, text)| (*text).to_string())
+}
+
+pub fn parse_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().trim_matches('"').trim_matches('\'').trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "none")
+        .collect()
+}
+
+pub fn frontmatter_field(text: &str, key: &str) -> Option<String> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            break;
+        }
+        if let Some(value) = trimmed.strip_prefix(key) {
+            if value.starts_with(':') {
+                return Some(value.trim_start_matches(':').trim().trim_matches('"').trim_matches('\'').trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn profile_info(profile: &str, cwd: &Path) -> ProfileInfo {
+    let text = resolve_profile(profile, cwd).unwrap_or_default();
+    profile_info_from(&text)
+}
+
+pub fn profile_info_from(text: &str) -> ProfileInfo {
+    ProfileInfo {
+        description: frontmatter_field(text, "description").unwrap_or_default(),
+        subagents: frontmatter_field(text, "subagents").map(|v| parse_list(&v)).unwrap_or_default(),
+        skills: frontmatter_field(text, "skills").map(|v| parse_list(&v)).unwrap_or_default(),
+    }
+}
+
+pub fn profile_summary(profile: &str, cwd: &Path) -> String {
+    let info = profile_info(profile, cwd);
+    let description: String = info.description.chars().take(120).collect();
+    let skills = if info.skills.is_empty() { "none".into() } else { info.skills.join(", ") };
+    format!("profile: {} — {} | skills: {} | available: {}", profile,
+        if description.is_empty() { "Ordo profile" } else { &description },
+        skills, KNOWN_PROFILES.join(", "))
+}
+
+pub fn empty_state_skills(profile: &str, cwd: &Path) -> Vec<String> {
+    profile_info(profile, cwd).skills
+}
+
+pub fn resolve_child_profile(
+    parent_profile: &str,
+    cwd: &Path,
+    explicit: Option<&str>,
+    name: &str,
+) -> Result<String, String> {
+    let parent = parent_profile.trim().to_ascii_lowercase();
+    let target = match explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let lower = raw.to_ascii_lowercase();
+            if !is_known_profile(&lower) {
+                return Err(format!("error: unknown profile {}", raw));
+            }
+            Some(lower)
+        }
+        None => infer_role(name).map(str::to_string),
+    };
+    let Some(target) = target else {
+        return Ok(if parent.is_empty() { DEFAULT_PROFILE.into() } else { parent });
+    };
+    if !parent.is_empty() && parent != DEFAULT_PROFILE {
+        let allowed = profile_info(&parent, cwd).subagents;
+        if !allowed.is_empty() && !allowed.iter().any(|p| p == &target) {
+            return Err(format!("error: profile {} cannot spawn {}", parent, target));
+        }
+    }
+    Ok(target)
+}

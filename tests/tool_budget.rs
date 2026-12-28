@@ -35,7 +35,7 @@ fn run_extra(url: &str, extra: &[&str]) -> (bool, String, String) {
 }
 
 #[test]
-fn no_skill_preloading_in_system_prompt_or_help() {
+fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
     let sb = sandbox("no-skills");
     let cwd = sb.root.join("proj");
     let home = sb.root.join("home");
@@ -43,17 +43,26 @@ fn no_skill_preloading_in_system_prompt_or_help() {
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(skills.join("ordo-orchestration/agents")).unwrap();
-    fs::write(skills.join("ordo-orchestration/SKILL.md"), "ORDO_SKILL_SHOULD_NOT_BE_PRELOADED").unwrap();
-    fs::write(skills.join("ordo-orchestration/agents/worker.md"), "ORDO_ROLE_SHOULD_NOT_BE_PRELOADED").unwrap();
+    fs::create_dir_all(skills.join("ponytail")).unwrap();
+    fs::write(skills.join("ordo-orchestration/SKILL.md"), "ORDO_SKILL_PRELOADED").unwrap();
+    fs::create_dir_all(home.join(".agents/skills")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ponytail")).unwrap();
+    fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "ORDO_SKILL_OVERRIDE").unwrap();
+    fs::write(home.join(".agents/skills/ordo-orchestration/agents/angel.md"),
+        "---\ndescription: Angel override\nskills: ponytail\n---\nORDO_ROLE_OVERRIDE").unwrap();
+    fs::write(home.join(".agents/skills/ponytail/SKILL.md"), "PONYTAIL_SKILL_OVERRIDE").unwrap();
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let (ok, _, stderr) = run_with_env(&server.url, "worker-task", &cwd, &home, &sb.state, &[]);
     assert!(ok, "stderr: {}", stderr);
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(sys.contains("## Ordo skill\nORDO_SKILL_OVERRIDE"), "{}", sys);
+    assert!(sys.contains("## Role profile: angel\n") && sys.contains("ORDO_ROLE_OVERRIDE"), "{}", sys);
+    assert!(sys.contains("## Skill: ponytail\nPONYTAIL_SKILL_OVERRIDE"), "{}", sys);
+    assert!(!sys.contains("ORDO_SKILL_PRELOADED"), "{}", sys);
     assert!(!sys.contains("Available skills"), "{}", sys);
     assert!(!sys.contains("Loaded skill"), "{}", sys);
     assert!(!sys.contains("Do NOT search the filesystem"), "{}", sys);
-    assert!(!sys.contains("ORDO_SKILL_SHOULD_NOT_BE_PRELOADED"), "{}", sys);
-    assert!(!sys.contains("ORDO_ROLE_SHOULD_NOT_BE_PRELOADED"), "{}", sys);
     drop(server);
     let help = std::process::Command::new(env!("CARGO_BIN_EXE_ordust")).arg("--help").output().unwrap();
     let text = String::from_utf8_lossy(&help.stdout);

@@ -100,6 +100,24 @@ impl GuiState {
                     name => Action::SetModel { agent_id, model: Some(name.to_string()) },
                 },
             },
+            "/profile" => match agent_id {
+                None => {
+                    self.status_line = "no agent selected".into();
+                    Action::Redraw
+                }
+                Some(agent_id) => match arg {
+                    "" => {
+                        let agent = self.selected_agent().cloned();
+                        let profile = agent.as_ref().map(|a| a.profile.as_str())
+                            .filter(|p| !p.is_empty()).unwrap_or(crate::profiles::DEFAULT_PROFILE);
+                        let cwd = agent.as_ref().map(|a| std::path::Path::new(&a.cwd))
+                            .unwrap_or_else(|| std::path::Path::new("."));
+                        self.status_line = crate::profiles::profile_summary(profile, cwd);
+                        Action::Redraw
+                    }
+                    name => Action::SetProfile { agent_id, profile: name.to_string() },
+                },
+            },
             "/export" => match agent_id {
                 Some(agent_id) => Action::Export { agent_id },
                 None => {
@@ -134,7 +152,7 @@ impl GuiState {
             "/theme" => Action::SetTheme { raw: arg.to_string() },
             "/font" => Action::SetFont { raw: arg.to_string() },
             "/help" => {
-                self.status_line = "commands: /new /clear /compact /model <name> /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /help".into();
+                self.status_line = "commands: /new /clear /compact /model <name> /profile [name] /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /help".into();
                 Action::Redraw
             }
             other => {
