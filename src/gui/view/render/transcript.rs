@@ -6,20 +6,16 @@ use crate::gui::model::{
     SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH, USER_BUBBLE_MAX_WIDTH,
 };
 use crate::gui::theme::{color, diff_color, palette, Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
-use gpui::{div, prelude::*, px, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Window};
+use gpui::{div, prelude::*, px, Context, InteractiveElement, MouseButton, MouseDownEvent, Window};
+use gpui_base::SelectableText;
 use gpui_component::{
     scroll::{ScrollableElement, Scrollbar},
     text::TextView,
     ActiveTheme, StyledExt as _,
 };
 
-fn markdown_id(text: &str) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in text.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("ordust-md-{:016x}", hash)
+fn markdown_id(index: usize) -> String {
+    format!("ordust-md-{}", index)
 }
 
 impl GuiView {
@@ -97,7 +93,6 @@ impl GuiView {
         if lines.is_empty() {
             body = body.child(self.empty_state_panel(&c, &mono));
         }
-        let selection = self.model.selection_range();
         let matches = if self.model.search_open { self.model.search_matches() } else { Vec::new() };
         let current_match = self.model.current_match();
         let (hidden, diff_toggles) = diff_collapse_plan(&lines, &self.model.expanded_lines);
@@ -119,61 +114,50 @@ impl GuiView {
             };
             let expanded = self.model.is_tool_expanded(index);
             let (display, _) = if is_tool { tool_preview(&line.text, expanded) } else { (line.text.clone(), false) };
-            let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm().flex().flex_col().gap_1();
+            let mut item = div().w_full().min_w(px(0.0)).overflow_hidden().text_sm().flex().flex_col().gap_1().cursor_text();
             if is_user {
-                item = item.items_end().on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
-                    cx.stop_propagation();
-                    this.click_transcript_line(index, cx);
-                })).on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
-                    if ev.dragging() {
-                        this.drag_over_line(index, cx);
-                    }
-                }));
+                item = item.items_end();
                 item = item.child(
-                    div().w_full().flex().justify_end()
+                    div().w_full().flex().justify_end().cursor_text()
                         .child(
                             div().max_w(px(USER_BUBBLE_MAX_WIDTH)).min_w(px(0.0))
                                 .rounded(px(RADIUS_MD)).border_1().border_color(c.border).bg(c.user_bg)
                                 .px(px(SPACE_MD)).py(px(SPACE_XS))
-                                .font_family(mono.clone()).text_color(text_color).whitespace_normal()
-                                .child(soft_break_long_tokens(&display, SOFT_BREAK_CAP)),
+                                .font_family(mono.clone()).text_color(text_color).whitespace_normal().cursor_text()
+                                .child(SelectableText::new(("transcript-text", index), soft_break_long_tokens(&display, SOFT_BREAK_CAP))
+                                    .document_order(index as u64)),
                         ),
                 );
             } else if is_markdown_line(line.kind) {
                 item = item.child(
-                    TextView::markdown(markdown_id(&line.text), line.text.clone())
-                        .selectable(false)
+                    TextView::markdown(markdown_id(index), line.text.clone())
+                        .selectable(true)
                         .w_full()
                         .min_w(px(0.0)),
                 );
             } else {
                 item = item.child(
                     div().font_family(mono.clone()).text_color(text_color)
-                        .whitespace_normal()
-                        .child(soft_break_long_tokens(&format!("{}{}", message_prefix(line.kind), display), SOFT_BREAK_CAP)),
+                        .whitespace_normal().cursor_text()
+                        .child(SelectableText::new(("transcript-text", index),
+                            soft_break_long_tokens(&format!("{}{}", message_prefix(line.kind), display), SOFT_BREAK_CAP))
+                            .document_order(index as u64)),
                 );
             }
-            if !is_user {
-                item = item
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
-                        cx.stop_propagation();
-                        this.click_transcript_line(index, cx);
-                    }))
-                    .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
-                        if ev.dragging() {
-                            this.drag_over_line(index, cx);
-                        }
-                    }));
+            if self.model.line_needs_toggle(index) {
+                item.interactivity().on_click(cx.listener(move |this, _ev, window, cx| {
+                    if gpui_base::TextSelection::selected_text(window, cx).is_empty() {
+                        this.model.toggle_line_expand(index);
+                        cx.notify();
+                    }
+                }));
             }
             item = item.on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                 cx.stop_propagation();
                 this.open_message_context_menu(index, ev.position.x.as_f32(), ev.position.y.as_f32(), cx);
             }));
-            let selected = selection.is_some_and(|(a, b)| index >= a && index <= b);
             let matched = matches.contains(&index);
-            if selected {
-                item = item.px(px(SPACE_MD)).py(px(SPACE_XS)).rounded(px(RADIUS_MD)).bg(c.selection_bg);
-            } else if current_match == Some(index) {
+            if current_match == Some(index) {
                 item = item.px(px(SPACE_MD)).py(px(SPACE_XS)).rounded(px(RADIUS_MD)).bg(c.match_current_bg);
             } else if matched {
                 item = item.px(px(SPACE_MD)).py(px(SPACE_XS)).rounded(px(RADIUS_MD)).bg(c.match_bg);
@@ -204,9 +188,6 @@ impl GuiView {
             .w_full()
             .relative()
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, cx.listener(GuiView::on_transcript_mouse_down))
-            .on_mouse_move(cx.listener(GuiView::on_transcript_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(GuiView::on_transcript_mouse_up))
             .child(
                 div()
                     .size_full()

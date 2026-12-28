@@ -69,10 +69,6 @@ impl GuiView {
         ) {
             return;
         }
-        if self.transcript_click {
-            self.transcript_click = false;
-            return;
-        }
         if self.separator_click {
             self.separator_click = false;
             return;

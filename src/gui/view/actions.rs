@@ -203,13 +203,19 @@ impl super::GuiView {
                 self.model.reload_tokens(&agent_id);
             }
             Action::Copy => {
-                let text = self.model.copied_text();
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.model.status_line = if self.model.selection.is_some() {
-                    "copied selected lines".into()
+                let selected = super::clean_selected_text(&gpui_base::TextSelection::selected_text(window, cx));
+                if !selected.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                    self.model.status_line = "copied".into();
                 } else {
-                    "copied last assistant message".into()
-                };
+                    let text = self.model.copied_text();
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.model.status_line = if self.model.selection.is_some() {
+                        "copied selected lines".into()
+                    } else {
+                        "copied last assistant message".into()
+                    };
+                }
             }
             Action::NewSession { agent_id } => {
                 let result = self.engine.new_session(&agent_id);

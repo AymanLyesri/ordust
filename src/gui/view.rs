@@ -6,6 +6,7 @@ mod inspect;
 mod reload;
 mod render;
 mod transcript_interaction;
+pub use transcript_interaction::clean_selected_text;
 
 use super::model::{
     notification_target, page_scroll_delta, send_notification, shorten, sidebar_keys, Action, Focus,
@@ -45,10 +46,6 @@ pub struct GuiView {
     sidebar_scroll: ScrollHandle,
     sidebar_scroll_restored: bool,
     geometry: LayoutGeometry,
-    dragging: bool,
-    transcript_click: bool,
-    pending_click_line: Option<usize>,
-    pending_toggle_line: Option<usize>,
     separator_click: bool,
     resizing_sidebar: Option<f32>,
     picker_tx: mpsc::Sender<PathBuf>,
@@ -140,10 +137,6 @@ impl GuiView {
                 input_top: 0.0,
                 footer_top: 0.0,
             },
-            dragging: false,
-            transcript_click: false,
-            pending_click_line: None,
-            pending_toggle_line: None,
             separator_click: false,
             resizing_sidebar: None,
             picker_tx,
