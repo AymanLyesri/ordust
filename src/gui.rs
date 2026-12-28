@@ -6,7 +6,7 @@ mod view;
 
 pub use model::GuiState;
 pub use theme::{Theme, ThemeMode};
-pub use view::{clean_selected_text, GuiView};
+pub use view::{clean_selected_text, external_session_changes, GuiView};
 
 use crate::gui::model::window_title;
 use crate::{control, reconcile_stale_status, Config, Engine};

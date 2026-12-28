@@ -1,5 +1,6 @@
 use ordust::config::{parse_args, resolve, USAGE};
-use ordust::{format_tree, gui_main, load_state, run_root, run_root_json, StderrWriter};
+use ordust::engine::{run_root_json_with, run_root_with_parent};
+use ordust::{format_tree, gui_main, load_state, StderrWriter};
 use std::env;
 use std::io::{self, Read, Write};
 
@@ -89,22 +90,14 @@ fn try_run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let (overrides, name) = parse_args(args, true)?;
     let json = overrides.json;
     let profile = overrides.profile.clone();
-    let mut resolved = resolve(overrides, &env::vars().collect())?;
-    if let Some(profile) = profile {
-        if profile != "angel" {
-            if let Some(text) = ordust::profiles::resolve_profile(&profile, &std::env::current_dir().unwrap_or_default()) {
-                if !resolved.config.system_prompt.is_empty() {
-                    resolved.config.system_prompt.push_str("\n\n");
-                }
-                resolved.config.system_prompt.push_str(&format!("## Role profile: {}\n{}", profile, text));
-            }
-        }
-    }
+    let resolved = resolve(overrides, &env::vars().collect())?;
+    let parent_id = env::var("ORDUST_PARENT_ID").ok().filter(|s| !s.trim().is_empty());
     let mut brief = String::new();
     io::stdin().read_to_string(&mut brief).map_err(|e| format!("cannot read brief from stdin: {}", e))?;
     let agent_name = name.as_deref().unwrap_or("root");
     if json {
-        let value = run_root_json(&resolved.config, &brief, agent_name, &resolved.state_dir);
+        let value = run_root_json_with(&resolved.config, &brief, agent_name, &resolved.state_dir,
+            parent_id.as_deref(), profile.as_deref());
         match value.get("ok").and_then(|v| v.as_bool()) {
             Some(true) => {
                 println!("{}", serde_json::to_string(&value).map_err(|e| format!("serialize json: {}", e))?);
@@ -119,7 +112,8 @@ fn try_run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let mut err = StderrWriter;
-    run_root(&resolved.config, &brief, agent_name, &resolved.state_dir, &mut out, &mut err)?;
+    run_root_with_parent(&resolved.config, &brief, agent_name, &resolved.state_dir,
+        parent_id.as_deref(), profile.as_deref(), &mut out, &mut err)?;
     let _ = out.flush();
     Ok(())
 }

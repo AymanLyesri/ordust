@@ -7,6 +7,7 @@ mod reload;
 mod render;
 mod state;
 mod transcript_interaction;
+pub use state::external_session_changes;
 use state::state_file_stamp;
 pub use transcript_interaction::clean_selected_text;
 
@@ -22,6 +23,7 @@ use gpui::{
     KeyDownEvent, ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
+use std::collections::HashMap;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -56,6 +58,7 @@ pub struct GuiView {
     notifier: NotificationTracker,
     notified_state: State,
     state_stamp: Option<(std::time::SystemTime, u64)>,
+    session_stamps: HashMap<String, Option<(std::time::SystemTime, u64)>>,
     pending_focus: Option<String>,
     _input_subscription: Subscription,
 }
@@ -148,6 +151,7 @@ impl GuiView {
             notifier: NotificationTracker::new(config.notifications),
             notified_state: state,
             state_stamp: state_file_stamp(state_dir),
+            session_stamps: HashMap::new(),
             pending_focus: None,
             _input_subscription: input_subscription,
         };

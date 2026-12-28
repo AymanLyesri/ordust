@@ -47,6 +47,25 @@ pub fn ordo(state: &Path, args: &[&str], stdin: Option<&str>, agent_bin: Option<
     child.wait_with_output().unwrap()
 }
 
+pub fn ordo_as(state: &Path, args: &[&str], stdin: Option<&str>, agent_bin: Option<&str>, agent_id: Option<&str>) -> Output {
+    let mut cmd = Command::new(bin());
+    cmd.arg("ordo").args(args).arg("--state-dir").arg(state)
+        .env("ORDUST_STATE_DIR", state);
+    if let Some(b) = agent_bin {
+        cmd.env("ORDUST_ORDO_AGENT_BIN", b);
+    }
+    if let Some(id) = agent_id {
+        cmd.env("ORDUST_AGENT_ID", id);
+    }
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    if let Some(body) = stdin {
+        child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
 pub fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
@@ -207,6 +226,71 @@ fn start_spawn_args_stdin_log_and_retire() {
     assert_eq!(registry(&state)["worker-slice-one"]["stage"], "retired");
     fs::write(&release, b"go").unwrap();
     let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
+}
+
+#[test]
+fn start_captures_caller_parent_and_passes_ordust_parent_id() {
+    let dir = scratch("parent-start");
+    let state = dir.join("state");
+    let env_file = dir.join("env.txt");
+    let release = dir.join("release");
+    let script = fake_agent(&dir, &format!(
+        "#!/bin/bash\nprintf 'PARENT=%s\\nSTATE=%s\\n' \"$ORDUST_PARENT_ID\" \"$ORDUST_STATE_DIR\" > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.1; done\n",
+        env_file.display(), release.display()));
+    let started = ordo_as(&state, &["start", "worker", "child-one"], Some(&brief("CHILD")),
+        Some(script.to_str().unwrap()), Some("a1-caller"));
+    assert!(started.status.success(), "{}", text(&started));
+    assert_eq!(registry(&state)["worker-child-one"]["parent_id"], "a1-caller");
+    let pid = registry(&state)["worker-child-one"]["pid"].as_u64().unwrap();
+    for _ in 0..50 {
+        if env_file.exists() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let env = fs::read_to_string(&env_file).unwrap_or_default();
+    assert!(env.contains(&format!("PARENT=a1-caller")), "{}", env);
+    assert!(env.contains(&format!("STATE={}", state.display())), "{}", env);
+    fs::write(&release, b"go").unwrap();
+    let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
+}
+
+#[test]
+fn dispatch_queue_promotion_preserves_parent_id() {
+    let dir = scratch("parent-queue");
+    let state = dir.join("state");
+    let calls = dir.join("calls.txt");
+    let release = dir.join("release");
+    let script = fake_agent(&dir, &format!(
+        "#!/bin/bash\nprintf 'PARENT=%s\\nCALL\\n' \"$ORDUST_PARENT_ID\" >> '{}'\nwhile [ ! -f '{}' ]; do sleep 0.1; done\n",
+        calls.display(), release.display()));
+    let first = ordo_as(&state, &["dispatch", "worker", "child-two"], Some(&brief("FIRST")),
+        Some(script.to_str().unwrap()), Some("a1-caller"));
+    assert!(first.status.success(), "{}", text(&first));
+    let pid = registry(&state)["worker-child-two"]["pid"].as_u64().unwrap();
+    for _ in 0..50 {
+        if fs::read_to_string(&calls).unwrap_or_default().contains("CALL") { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let queued = ordo_as(&state, &["dispatch", "worker", "child-two"], Some(&brief("SECOND")),
+        Some(script.to_str().unwrap()), Some("a1-caller"));
+    assert!(queued.status.success(), "{}", text(&queued));
+    assert_eq!(registry(&state)["worker-child-two"]["parent_id"], "a1-caller");
+    let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
+    for _ in 0..60 {
+        if !ordust::orchestration::registry::pid_alive(pid as u32) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    fs::write(&release, b"go").unwrap();
+    let status = ordo(&state, &["status"], None, Some(script.to_str().unwrap()));
+    assert!(status.status.success(), "{}", text(&status));
+    assert_eq!(registry(&state)["worker-child-two"]["parent_id"], "a1-caller");
+    let promoted_pid = registry(&state)["worker-child-two"]["pid"].as_u64().unwrap();
+    for _ in 0..50 {
+        if fs::read_to_string(&calls).unwrap_or_default().matches("CALL").count() >= 2 { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let calls_text = fs::read_to_string(&calls).unwrap_or_default();
+    assert_eq!(calls_text.matches("PARENT=a1-caller").count(), 2, "{}", calls_text);
+    let _ = Command::new("kill").args(["-TERM", &promoted_pid.to_string()]).stderr(Stdio::null()).status();
 }
 
 #[test]

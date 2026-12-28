@@ -1,4 +1,5 @@
 mod api;
+mod root;
 mod approval;
 mod compact;
 pub(crate) mod http;
@@ -9,117 +10,21 @@ mod verify;
 mod workspaces;
 
 pub use api::Engine;
+pub use root::{run_loop, run_root, run_root_json, run_root_json_with, run_root_with_parent};
 pub use compact::{calibrate_ratio, compact_history, estimate_tokens, message_tokens_with_ratio};
 pub use workspaces::{create_worktree_workspace, open_workspace_editor, remove_workspace, rename_workspace};
 use approval::{check_approval, Approval};
 use http::request;
-use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
-use crate::default_state_dir;
-use crate::state::{append_session, ensure_workspace, new_agent, reconcile_stale_status, save_state, set_idle, set_status};
+use crate::state::{append_session, ensure_workspace, new_agent, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
 use crate::pricing::estimate_cost;
-use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Message, Runtime, State, ToolCall, Usage};
+use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, Message, Runtime, State, ToolCall, Usage};
 use crate::MAX_DEPTH;
-
-pub fn run_loop<W: Write, E: Write>(
-    config: &Config,
-    brief: &str,
-    out: &mut W,
-    err: &mut E,
-) -> Result<(), String> {
-    run_root(config, brief, "root", &default_state_dir(), out, err)
-}
-
-pub fn run_root<W: Write, E: Write>(
-    config: &Config,
-    brief: &str,
-    name: &str,
-    state_dir: &Path,
-    out: &mut W,
-    err: &mut E,
-) -> Result<(), String> {
-    let mut sink = IoEventSink { out, err };
-    run_root_inner(config, brief, name, state_dir, &mut sink).map(|_| ())
-}
-
-fn run_root_inner(
-    config: &Config,
-    brief: &str,
-    name: &str,
-    state_dir: &Path,
-    sink: &mut dyn EventSink,
-) -> Result<(String, String), String> {
-    fs::create_dir_all(state_dir.join("sessions"))
-        .map_err(|e| format!("cannot create sessions dir: {}", e))?;
-    let cwd = std::env::current_dir().map_err(|e| format!("cannot get cwd: {}", e))?;
-    let mut state = if crate::control::instance_info(state_dir).is_some() {
-        crate::state::load_state(state_dir)?
-    } else {
-        reconcile_stale_status(state_dir)?
-    };
-    let ws = ensure_workspace(&mut state, &cwd);
-    let agent = new_agent(&mut state, None, name, &ws.id, &cwd, state_dir);
-    state.agents.push(agent.clone());
-    save_state(state_dir, &state)?;
-    let runtime = Arc::new(Runtime {
-        state: Mutex::new(state), config: config.clone(), state_dir: state_dir.to_path_buf(),
-        events: None, asks: Mutex::new(HashMap::new()), ask_condvar: Condvar::new(),
-        cancels: Mutex::new(HashMap::new()), active: Mutex::new(HashSet::new()), active_condvar: Condvar::new(),
-    });
-    let ctx = AgentCtx {
-        id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth: 0,
-    };
-    run_agent(&runtime, &ctx, brief, sink).map(|text| (text, agent.id))
-}
-
-struct JsonSink {
-    tool_calls: usize,
-    notices: Vec<String>,
-}
-
-impl EventSink for JsonSink {
-    fn emit(&mut self, event: EngineEvent) {
-        match event {
-            EngineEvent::ToolCall { .. } => self.tool_calls += 1,
-            EngineEvent::Notice(n) => self.notices.push(n),
-            _ => {}
-        }
-    }
-}
-
-pub fn run_root_json(config: &Config, brief: &str, name: &str, state_dir: &Path) -> serde_json::Value {
-    let mut sink = JsonSink { tool_calls: 0, notices: Vec::new() };
-    let outcome = run_root_inner(config, brief, name, state_dir, &mut sink);
-    let (result, agent_id) = match outcome {
-        Ok((text, id)) => (Ok(text), Some(id)),
-        Err(e) => (Err(e), None),
-    };
-    let usage = agent_id.as_deref()
-        .and_then(|id| crate::load_state(state_dir).ok()
-            .and_then(|state| state.agents.into_iter().find(|a| a.id == id)))
-        .map(|a| (a.prompt_tokens, a.completion_tokens, a.cached_tokens, a.reported_cost))
-        .unwrap_or((0, 0, 0, 0.0));
-    serde_json::json!({
-        "ok": result.is_ok(),
-        "text": result.as_ref().ok(),
-        "error": result.as_ref().err(),
-        "agent_id": agent_id,
-        "tool_calls": sink.tool_calls,
-        "notices": sink.notices,
-        "usage": {
-            "prompt_tokens": usage.0,
-            "completion_tokens": usage.1,
-            "cached_tokens": usage.2,
-            "reported_cost": usage.3
-        }
-    })
-}
 
 pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Result<Agent, String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot create workspace dir {}: {}", dir.display(), e))?;

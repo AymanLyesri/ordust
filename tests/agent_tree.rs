@@ -224,6 +224,47 @@ fn merge_external_state_adds_external_workers_and_protects_active_agents() {
 }
 
 #[test]
+fn external_worker_transcript_reloads_and_status_updates_apply() {
+    use std::collections::{HashMap, HashSet};
+    use std::fs;
+    use std::path::PathBuf;
+
+    let dir = PathBuf::from(format!("/tmp/ordust-ordo-link-ext-sync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("sessions")).unwrap();
+    let mut state = state_with(&dir, &dir);
+    let mut worker = common::agent("a99", "worker-smoke", &dir, &dir);
+    worker.parent_id = Some("a1".into());
+    worker.profile = "worker".into();
+    worker.status = "working".into();
+    state.agents.push(worker.clone());
+    let history = vec![common::msg("user", Some("brief for worker"))];
+    fs::write(&worker.session_file, serde_json::to_string(&history).unwrap() + "\n").unwrap();
+    let mut stamps = HashMap::new();
+    let active = HashSet::new();
+    let changes = ordust::gui::external_session_changes(&state, &active, &mut stamps);
+    assert!(changes.contains(&"a99".to_string()), "{:?}", changes);
+    assert!(ordust::gui::external_session_changes(&state, &active, &mut stamps).is_empty());
+    let mut view = GuiState::with_model(state.clone(), &dir, "fake-model", 20000);
+    view.reload_transcript("a99");
+    assert!(view.transcripts[&"a99".to_string()].iter().any(|l| l.text.contains("brief for worker")));
+    fs::write(&worker.session_file, serde_json::to_string(&[
+        common::msg("user", Some("brief for worker")),
+        common::msg("assistant", Some("working on it")),
+    ]).unwrap() + "\n").unwrap();
+    let changes = ordust::gui::external_session_changes(&state, &active, &mut stamps);
+    assert_eq!(changes, vec!["a99".to_string()]);
+    view.reload_transcript("a99");
+    assert!(view.transcripts[&"a99".to_string()].iter().any(|l| l.text.contains("working on it")));
+    let mut disk = state.clone();
+    disk.agents.iter_mut().find(|a| a.id == "a99").unwrap().status = "done".into();
+    assert!(ordust::state::merge_external_state(&mut state, &disk, &active));
+    assert_eq!(state.agents.iter().find(|a| a.id == "a99").unwrap().status, "done");
+    assert!(!ordust::state::merge_external_state(&mut state, &disk, &active));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn merge_external_state_updates_idle_agents_and_workspaces_and_keeps_local_only_agents() {
     use std::collections::HashSet;
 

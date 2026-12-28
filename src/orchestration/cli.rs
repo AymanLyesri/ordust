@@ -57,6 +57,10 @@ fn get_arg<'a>(pos: &'a [String], idx: usize, what: &str) -> Result<&'a str, Ord
         .ok_or_else(|| OrdoError::new(2, format!("missing {}\n{}", what, ORDO_USAGE)))
 }
 
+fn caller_parent_id() -> Option<String> {
+    std::env::var("ORDUST_AGENT_ID").ok().filter(|s| !s.trim().is_empty())
+}
+
 fn new_record(paths: &OrdoPaths, role: &str, slug: &str, opts: &BTreeMap<String, String>) -> Result<Record, OrdoError> {
     let worktree = registry::worktree_arg(paths, opts.get("--worktree").map(String::as_str))?;
     let timeout = parse_u64(opts.get("--acceptance-timeout"), "--acceptance-timeout")?;
@@ -75,6 +79,7 @@ fn new_record(paths: &OrdoPaths, role: &str, slug: &str, opts: &BTreeMap<String,
         family: family.clone(),
         name: family,
         role: role.to_string(),
+        parent_id: caller_parent_id(),
         slug: slug.to_string(),
         status: "working".into(),
         stage: "working".into(),
@@ -137,7 +142,8 @@ fn dispatch(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
         let pending = spawn::queue_pending(paths, &key, &body)?;
         let rec = reg.entry(key.clone()).or_insert_with(|| {
             let mut r = Record {
-                family: key.clone(), name: key.clone(), role: role.to_string(), slug: slug.to_string(),
+                family: key.clone(), name: key.clone(), role: role.to_string(),
+                parent_id: caller_parent_id(), slug: slug.to_string(),
                 status: "idle".into(), stage: "working".into(),
                 workspace: role.to_string(), worktree: std::env::current_dir()
                     .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -154,7 +160,8 @@ fn dispatch(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
     }
     let mut rec = reg.remove(&key).unwrap_or_else(|| {
         let mut r = Record {
-            family: key.clone(), name: key.clone(), role: role.to_string(), slug: slug.to_string(),
+            family: key.clone(), name: key.clone(), role: role.to_string(),
+            parent_id: caller_parent_id(), slug: slug.to_string(),
             workspace: role.to_string(),
             worktree: std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             ..Record::default()

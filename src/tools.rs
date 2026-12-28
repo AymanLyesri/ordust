@@ -80,7 +80,7 @@ pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: 
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
-        "bash" => tool_bash(&args, &ctx.cwd, cancel, cap),
+        "bash" => tool_bash(&args, &ctx.cwd, cancel, cap, &ctx.id, &rt.state_dir),
         "read" => {
             let Some(path) = path_of("path") else { return "error: missing path".into() };
             let content = match fs::read_to_string(&path) {
@@ -262,7 +262,7 @@ pub(crate) fn terminate_child(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> String {
+fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id: &str, state_dir: &Path) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
     if let Some(reason) = bash_policy_violation(command) {
         return format!("error: bash file edits are blocked by tool policy ({}); use the edit or write tool for file changes (bash is for builds, tests, git and system commands).", reason);
@@ -270,6 +270,8 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize) -> Strin
     let timeout_s = args["timeout_s"].as_f64().unwrap_or(60.0).clamp(0.1, 600.0);
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(command).current_dir(cwd)
+        .env("ORDUST_AGENT_ID", agent_id)
+        .env("ORDUST_STATE_DIR", state_dir)
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
