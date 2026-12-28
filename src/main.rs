@@ -38,6 +38,7 @@ fn try_main() -> Result<(), String> {
     match stripped.first().map(String::as_str) {
         Some("rebuild") => return try_rebuild(&stripped[1..], state_dir),
         Some("reload") => return try_reload(&stripped[1..], state_dir),
+        Some("backtest") => std::process::exit(ordust::backtest::run(&stripped[1..])),
         _ => {}
     }
     if ordust::cli::is_command(&args) {

@@ -43,3 +43,5 @@ mod evolve_profiles;
 mod evolve_cli;
 #[path = "evolve_rebuild.rs"]
 mod evolve_rebuild;
+#[path = "evolve_backtest.rs"]
+mod evolve_backtest;
