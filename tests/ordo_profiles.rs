@@ -29,6 +29,10 @@ fn bundled_ordo_assets_exist_and_are_wired() {
         let text = fs::read_to_string(root.join(format!("assets/ordo/agents/{}.md", profile))).unwrap();
         assert!(text.contains("description:"), "missing description in {}", profile);
     }
+    let universal = fs::read_to_string(root.join("assets/ordo/skills/ordust/SKILL.md")).unwrap();
+    assert!(universal.starts_with("---\nname: ordust\n"));
+    assert!(universal.len() <= 4096);
+    assert!(universal.contains("ordust run") && universal.contains("control.sock"));
     let ponytail = fs::read_to_string(root.join("assets/ordo/skills/ponytail/SKILL.md")).unwrap();
     assert!(ponytail.contains("# Ponytail"));
     assert_eq!(KNOWN_PROFILES.len(), 7);
@@ -134,7 +138,8 @@ fn profile_slash_status_set_and_unknown() {
     view.input = "/profile".into();
     assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
     assert!(view.status_line.contains("profile: angel (source: assets/ordo/agents/angel.md)"), "{}", view.status_line);
-    assert!(view.status_line.contains(&format!("skills: ponytail (source: {})",
+    assert!(view.status_line.contains("skills: ordust (source: assets/ordo/skills/ordust/SKILL.md)"), "{}", view.status_line);
+    assert!(view.status_line.contains(&format!("ponytail (source: {})",
         profiles::resolve_skill_source("ponytail").unwrap())), "{}", view.status_line);
     assert!(view.status_line.contains("foreman") && view.status_line.contains("researcher"), "{}", view.status_line);
     assert!(view.status_line.contains("/profile <name>"), "{}", view.status_line);
@@ -255,7 +260,8 @@ fn prompt_sections_include_profile_skills_and_respect_cap() {
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {}", s));
     assert!(pos("## Ordo skill") < pos("## Ordo agents"));
-    assert!(pos("## Ordo agents") < pos("## Role profile: angel"));
+    assert!(pos("## Ordo agents") < pos("## Skill: ordust"));
+    assert!(pos("## Skill: ordust") < pos("## Role profile: angel"));
     assert!(pos("## Role profile: angel") < pos("## Skill: ponytail"));
     assert!(sys.contains("PROFILE_HEAD") && !sys.contains("PROFILE_TAIL"));
     assert!(!sys.contains("## Skill: unknown-skill"));

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PROFILE: &str = "angel";
+pub const UNIVERSAL_SKILL: &str = "ordust";
 pub const KNOWN_PROFILES: &[&str] = &["angel", "foreman", "planner", "researcher", "reviewer", "scout", "worker"];
 
 const ORDO_CORE: &[(&str, &str)] = &[
@@ -20,6 +21,7 @@ const PROFILE_BUNDLES: &[(&str, &str)] = &[
 ];
 
 const SKILL_BUNDLES: &[(&str, &str)] = &[
+    ("ordust", include_str!("../assets/ordo/skills/ordust/SKILL.md")),
     ("ponytail", include_str!("../assets/ordo/skills/ponytail/SKILL.md")),
 ];
 
@@ -84,9 +86,13 @@ pub fn resolve_profile_source(profile: &str, cwd: &Path) -> Option<String> {
     resolve_profile_with_source(profile, cwd).map(|(_, source)| source)
 }
 
+pub fn universal_skill_with_source() -> Option<(String, String)> {
+    resolve_skill_with_source(UNIVERSAL_SKILL)
+}
+
 pub fn resolve_skill_with_source(skill: &str) -> Option<(String, String)> {
     let lower = skill.trim().to_ascii_lowercase();
-    if lower != "ordo-orchestration" {
+    if lower != "ordo-orchestration" && lower != UNIVERSAL_SKILL {
         let path = home_dir().join(".agents/skills").join(&lower).join("SKILL.md");
         if let Some(text) = read_override(&path) {
             return Some((text, path.display().to_string()));
@@ -147,7 +153,13 @@ pub fn profile_summary(profile: &str, cwd: &Path) -> String {
     let info = profile_info(profile, cwd);
     let description: String = info.description.chars().take(120).collect();
     let source = resolve_profile_source(profile, cwd).unwrap_or_default();
-    let skills: Vec<String> = info.skills.iter().map(|skill| match resolve_skill_source(skill) {
+    let mut names = vec![UNIVERSAL_SKILL.to_string()];
+    for skill in info.skills {
+        if !names.contains(&skill) {
+            names.push(skill);
+        }
+    }
+    let skills: Vec<String> = names.iter().map(|skill| match resolve_skill_source(skill) {
         Some(path) => format!("{} (source: {})", skill, path),
         None => skill.clone(),
     }).collect();

@@ -47,8 +47,10 @@ fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
     fs::write(skills.join("ordo-orchestration/SKILL.md"), "ORDO_SKILL_PRELOADED").unwrap();
     fs::create_dir_all(home.join(".agents/skills")).unwrap();
     fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ordust")).unwrap();
     fs::create_dir_all(home.join(".agents/skills/ponytail")).unwrap();
     fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "ORDO_SKILL_OVERRIDE").unwrap();
+    fs::write(home.join(".agents/skills/ordust/SKILL.md"), "UNIVERSAL_SKILL_OVERRIDE").unwrap();
     fs::write(home.join(".agents/skills/ordo-orchestration/agents/angel.md"),
         "---\ndescription: Angel override\nskills: ponytail\n---\nORDO_ROLE_OVERRIDE").unwrap();
     fs::write(home.join(".agents/skills/ponytail/SKILL.md"), "PONYTAIL_SKILL_OVERRIDE").unwrap();
@@ -58,10 +60,11 @@ fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
     assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", sys);
     assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", sys);
+    assert!(sys.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"), "{}", sys);
     assert!(sys.contains("## Role profile: angel (source: assets/ordo/agents/angel.md)"), "{}", sys);
     assert!(sys.contains(&format!("## Skill: ponytail\nsource: {}\nPONYTAIL_SKILL_OVERRIDE",
         home.join(".agents/skills/ponytail/SKILL.md").display())), "{}", sys);
-    assert!(!sys.contains("ORDO_SKILL_OVERRIDE") && !sys.contains("ORDO_ROLE_OVERRIDE"), "{}", sys);
+    assert!(!sys.contains("ORDO_SKILL_OVERRIDE") && !sys.contains("ORDO_ROLE_OVERRIDE") && !sys.contains("UNIVERSAL_SKILL_OVERRIDE"), "{}", sys);
     assert!(!sys.contains("ORDO_SKILL_PRELOADED"), "{}", sys);
     assert!(!sys.contains("Available skills"), "{}", sys);
     assert!(!sys.contains("Loaded skill"), "{}", sys);

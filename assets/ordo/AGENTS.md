@@ -7,11 +7,12 @@ Ordo is a role-based orchestration layer implemented in Rust inside `ordust`: ma
 - `assets/ordo/SKILL.md` - shared role rules and orchestration procedure (6 KB).
 - `assets/ordo/AGENTS.md` - this file: layout, conventions and pointers.
 - `assets/ordo/agents/` - role profiles, one `.md` per role (<4 KB).
+- `assets/ordo/skills/ordust/SKILL.md` - universal ordust skill (<=4 KB), loaded for every profile.
 - `assets/ordo/skills/ponytail/SKILL.md` - ponytail skill.
 - `src/orchestration/` - Rust implementation: `cli.rs`, `registry.rs`, `brief.rs`, `spawn.rs`, `report.rs`, `verify.rs`, `land.rs`, `paths.rs`.
 - `<state_dir>/ordo/` - runtime state: `registry.json`, `briefs/`, `out/`, `logs/`, `pending/`, `verify-cache.json`.
 
-Profiles and skills are bundled in the `ordust` repo under `assets/ordo/` and preloaded verbatim into the system prompt with their source paths; edit them in-repo. Local role profile overrides: `<cwd>/.ordust/agents/<role>.md` > `~/.config/ordust/agents/<role>.md` > bundled. Other skills may be overridden at `~/.agents/skills/<skill>/SKILL.md`. The legacy external Ordo skill directory under `~/.agents` is excluded from resolution to avoid collision with the bundle.
+Profiles and skills are bundled in the `ordust` repo under `assets/ordo/` and preloaded verbatim into the system prompt with their source paths; edit them in-repo. `compose_system_prompt` always includes `## Skill: ordust` between `## Ordo agents` and `## Role profile: <name>`; empty state and `/profile` list `ordust (assets/ordo/skills/ordust/SKILL.md)` in Skills. Local role profile overrides: `<cwd>/.ordust/agents/<role>.md` > `~/.config/ordust/agents/<role>.md` > bundled. Other skills may be overridden at `~/.agents/skills/<skill>/SKILL.md`. The legacy external Ordo skill directory under `~/.agents` and `~/.agents` overrides of the universal `ordust` skill are excluded from resolution.
 
 ## Commands
 
@@ -42,4 +43,5 @@ Run from the repo root; `ordust ordo --help` lists all commands and flags.
 ## Pointers
 
 - `SKILL.md` - full procedure: shared role rules and orchestrator half.
+- `skills/ordust/SKILL.md` - universal ordust harness reference.
 - `README.md` - quickstart, configuration and feature reference.

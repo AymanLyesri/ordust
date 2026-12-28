@@ -40,6 +40,12 @@ pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
             sections.push(section);
         }
     }
+    if let Some((text, source)) = profiles::universal_skill_with_source() {
+        if let Some(section) = cap_section(&format!("## Skill: {}", profiles::UNIVERSAL_SKILL),
+            &format!("source: {}\n{}", source, text)) {
+            sections.push(section);
+        }
+    }
     let profile = if ctx.profile.trim().is_empty() { profiles::DEFAULT_PROFILE } else { ctx.profile.as_str() };
     if let Some((text, source)) = profiles::resolve_profile_with_source(profile, &ctx.cwd) {
         let info = profiles::profile_info_from(&text);

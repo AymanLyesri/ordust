@@ -76,7 +76,8 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {} in:\n{}", s, &sys[..sys.len().min(400)]));
     assert!(pos("BASE_SYSTEM") < pos("## Ordo skill"));
     assert!(pos("## Ordo skill") < pos("## Ordo agents"));
-    assert!(pos("## Ordo agents") < pos("## Role profile: angel"));
+    assert!(pos("## Ordo agents") < pos("## Skill: ordust"));
+    assert!(pos("## Skill: ordust") < pos("## Role profile: angel"));
     assert!(pos("## Role profile: angel") < pos("## Workspace system prompt"));
     assert!(pos("## Workspace system prompt") < pos("## Project AGENTS.md"));
     assert!(sys.contains("ROLE_HEAD") && !sys.contains("ROLE_TAIL"));
@@ -119,6 +120,7 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(sys2.contains("HOME_ROLE_PROFILE"));
     assert!(sys2.contains("source: assets/ordo/SKILL.md"));
     assert!(sys2.contains("source: assets/ordo/AGENTS.md"));
+    assert!(sys2.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"));
     assert!(!sys2.contains("ORDO_HOME_SKILL") && !sys2.contains("ORDO_HOME_AGENTS"));
     assert!(sys2.contains("## Skill: ponytail\nsource: assets/ordo/skills/ponytail/SKILL.md"));
     assert!(sys2.contains("WORKSPACE_SYSTEM"));
