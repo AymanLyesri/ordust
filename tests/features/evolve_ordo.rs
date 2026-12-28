@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "evolve_ordo_verify.rs"]
 mod verify_land;
+#[path = "evolve_ordo_hardening.rs"]
+mod hardening;
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -24,7 +26,7 @@ pub fn bin() -> &'static str {
 }
 
 pub fn brief(marker: &str) -> String {
-    format!("lands: worktree /tmp/x branch feat\nseam-owner: foreman\n\n## Decisions\n{}\n", marker)
+    format!("lands: worktree /tmp/x branch feat\nseam-owner: foreman\n\n## Decisions\n{}\n\n## Verifiable check\n```bash\ncargo test --test features evolve_ordo\n```\n", marker)
 }
 
 pub fn report(status: &str, summary: &str) -> String {

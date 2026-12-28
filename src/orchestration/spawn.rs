@@ -1,11 +1,42 @@
 use super::brief;
+use super::lock;
 use super::paths::{atomic_write, OrdoError, OrdoPaths};
 use super::registry::{self, Record, Registry};
 use std::fs::{self, File, OpenOptions};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub struct PendingLaunch {
+    pub key: String,
+    pub rec: Record,
+    pub body: String,
+}
+
+fn agent_bin() -> String {
+    std::env::var("ORDUST_ORDO_AGENT_BIN").unwrap_or_else(|_| {
+        std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ordust".into())
+    })
+}
+
+fn resolve_bin(bin: &str) -> Result<String, OrdoError> {
+    if bin.contains('/') {
+        let p = Path::new(bin);
+        let full = if p.is_absolute() { p.to_path_buf() } else {
+            std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?.join(p)
+        };
+        return Ok(full.to_string_lossy().into_owned());
+    }
+    Ok(bin.to_string())
+}
+
 pub fn spawn_agent(paths: &OrdoPaths, rec: &Record, body: &str) -> Result<u32, OrdoError> {
+    registry::validate_family(&rec.family)?;
+    let cwd = if rec.worktree.is_empty() {
+        registry::canonical_dir(&std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
+            .to_string_lossy())?
+    } else {
+        registry::canonical_dir(&rec.worktree)?
+    };
     let brief_path = brief::write_brief(paths, &rec.family, body)?;
     let report_path = paths.out().join(format!("{}.md", rec.family));
     if report_path.exists() {
@@ -15,19 +46,12 @@ pub fn spawn_agent(paths: &OrdoPaths, rec: &Record, body: &str) -> Result<u32, O
             atomic_write(&prev, &old)?;
         }
     }
-    let bin = std::env::var("ORDUST_ORDO_AGENT_BIN").unwrap_or_else(|_| {
-        std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ordust".into())
-    });
+    let bin = resolve_bin(&agent_bin())?;
     let log_path = paths.logs().join(format!("{}.log", rec.family));
     let out = OpenOptions::new().create(true).append(true).open(&log_path)
         .map_err(|e| OrdoError::new(1, format!("cannot open {}: {}", log_path.display(), e)))?;
     let err = out.try_clone().map_err(|e| OrdoError::new(1, e.to_string()))?;
     let stdin = File::open(&brief_path).map_err(|e| OrdoError::new(1, e.to_string()))?;
-    let cwd = if rec.worktree.is_empty() {
-        std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?
-    } else {
-        Path::new(&rec.worktree).to_path_buf()
-    };
     let mut cmd = Command::new(&bin);
     cmd.args(["run", "--name", &rec.family, "--profile", &rec.role,
         "--state-dir", &paths.state_dir.to_string_lossy()])
@@ -53,39 +77,78 @@ pub fn queue_pending(paths: &OrdoPaths, family: &str, body: &str) -> Result<Stri
     Ok(path.to_string_lossy().into_owned())
 }
 
-pub fn promote_pending(paths: &OrdoPaths, reg: &mut Registry, key: &str) -> Result<bool, OrdoError> {
-    let pending = match reg.get(key).and_then(|r| r.pending.clone()) {
-        Some(p) if !p.is_empty() => p,
-        _ => return Ok(false),
-    };
-    if reg.get(key).is_some_and(registry::is_busy) {
-        return Ok(false);
-    }
-    let body = fs::read_to_string(&pending)
-        .map_err(|e| OrdoError::new(1, format!("cannot read pending brief {}: {}", pending, e)))?;
-    let pid = {
-        let rec = reg.get_mut(key).ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", key)))?;
+pub fn take_one_promotion(paths: &OrdoPaths, reg: &mut Registry) -> Result<Option<PendingLaunch>, OrdoError> {
+    let keys: Vec<String> = reg.keys().cloned().collect();
+    for key in keys {
+        let pending = reg.get(&key).and_then(|r| r.pending.clone()).filter(|p| !p.is_empty());
+        let Some(pending) = pending else { continue };
+        if reg.get(&key).is_some_and(|r| registry::is_busy(r, &key)) {
+            continue;
+        }
+        let body = match fs::read_to_string(&pending) {
+            Ok(b) => b,
+            Err(_) => {
+                if let Some(rec) = reg.get_mut(&key) {
+                    rec.pending = None;
+                    registry::touch(rec);
+                }
+                continue;
+            }
+        };
+        let role = reg.get(&key).map(|r| r.role.as_str()).unwrap_or("");
+        if brief::validate(&body, role).is_err() {
+            if let Some(rec) = reg.get_mut(&key) {
+                rec.pending = None;
+                registry::touch(rec);
+            }
+            continue;
+        }
+        let rec = reg.get_mut(&key).ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", key)))?;
         rec.pending = None;
-        rec.brief = Some(paths.briefs().join(format!("{}.md", rec.family)).to_string_lossy().into_owned());
         rec.status = "working".into();
         rec.stage = "working".into();
+        rec.brief = Some(paths.briefs().join(format!("{}.md", rec.family)).to_string_lossy().into_owned());
         registry::touch(rec);
-        spawn_agent(paths, rec, &body)?
-    };
-    if let Some(rec) = reg.get_mut(key) {
-        rec.pid = Some(pid);
-        registry::touch(rec);
+        return Ok(Some(PendingLaunch { key, rec: rec.clone(), body }));
     }
-    registry::save(paths, reg)?;
-    println!("promoted: {} pid {}", key, pid);
-    Ok(true)
+    Ok(None)
+}
+
+pub fn launch_promotion(paths: &OrdoPaths, promo: PendingLaunch) -> Result<(), OrdoError> {
+    let pid = match spawn_agent(paths, &promo.rec, &promo.body) {
+        Ok(pid) => pid,
+        Err(e) => {
+            let _ = lock::with_registry(paths, |reg| {
+                if let Some(rec) = reg.get_mut(&promo.key) {
+                    if rec.status == "working" && rec.pid.is_none() {
+                        rec.status = "idle".into();
+                        rec.stage = "idle".into();
+                        registry::touch(rec);
+                    }
+                }
+                Ok(())
+            });
+            return Err(e);
+        }
+    };
+    lock::with_registry(paths, |reg| {
+        if let Some(rec) = reg.get_mut(&promo.key) {
+            if rec.status == "working" && rec.pid.is_none() {
+                rec.pid = Some(pid);
+                registry::touch(rec);
+            }
+        }
+        Ok(())
+    })?;
+    println!("promoted: {} pid {}", promo.key, pid);
+    Ok(())
 }
 
 pub fn promote_all(paths: &OrdoPaths) -> Result<(), OrdoError> {
-    let mut reg = registry::refresh(paths)?;
-    let keys: Vec<String> = reg.keys().cloned().collect();
-    for key in keys {
-        promote_pending(paths, &mut reg, &key)?;
+    loop {
+        let promo = lock::with_registry(paths, |reg| take_one_promotion(paths, reg))?;
+        let Some(promo) = promo else { break };
+        launch_promotion(paths, promo)?;
     }
     Ok(())
 }

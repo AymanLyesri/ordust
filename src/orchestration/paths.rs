@@ -60,6 +60,11 @@ impl OrdoPaths {
         for dir in [&self.root, &self.briefs(), &self.out(), &self.logs(), &self.pending()] {
             fs::create_dir_all(dir).map_err(|e| OrdoError::new(1, format!("cannot create {}: {}", dir.display(), e)))?;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.root, fs::Permissions::from_mode(0o700));
+        }
         Ok(())
     }
 }
@@ -71,11 +76,22 @@ pub fn iso() -> String {
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), OrdoError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| OrdoError::new(1, format!("cannot create {}: {}", parent.display(), e)))?;
-    let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), iso()));
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp-{}-{}-{}", std::process::id(), iso(), seq));
     let mut file = fs::File::create(&tmp).map_err(|e| OrdoError::new(1, format!("cannot write {}: {}", tmp.display(), e)))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     file.write_all(data).map_err(|e| OrdoError::new(1, format!("cannot write {}: {}", tmp.display(), e)))?;
     file.flush().map_err(|e| OrdoError::new(1, format!("cannot flush {}: {}", tmp.display(), e)))?;
-    fs::rename(&tmp, path).map_err(|e| OrdoError::new(1, format!("cannot rename to {}: {}", path.display(), e)))?;
+    file.sync_all().map_err(|e| OrdoError::new(1, format!("cannot sync {}: {}", tmp.display(), e)))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        OrdoError::new(1, format!("cannot rename to {}: {}", path.display(), e))
+    })?;
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+use super::lock;
 use super::paths::{atomic_write, OrdoError, OrdoPaths};
 use super::registry::{self, Record};
 use super::spawn;
@@ -6,6 +7,7 @@ use std::fs;
 use std::path::Path;
 
 pub const REPORT_KEYS: &[&str] = &["status", "summary", "head", "tree", "worktree", "blocker", "evidence", "log"];
+pub const REPORT_STATUSES: &[&str] = &["done", "blocked", "review", "abandoned"];
 
 fn is_header_line(line: &str) -> bool {
     let trimmed = line.trim();
@@ -29,6 +31,8 @@ pub fn violations(content: &str) -> Vec<String> {
     };
     if status.is_empty() {
         out.push("status value is empty".into());
+    } else if !REPORT_STATUSES.contains(&status) {
+        out.push(format!("unsupported status value {:?} (expected {})", status, REPORT_STATUSES.join(", ")));
     }
     let mut block: Vec<(String, String)> = Vec::new();
     for line in &lines[start..] {
@@ -70,6 +74,9 @@ pub fn violations(content: &str) -> Vec<String> {
             last = idx as isize;
         }
     }
+    if block.iter().find(|(k, _)| k == "summary").is_none_or(|(_, v)| v.is_empty()) {
+        out.push("missing or empty summary header".into());
+    }
     out
 }
 
@@ -102,36 +109,53 @@ pub fn cmd_report(paths: &OrdoPaths, role: &str, slug: &str, body: &str) -> Resu
             "report header invalid for {} {}: {}; canonical ordered keys {}; one key: value per line; status <=80, others <=240",
             role, slug, bad.join("; "), REPORT_KEYS.join(" "))));
     }
-    if target.exists() {
-        let existing = fs::read(&target).map_err(|e| OrdoError::new(1, e.to_string()))?;
-        if existing == body.as_bytes() {
-            println!("unchanged: {}", target.display());
-            return Ok(target.display().to_string());
+    let (promo, report_written) = lock::with_lock(paths, || {
+        let (mut reg, dirty) = lock::load_refreshed(paths)?;
+        if dirty {
+            registry::save(paths, &reg)?;
         }
-        atomic_write(&target.with_extension("prev.md"), &existing)?;
-    }
-    atomic_write(&target, body.as_bytes())?;
-    let hdrs = headers(body);
-    let status = hdrs.get("status").cloned().unwrap_or_else(|| "done".into());
-    let stage = match status.as_str() {
-        "review" => "review",
-        "blocked" => "blocked",
-        _ => "done",
-    };
-    let mut reg = registry::refresh(paths)?;
-    let key = reg.keys().find(|k| k.as_str() == family || reg[*k].slug == slug && reg[*k].role == role)
-        .cloned();
-    if let Some(key) = key {
+        let key = reg.keys().find(|k| k.as_str() == family || reg[*k].slug == slug && reg[*k].role == role)
+            .cloned()
+            .ok_or_else(|| OrdoError::new(1, format!("refusing: no record for {} {}; nothing written", role, slug)))?;
+        let unchanged = if target.exists() {
+            let existing = fs::read(&target).map_err(|e| OrdoError::new(1, e.to_string()))?;
+            if existing == body.as_bytes() {
+                true
+            } else {
+                atomic_write(&target.with_extension("prev.md"), &existing)?;
+                false
+            }
+        } else {
+            false
+        };
+        if !unchanged {
+            atomic_write(&target, body.as_bytes())?;
+        }
+        let hdrs = headers(body);
+        let status = hdrs.get("status").cloned().unwrap_or_else(|| "done".into());
+        let stage = match status.as_str() {
+            "review" => "review",
+            "blocked" => "blocked",
+            _ => "done",
+        };
         if let Some(rec) = reg.get_mut(&key) {
             rec.status = status;
             rec.stage = stage.into();
             rec.report = Some(target.display().to_string());
             registry::touch(rec);
         }
-        spawn::promote_pending(paths, &mut reg, &key)?;
+        let promo = spawn::take_one_promotion(paths, &mut reg)?;
         registry::save(paths, &reg)?;
+        Ok((promo, !unchanged))
+    })?;
+    if let Some(promo) = promo {
+        spawn::launch_promotion(paths, promo)?;
     }
-    println!("report: {}", target.display());
+    if report_written {
+        println!("report: {}", target.display());
+    } else {
+        println!("unchanged: {}", target.display());
+    }
     Ok(target.display().to_string())
 }
 

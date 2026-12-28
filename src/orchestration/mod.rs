@@ -1,6 +1,7 @@
 pub mod brief;
 pub mod cli;
 pub mod land;
+pub mod lock;
 pub mod paths;
 pub mod registry;
 pub mod report;

@@ -1,9 +1,41 @@
 use super::paths::{atomic_write, OrdoError, OrdoPaths};
+use super::registry;
 use std::path::{Path, PathBuf};
 
 pub const HEADER_KEYS: &[&str] = &["lands:", "seam-owner:"];
+pub const WORKER_CHECK_HEADING: &str = "## Verifiable check";
 
-pub fn validate(body: &str) -> Result<(), OrdoError> {
+fn has_worker_check(body: &str) -> bool {
+    let mut in_check = false;
+    let mut fence = false;
+    let mut content = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## ") {
+            if in_check && !fence {
+                break;
+            }
+            in_check = trimmed == WORKER_CHECK_HEADING;
+            continue;
+        }
+        if !in_check {
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            if fence {
+                return content;
+            }
+            fence = true;
+            continue;
+        }
+        if fence && !trimmed.is_empty() {
+            content = true;
+        }
+    }
+    false
+}
+
+pub fn validate(body: &str, role: &str) -> Result<(), OrdoError> {
     if body.trim().is_empty() {
         return Err(OrdoError::new(2, "refusing: empty brief body on stdin; nothing written"));
     }
@@ -21,6 +53,9 @@ pub fn validate(body: &str) -> Result<(), OrdoError> {
         return Err(OrdoError::new(2, format!(
             "refusing: brief missing header(s): {}; add lands: and seam-owner: header lines; nothing written",
             missing.join(", "))));
+    }
+    if role == "worker" && !has_worker_check(body) {
+        return Err(OrdoError::new(2, "refusing: worker brief requires a fenced ## Verifiable check block; nothing written"));
     }
     Ok(())
 }
@@ -43,7 +78,8 @@ pub fn convention(report_path: &Path) -> String {
 }
 
 pub fn write_brief(paths: &OrdoPaths, family: &str, body: &str) -> Result<PathBuf, OrdoError> {
-    validate(body)?;
+    registry::validate_family(family)?;
+    validate(body, family.split_once('-').map(|(r, _)| r).unwrap_or(""))?;
     let brief_path = paths.briefs().join(format!("{}.md", family));
     let report_path = paths.out().join(format!("{}.md", family));
     let full = format!("{}{}", body.trim_end(), convention(&report_path));
@@ -52,7 +88,8 @@ pub fn write_brief(paths: &OrdoPaths, family: &str, body: &str) -> Result<PathBu
 }
 
 pub fn write_pending(paths: &OrdoPaths, family: &str, body: &str) -> Result<PathBuf, OrdoError> {
-    validate(body)?;
+    registry::validate_family(family)?;
+    validate(body, family.split_once('-').map(|(r, _)| r).unwrap_or(""))?;
     let path = paths.pending().join(format!("{}.{}.md", family, super::paths::iso()));
     atomic_write(&path, body.as_bytes())?;
     Ok(path)

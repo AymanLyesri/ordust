@@ -1,7 +1,6 @@
+use super::lock;
 use super::paths::{atomic_write, iso, OrdoError, OrdoPaths};
 use super::registry::{self, Record};
-use std::collections::BTreeMap;
-use std::fs;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -20,18 +19,6 @@ pub struct VerifyOutcome {
     pub tree: String,
     pub cmd: String,
     pub worktree: String,
-}
-
-fn load_cache(paths: &OrdoPaths) -> BTreeMap<String, serde_json::Value> {
-    fs::read_to_string(paths.cache()).ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
-fn save_cache(paths: &OrdoPaths, cache: &BTreeMap<String, serde_json::Value>) -> Result<(), OrdoError> {
-    let data = serde_json::to_string_pretty(cache)
-        .map_err(|e| OrdoError::new(1, format!("serialize verify cache: {}", e)))?;
-    atomic_write(&paths.cache(), format!("{}\n", data).as_bytes())
 }
 
 fn cache_key(worktree: &str, head: &str, tree: &str, cmd: &str) -> String {
@@ -123,19 +110,23 @@ pub fn verify_record(paths: &OrdoPaths, slug: &str, cli_timeout: Option<u64>, fr
     let (_key, rec) = registry::get_record(paths, slug)?;
     let cmd = acceptance_cmd(&rec, slug)?;
     let timeout_s = timeout_for(&rec, cli_timeout)?;
-    let worktree = if rec.worktree.is_empty() {
+    let raw_worktree = if rec.worktree.is_empty() {
         std::env::current_dir().map_err(|e| OrdoError::new(1, e.to_string()))?.to_string_lossy().into_owned()
     } else {
         rec.worktree.clone()
     };
+    let worktree = registry::canonical_dir(&raw_worktree)?;
     let head = registry::git_head(&worktree).unwrap_or_default();
     let tree = registry::git_tree(&worktree).unwrap_or_default();
     let clean = !head.is_empty() && !tree.is_empty() && !registry::git_dirty(&worktree);
     let key = cache_key(&worktree, &head, &tree, &cmd);
     let log_path = paths.logs().join(format!("verify-{}.log", slug));
     if !fresh && clean {
-        let cache = load_cache(paths);
-        if cache.get(&key).and_then(|v| v.get("exit")).and_then(|v| v.as_i64()) == Some(0) {
+        let hit = lock::with_cache(paths, |cache| Ok(
+            cache.get(&key).and_then(|v| v.get("exit")).and_then(|v| v.as_i64()) == Some(0)
+                && cache.get(&key).and_then(|v| v.get("ts")).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
+        ))?;
+        if hit {
             println!("verify: cached pass for {} (exit 0)", slug);
             println!("head: {}", head);
             println!("tree: {}", tree);
@@ -148,10 +139,15 @@ pub fn verify_record(paths: &OrdoPaths, slug: &str, cli_timeout: Option<u64>, fr
     }
     let (exit, output, timed_out) = run_acceptance(&cmd, &worktree, timeout_s);
     let _ = atomic_write(&log_path, format!("$ {}\n{}\n", cmd, output).as_bytes());
-    if exit == Some(0) && !timed_out && clean {
-        let mut cache = load_cache(paths);
-        cache.insert(key, serde_json::json!({"exit": 0, "ts": iso()}));
-        save_cache(paths, &cache)?;
+    let still_clean = clean
+        && registry::git_head(&worktree).as_deref() == Some(head.as_str())
+        && registry::git_tree(&worktree).as_deref() == Some(tree.as_str())
+        && !registry::git_dirty(&worktree);
+    if exit == Some(0) && !timed_out && still_clean {
+        lock::with_cache(paths, |cache| {
+            cache.insert(key, serde_json::json!({"exit": 0, "ts": iso()}));
+            Ok(())
+        })?;
     }
     println!("verify: {} (exit {:?})", if exit == Some(0) && !timed_out { "passed" } else { "failed" }, exit);
     println!("head: {}", head);

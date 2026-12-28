@@ -1,4 +1,4 @@
-use super::{brief, land, paths, registry, report, spawn, verify};
+use super::{brief, land, lock, paths, registry, report, spawn, verify};
 use paths::{OrdoError, OrdoPaths};
 use registry::{Record, Registry};
 use std::collections::{BTreeMap, HashSet};
@@ -15,7 +15,8 @@ pub const ORDO_USAGE: &str = concat!(
     "  retire <slug>\n",
     "roles: angel, foreman, planner, researcher, reviewer, scout, worker\n",
     "environment: ORDUST_STATE_DIR (default ~/.local/state/ordust), ORDUST_ORDO_AGENT_BIN (spawn override)\n",
-    "state: <state_dir>/ordo/ (registry.json, briefs/, out/, logs/, pending/, verify-cache.json)"
+    "state: <state_dir>/ordo/ (registry.json, ordo.lock, briefs/, out/, logs/, pending/, verify-cache.json)\n",
+    "briefs: lands: and seam-owner: headers in first 10 lines; worker briefs require a fenced ## Verifiable check block"
 );
 
 fn parse_flags(args: Vec<String>) -> Result<(Option<String>, Vec<String>, BTreeMap<String, String>, HashSet<String>), OrdoError> {
@@ -101,30 +102,43 @@ fn start(paths: &OrdoPaths, pos: &[String], opts: &BTreeMap<String, String>) -> 
     registry::validate_role(role)?;
     registry::validate_slug(slug)?;
     let body = paths::read_stdin()?;
-    brief::validate(&body)?;
-    let mut reg = registry::refresh(paths)?;
+    brief::validate(&body, role)?;
     let key = registry::family(role, slug);
-    if reg.get(&key).is_some_and(registry::is_busy) {
-        return Err(OrdoError::new(1, format!("refusing: {} is already busy", key)));
-    }
-    let mut rec = new_record(paths, role, slug, opts)?;
-    rec.brief = Some(paths.briefs().join(format!("{}.md", key)).to_string_lossy().into_owned());
-    registry::touch(&mut rec);
-    reg.insert(key.clone(), rec);
-    registry::save(paths, &reg)?;
-    let pid = match spawn::spawn_agent(paths, &reg[&key], &body) {
+    let rec = new_record(paths, role, slug, opts)?;
+    lock::with_lock(paths, || {
+        let (mut reg, dirty) = lock::load_refreshed(paths)?;
+        if dirty {
+            registry::save(paths, &reg)?;
+        }
+        if reg.get(&key).is_some_and(|r| registry::is_busy(r, &key)) {
+            return Err(OrdoError::new(1, format!("refusing: {} is already busy", key)));
+        }
+        brief::write_brief(paths, &key, &body)?;
+        let mut rec = rec.clone();
+        rec.brief = Some(paths.briefs().join(format!("{}.md", key)).to_string_lossy().into_owned());
+        registry::touch(&mut rec);
+        reg.insert(key.clone(), rec);
+        registry::save(paths, &reg)
+    })?;
+    let pid = match spawn::spawn_agent(paths, &rec, &body) {
         Ok(pid) => pid,
         Err(e) => {
-            reg.remove(&key);
-            let _ = registry::save(paths, &reg);
+            let _ = lock::with_registry(paths, |reg| {
+                reg.remove(&key);
+                Ok(())
+            });
             return Err(e);
         }
     };
-    if let Some(rec) = reg.get_mut(&key) {
-        rec.pid = Some(pid);
-        registry::touch(rec);
-    }
-    registry::save(paths, &reg)?;
+    lock::with_registry(paths, |reg| {
+        if let Some(rec) = reg.get_mut(&key) {
+            if rec.pid.is_none() {
+                rec.pid = Some(pid);
+                registry::touch(rec);
+            }
+        }
+        Ok(())
+    })?;
     println!("started: {} pid {}", key, pid);
     Ok(())
 }
@@ -135,56 +149,94 @@ fn dispatch(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
     registry::validate_role(role)?;
     registry::validate_slug(slug)?;
     let body = paths::read_stdin()?;
-    brief::validate(&body)?;
-    let mut reg = registry::refresh(paths)?;
+    brief::validate(&body, role)?;
     let key = registry::family(role, slug);
-    if reg.get(&key).is_some_and(registry::is_busy) {
-        let pending = spawn::queue_pending(paths, &key, &body)?;
-        let rec = reg.entry(key.clone()).or_insert_with(|| {
+    let rec = lock::with_lock(paths, || {
+        let (mut reg, dirty) = lock::load_refreshed(paths)?;
+        if dirty {
+            registry::save(paths, &reg)?;
+        }
+        if reg.get(&key).is_some_and(|r| registry::is_busy(r, &key)) {
+            let pending = spawn::queue_pending(paths, &key, &body)?;
+            let rec = reg.entry(key.clone()).or_insert_with(|| {
+                let mut r = Record {
+                    family: key.clone(), name: key.clone(), role: role.to_string(),
+                    parent_id: caller_parent_id(), slug: slug.to_string(),
+                    status: "idle".into(), stage: "working".into(),
+                    workspace: role.to_string(), worktree: std::env::current_dir()
+                        .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+                    ..Record::default()
+                };
+                registry::touch(&mut r);
+                r
+            });
+            rec.pending = Some(pending);
+            registry::touch(rec);
+            registry::save(paths, &reg)?;
+            println!("queued: {}", key);
+            return Ok(None);
+        }
+        brief::write_brief(paths, &key, &body)?;
+        let mut rec = reg.remove(&key).unwrap_or_else(|| {
             let mut r = Record {
                 family: key.clone(), name: key.clone(), role: role.to_string(),
                 parent_id: caller_parent_id(), slug: slug.to_string(),
-                status: "idle".into(), stage: "working".into(),
-                workspace: role.to_string(), worktree: std::env::current_dir()
-                    .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+                workspace: role.to_string(),
+                worktree: std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
                 ..Record::default()
             };
             registry::touch(&mut r);
             r
         });
-        rec.pending = Some(pending);
-        registry::touch(rec);
+        rec.status = "working".into();
+        rec.stage = "working".into();
+        rec.brief = Some(paths.briefs().join(format!("{}.md", key)).to_string_lossy().into_owned());
+        rec.pending = None;
+        registry::touch(&mut rec);
+        reg.insert(key.clone(), rec.clone());
         registry::save(paths, &reg)?;
-        println!("queued: {}", key);
-        return Ok(());
-    }
-    let mut rec = reg.remove(&key).unwrap_or_else(|| {
-        let mut r = Record {
-            family: key.clone(), name: key.clone(), role: role.to_string(),
-            parent_id: caller_parent_id(), slug: slug.to_string(),
-            workspace: role.to_string(),
-            worktree: std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            ..Record::default()
-        };
-        registry::touch(&mut r);
-        r
-    });
-    let pid = spawn::spawn_agent(paths, &rec, &body)?;
-    rec.pid = Some(pid);
-    rec.status = "working".into();
-    rec.stage = "working".into();
-    rec.brief = Some(paths.briefs().join(format!("{}.md", key)).to_string_lossy().into_owned());
-    rec.pending = None;
-    registry::touch(&mut rec);
-    reg.insert(key.clone(), rec);
-    registry::save(paths, &reg)?;
+        Ok(Some(rec))
+    })?;
+    let Some(rec) = rec else { return Ok(()) };
+    let pid = match spawn::spawn_agent(paths, &rec, &body) {
+        Ok(pid) => pid,
+        Err(e) => {
+            let _ = lock::with_registry(paths, |reg| {
+                if let Some(cur) = reg.get_mut(&key) {
+                    if cur.pid.is_none() && cur.status == "working" {
+                        cur.status = "idle".into();
+                        cur.stage = "idle".into();
+                        cur.pending = None;
+                        registry::touch(cur);
+                    }
+                }
+                Ok(())
+            });
+            return Err(e);
+        }
+    };
+    lock::with_registry(paths, |reg| {
+        if let Some(cur) = reg.get_mut(&key) {
+            if cur.pid.is_none() {
+                cur.pid = Some(pid);
+                registry::touch(cur);
+            }
+        }
+        Ok(())
+    })?;
     println!("dispatched: {} pid {}", key, pid);
     Ok(())
 }
 
 fn status(paths: &OrdoPaths, flags: &HashSet<String>) -> Result<(), OrdoError> {
     spawn::promote_all(paths)?;
-    let reg: Registry = registry::load(paths)?;
+    let reg: Registry = lock::with_lock(paths, || {
+        let (reg, dirty) = lock::load_refreshed(paths)?;
+        if dirty {
+            registry::save(paths, &reg)?;
+        }
+        Ok(reg)
+    })?;
     if flags.contains("--json") {
         println!("{}", serde_json::to_string_pretty(&reg)
             .map_err(|e| OrdoError::new(1, format!("serialize registry: {}", e)))?);
@@ -200,27 +252,29 @@ fn status(paths: &OrdoPaths, flags: &HashSet<String>) -> Result<(), OrdoError> {
 
 fn retire(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
     let slug = get_arg(pos, 1, "<slug>")?;
-    let (key, rec) = registry::get_record(paths, slug)?;
-    if let Some(pid) = rec.pid {
-        if registry::pid_matches(pid, &key) {
-            #[cfg(unix)]
-            {
-                let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    registry::validate_slug(slug)?;
+    lock::with_registry(paths, |reg| {
+        let key = registry::find_key(reg, slug)
+            .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
+        if let Some(pid) = reg.get(&key).and_then(|r| r.pid) {
+            if registry::pid_matches(pid, &key) {
+                #[cfg(unix)]
+                {
+                    let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+                }
             }
         }
-    }
-    let mut reg = registry::load(paths)?;
-    if let Some(rec) = reg.get_mut(&key) {
-        rec.pid = None;
-        rec.pending = None;
-        rec.status = "idle".into();
-        rec.stage = "retired".into();
-        rec.retired = Some(paths::iso());
-        registry::touch(rec);
-    }
-    registry::save(paths, &reg)?;
-    println!("{} -> retired", key);
-    Ok(())
+        if let Some(rec) = reg.get_mut(&key) {
+            rec.pid = None;
+            rec.pending = None;
+            rec.status = "idle".into();
+            rec.stage = "retired".into();
+            rec.retired = Some(paths::iso());
+            registry::touch(rec);
+        }
+        println!("{} -> retired", key);
+        Ok(())
+    })
 }
 
 pub fn run(args: Vec<String>) -> Result<(), OrdoError> {

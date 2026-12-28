@@ -49,7 +49,7 @@ stdin `lands:`, `seam-owner:` in first 10 lines, then:
 1. **Decisions:** build/not, trade-off, green; planning: question, output shape.
 2. **Dossier:** `file:line` hooks, measured/recalled facts.
 3. **Boundaries:** owned/shared/off-limits; no restarts; scratch dir; live data read-only.
-4. **Verifiable check** (worker): one copy-paste single-line acceptance plus red-before-fix; Visual: Design; else self-contained. Proof: `rtk <cmd>`, compound `rtk bypass bash -c '...'`.
+4. **Verifiable check** (worker, required fenced `## Verifiable check` block): one copy-paste single-line acceptance plus red-before-fix; Visual: Design; else self-contained. Proof: `rtk <cmd>`, compound `rtk bypass bash -c '...'`.
 
 ## Roles and ownership
 
