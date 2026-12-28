@@ -27,3 +27,5 @@ mod ordo_context;
 mod ordo_queue;
 #[path = "../ordo_ui.rs"]
 mod ordo_ui;
+#[path = "../diffview.rs"]
+mod diffview;

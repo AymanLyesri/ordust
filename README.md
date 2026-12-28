@@ -59,6 +59,10 @@ Precedence for every field: CLI flag > environment > `${ORDUST_CONFIG:-~/.config
 
 State lives in `state.json` and session snapshots in `sessions/<agent_id>.jsonl` under `state_dir` (default `~/.local/state/ordust`).
 
+## Diff display
+
+`edit` and `write` include a unified diff of the actual before/after file in their tool result (also visible to the model); any unified diff in a tool result renders in the GUI transcript with old/new line numbers, 3 lines of context, and color coding: added lines green, deleted lines red, paired modified blocks blue, context muted. Large diffs are bounded and expandable with `Show more`; raw result text in sessions remains unchanged for search and copy.
+
 ## GUI controls
 
 - Command palette (`Ctrl+K`): centered modal with a filter prompt listing all GUI commands (label + key hint). Type to filter by label, key hint, command id or keywords; `Up`/`Down` wrap the selection, `Enter` runs the highlighted command, `Esc` or a backdrop click closes, and clicking a row runs it. Palette keyboard input is isolated from global shortcuts and slash commands while open. `?` (sidebar focus) or `F1` opens a scrollable keyboard-shortcuts overlay generated from the same `KEYMAP` source as the help string; scroll with `Up`/`Down`/`PgUp`/`PgDn` or the wheel and close with `Esc`, `F1`, `?` or a backdrop click.

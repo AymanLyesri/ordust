@@ -1,4 +1,4 @@
-use super::{context_tokens_with_ratio, messages_to_lines, shorten, EngineEvent, GuiState, TranscriptKind, TranscriptLine};
+use super::{context_tokens_with_ratio, diff_view::push_tool_result, messages_to_lines, shorten, EngineEvent, GuiState, TranscriptKind, TranscriptLine};
 use crate::load_session_history;
 
 impl GuiState {
@@ -26,8 +26,9 @@ impl GuiState {
             }
             EngineEvent::ToolResult { name, result } => {
                 added += (name.len() + result.len() + 3) / 4 + 1;
-                self.transcripts.entry(agent_id.to_string()).or_default()
-                    .push(TranscriptLine { kind: TranscriptKind::ToolResult, text: format!("{} {}", name, shorten(result, 400)) });
+                let lines = self.transcripts.entry(agent_id.to_string()).or_default();
+                let mut indices = Vec::new();
+                push_tool_result(lines, &mut indices, 0, name, result);
             }
             EngineEvent::Status(status) => {
                 let name = self.state.agents.iter().find(|a| a.id == agent_id)
