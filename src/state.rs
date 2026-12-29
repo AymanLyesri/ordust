@@ -46,6 +46,9 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
     let mut state = load_state_mode(state_dir, true)?;
     let mut dirty = false;
     for agent in &mut state.agents {
+        if agent.status == "working" && agent_run_alive(agent) {
+            continue;
+        }
         if agent.status == "working" || agent.status == "blocked" {
             agent.status = "idle".into();
             agent.pending_question = None;
@@ -88,6 +91,9 @@ pub fn merge_external_state(local: &mut State, disk: &State, local_active: &Hash
             changed = true;
         }
     }
+    let before = local.agents.len();
+    local.agents.retain(|a| local_active.contains(&a.id) || disk.agents.iter().any(|da| da.id == a.id));
+    changed |= local.agents.len() != before;
     changed
 }
 
@@ -200,6 +206,39 @@ pub fn format_tree(state: &State) -> String {
 fn next_created(state: &State) -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     state.agents.iter().map(|a| a.created).max().unwrap_or(0).max(now).saturating_add(1)
+}
+
+fn agent_pid_from_id(id: &str) -> Option<u32> {
+    id.split_once('-')?.0.strip_prefix('a')?.parse().ok()
+}
+
+pub fn agent_run_alive(agent: &Agent) -> bool {
+    agent_pid_from_id(&agent.id)
+        .is_some_and(|pid| crate::orchestration::registry::pid_matches(pid, &agent.name))
+}
+
+pub(crate) fn reusable_agent<'a>(
+    state: &'a State,
+    parent_id: Option<&str>,
+    name: &str,
+    workspace: &str,
+    state_dir: &Path,
+) -> Option<&'a Agent> {
+    state.agents.iter()
+        .filter(|a| {
+            a.name == name
+                && a.workspace == workspace
+                && a.parent_id.as_deref() == parent_id
+                && (matches!(a.status.as_str(), "idle" | "done" | "error" | "blocked")
+                    || (a.status == "working" && !agent_run_alive(a)))
+                && !a.session_file.is_empty()
+                && {
+                    let p = PathBuf::from(&a.session_file);
+                    let expected = state_dir.join("sessions").join(format!("{}.jsonl", a.id));
+                    p == expected || (p.is_absolute() && p.starts_with(state_dir.join("sessions")))
+                }
+        })
+        .max_by_key(|a| a.created)
 }
 
 pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str, workspace: &str, cwd: &Path, state_dir: &Path) -> Agent {

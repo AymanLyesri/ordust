@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-fn sse_frame(v: Value) -> String {
+pub(crate) fn sse_frame(v: Value) -> String {
     format!("data: {}\n\n", v)
 }
-fn text_frame(text: &str, finish: Option<&str>) -> String {
+pub(crate) fn text_frame(text: &str, finish: Option<&str>) -> String {
     sse_frame(json!({"choices": [{"delta": {"content": text}, "finish_reason": finish}]}))
 }
-fn tool_frame(index: usize, id: &str, name: &str, args: &str, finish: Option<&str>) -> String {
+pub(crate) fn tool_frame(index: usize, id: &str, name: &str, args: &str, finish: Option<&str>) -> String {
     sse_frame(json!({
         "choices": [{
             "delta": {"tool_calls": [{
@@ -29,22 +29,22 @@ fn tool_frame(index: usize, id: &str, name: &str, args: &str, finish: Option<&st
         }]
     }))
 }
-fn sse_response(frames: &[String]) -> String {
+pub(crate) fn sse_response(frames: &[String]) -> String {
     let body = format!("{}data: [DONE]\n\n", frames.join(""));
     format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(), body
     )
 }
-struct FakeServer {
-    url: String,
+pub(crate) struct FakeServer {
+    pub(crate) url: String,
     requests: Arc<Mutex<Vec<Value>>>,
     received: mpsc::Receiver<()>,
     gate: Option<mpsc::Sender<()>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 impl FakeServer {
-    fn start(responses: Vec<String>, gate_first: bool) -> Self {
+    pub(crate) fn start(responses: Vec<String>, gate_first: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -125,23 +125,23 @@ impl Drop for FakeServer {
         }
     }
 }
-struct Sandbox {
-    root: PathBuf,
-    state: PathBuf,
+pub(crate) struct Sandbox {
+    pub(crate) root: PathBuf,
+    pub(crate) state: PathBuf,
 }
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-fn sandbox(name: &str) -> Sandbox {
+pub(crate) fn sandbox(name: &str) -> Sandbox {
     let root = PathBuf::from("/tmp/ordust-scratch").join(format!("{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();
     Sandbox { root, state }
 }
-fn config(url: &str) -> Config {
+pub(crate) fn config(url: &str) -> Config {
     Config {
         permission_mode: ordust::PermissionMode::Yolo,
         base_url: url.to_string(),
@@ -168,7 +168,7 @@ fn config(url: &str) -> Config {
         max_cost_usd: None,
     }
 }
-fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, state: &Path, status: &str) -> ordust::Agent {
+pub(crate) fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, state: &Path, status: &str) -> ordust::Agent {
     ordust::Agent {
         id: id.into(),
         name: name.into(),
@@ -202,14 +202,14 @@ impl EventSink for VecSink {
         self.0.push(event);
     }
 }
-fn state_for(sb: &Sandbox) -> State {
+pub(crate) fn state_for(sb: &Sandbox) -> State {
     State {
         ui: Default::default(),
         workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     }
 }
-fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
+pub(crate) fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
     Arc::new(Runtime {
         state: Mutex::new(state), config: config(url), state_dir: state_dir.to_path_buf(),
         events: None, asks: Mutex::new(std::collections::HashMap::new()),

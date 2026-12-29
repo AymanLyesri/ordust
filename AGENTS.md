@@ -155,6 +155,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/packaging.rs` | desktop, icon, doc refs |
 | `tests/permission.rs` | permission modes, approvals |
 | `tests/provider_cost.rs` | fallback chain, cost guard |
+| `tests/engine/reuse.rs` | agent record reuse on resume |
 | `tests/command_palette.rs` | palette filter, help, contrast |
 | `tests/design_system.rs` | theme tokens, fonts, prefs |
 | `tests/gui_cancel.rs` | gui cancel, remove keys |
