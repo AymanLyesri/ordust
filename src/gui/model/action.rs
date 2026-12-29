@@ -39,6 +39,7 @@ pub enum Action {
     LandWorkspace { workspace_id: String, message: String },
     SetTheme { raw: String },
     SetFont { raw: String },
+    Reload { force: bool },
     ToggleInspect,
     SaveUi,
     CopyText(String),

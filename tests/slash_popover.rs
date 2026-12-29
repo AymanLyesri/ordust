@@ -93,6 +93,7 @@ fn typing_slash_opens_popover_with_filtered_items_and_descriptions() {
     assert_eq!(names[0], "/new");
     assert!(names.contains(&"/clear"));
     assert!(names.contains(&"/model"));
+    assert!(names.contains(&"/reload"));
     assert!(names.contains(&"/help"));
 
     v.input.clear();
@@ -248,6 +249,32 @@ fn slash_commands_export_verify_land_help_map_without_sending() {
     v.set_input("/help".into());
     assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
     assert!(v.status_line.contains("/new") && v.status_line.contains("/help"), "{}", v.status_line);
+    assert!(v.status_line.contains("/reload"), "{}", v.status_line);
+    assert!(v.input.is_empty());
+}
+
+#[test]
+fn slash_reload_maps_deferred_and_forced_actions_and_rejects_bad_args() {
+    let mut v = view("slash-reload");
+    v.set_input("/r".into());
+    let names: Vec<&str> = v.slash_items().iter().map(|c| c.name).collect();
+    assert_eq!(names, vec!["/reload"]);
+    assert!(v.slash_popover_visible());
+    let desc = v.slash_items()[0].description;
+    assert!(desc.contains("when idle") && desc.contains("now"), "{}", desc);
+
+    v.set_input("/reload".into());
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: false })));
+    v.set_input("/reload now".into());
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: true })));
+    v.set_input("/reload force".into());
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: true })));
+    v.set_input("/reload NOW".into());
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: true })));
+
+    v.set_input("/reload bogus".into());
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
+    assert!(v.status_line.contains("reload") && v.status_line.contains("unknown argument"), "{}", v.status_line);
     assert!(v.input.is_empty());
 }
 
