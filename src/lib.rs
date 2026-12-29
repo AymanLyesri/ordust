@@ -42,4 +42,4 @@ pub use metadata::{model_context_limit, model_context_limit_cancel, parse_contex
 pub use orchestration::{OrdoError, OrdoPaths, Record, Registry};
 pub use pricing::{estimate_cost, parse_pricing, Pricing};
 pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
-pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};
+pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Phase, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};

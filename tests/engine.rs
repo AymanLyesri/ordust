@@ -12,15 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-
 fn sse_frame(v: Value) -> String {
     format!("data: {}\n\n", v)
 }
-
 fn text_frame(text: &str, finish: Option<&str>) -> String {
     sse_frame(json!({"choices": [{"delta": {"content": text}, "finish_reason": finish}]}))
 }
-
 fn tool_frame(index: usize, id: &str, name: &str, args: &str, finish: Option<&str>) -> String {
     sse_frame(json!({
         "choices": [{
@@ -32,7 +29,6 @@ fn tool_frame(index: usize, id: &str, name: &str, args: &str, finish: Option<&st
         }]
     }))
 }
-
 fn sse_response(frames: &[String]) -> String {
     let body = format!("{}data: [DONE]\n\n", frames.join(""));
     format!(
@@ -40,7 +36,6 @@ fn sse_response(frames: &[String]) -> String {
         body.len(), body
     )
 }
-
 struct FakeServer {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
@@ -48,7 +43,6 @@ struct FakeServer {
     gate: Option<mpsc::Sender<()>>,
     handle: Option<thread::JoinHandle<()>>,
 }
-
 impl FakeServer {
     fn start(responses: Vec<String>, gate_first: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -117,12 +111,10 @@ impl FakeServer {
         });
         Self { url, requests, received, gate: if gate_first { Some(gate_tx) } else { None }, handle: Some(handle) }
     }
-
     fn requests(&self) -> Vec<Value> {
         self.requests.lock().unwrap().clone()
     }
 }
-
 impl Drop for FakeServer {
     fn drop(&mut self) {
         if let Some(g) = self.gate.take() {
@@ -133,18 +125,15 @@ impl Drop for FakeServer {
         }
     }
 }
-
 struct Sandbox {
     root: PathBuf,
     state: PathBuf,
 }
-
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-
 fn sandbox(name: &str) -> Sandbox {
     let root = PathBuf::from("/tmp/ordust-scratch").join(format!("{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -152,7 +141,6 @@ fn sandbox(name: &str) -> Sandbox {
     fs::create_dir_all(&state).unwrap();
     Sandbox { root, state }
 }
-
 fn config(url: &str) -> Config {
     Config {
         permission_mode: ordust::PermissionMode::Yolo,
@@ -180,7 +168,6 @@ fn config(url: &str) -> Config {
         max_cost_usd: None,
     }
 }
-
 fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, state: &Path, status: &str) -> ordust::Agent {
     ordust::Agent {
         id: id.into(),
@@ -198,7 +185,6 @@ fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd: &Path, st
         token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
     }
 }
-
 fn wait_until<F: Fn() -> bool>(cond: F) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -209,16 +195,13 @@ fn wait_until<F: Fn() -> bool>(cond: F) {
     }
     panic!("timed out waiting for condition");
 }
-
 #[derive(Default)]
 struct VecSink(Vec<EngineEvent>);
-
 impl EventSink for VecSink {
     fn emit(&mut self, event: EngineEvent) {
         self.0.push(event);
     }
 }
-
 fn state_for(sb: &Sandbox) -> State {
     State {
         ui: Default::default(),
@@ -226,7 +209,6 @@ fn state_for(sb: &Sandbox) -> State {
         agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
     }
 }
-
 fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
     Arc::new(Runtime {
         state: Mutex::new(state), config: config(url), state_dir: state_dir.to_path_buf(),
@@ -236,21 +218,16 @@ fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
         owned_agents: Mutex::new(std::collections::HashSet::new()),
     })
 }
-
 fn user_contents(req: &Value) -> Vec<String> {
     req["messages"].as_array().unwrap().iter()
         .filter(|m| m["role"] == "user")
         .map(|m| m["content"].as_str().unwrap_or("").to_string())
         .collect()
 }
-
 #[test]
 fn queued_prompt_delivered_at_turn_boundary() {
     let sb = sandbox("queue");
-    let server = FakeServer::start(vec![
-        sse_response(&[text_frame("FIRST", Some("stop"))]),
-        sse_response(&[text_frame("SECOND", Some("stop"))]),
-    ], true);
+    let server = FakeServer::start(vec![sse_response(&[text_frame("FIRST", Some("stop"))]), sse_response(&[text_frame("SECOND", Some("stop"))])], true);
     let state = state_for(&sb);
     let (engine, rx) = Engine::new(config(&server.url), state, sb.state.clone());
     assert!(engine.submit("a1", "first prompt").unwrap());
@@ -277,16 +254,12 @@ fn queued_prompt_delivered_at_turn_boundary() {
     }).collect();
     assert_eq!(dones, vec!["SECOND"]);
 }
-
 #[test]
 fn engine_emits_events_for_tool_turn() {
     let sb = sandbox("events");
     let file = sb.root.join("note.txt");
     let args = json!({"path": file.display().to_string(), "content": "event-body"}).to_string();
-    let server = FakeServer::start(vec![
-        sse_response(&[text_frame("Working: ", None), tool_frame(0, "c1", "write", &args, Some("tool_calls"))]),
-        sse_response(&[text_frame("ALL DONE", Some("stop"))]),
-    ], false);
+    let server = FakeServer::start(vec![sse_response(&[text_frame("Working: ", None), tool_frame(0, "c1", "write", &args, Some("tool_calls"))]), sse_response(&[text_frame("ALL DONE", Some("stop"))])], false);
     let state = state_for(&sb);
     let rt = runtime(&server.url, state, &sb.state);
     let a = rt.state.lock().unwrap().agents[0].clone();
@@ -312,7 +285,6 @@ fn engine_emits_events_for_tool_turn() {
     assert_eq!(String::from_utf8(stdout).unwrap(), "Working: ALL DONE");
     assert!(String::from_utf8(stderr).unwrap().contains("tool write:"));
 }
-
 #[test]
 fn continue_in_gui_loads_session_context() {
     let sb = sandbox("continue");
@@ -340,7 +312,6 @@ fn continue_in_gui_loads_session_context() {
     assert!(contents.contains(&"earlier answer"), "{:?}", contents);
     assert_eq!(contents.last(), Some(&"and now this"));
 }
-
 #[test]
 fn new_workspace_helper_creates_workspace_and_root_agent() {
     let sb = sandbox("newws");
@@ -359,7 +330,6 @@ fn new_workspace_helper_creates_workspace_and_root_agent() {
     assert_eq!(saved.agents.len(), 1);
     assert_eq!(saved.agents[0].id, agent.id);
 }
-
 #[test]
 fn channel_sink_tags_events_with_agent_id() {
     let (tx, rx) = mpsc::channel();
@@ -370,7 +340,6 @@ fn channel_sink_tags_events_with_agent_id() {
     assert_eq!(ev, EngineEvent::Status("working".into()));
     let _ = env::var("ORDUST_STATE_DIR").unwrap_or_else(|_| DEFAULT_BASE_URL.into());
 }
-
 #[test]
 fn run_root_reconciles_stale_working_agents() {
     let sb = sandbox("reconcile-run");
@@ -390,16 +359,12 @@ fn run_root_reconciles_stale_working_agents() {
     assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "idle");
     assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
 }
-
 #[test]
 fn bash_tool_passes_agent_id_and_state_dir() {
     let sb = sandbox("bash-env");
     let command = "printf '%s|%s' \"$ORDUST_AGENT_ID\" \"$ORDUST_STATE_DIR\"";
     let args = json!({"command": command}).to_string();
-    let server = FakeServer::start(vec![
-        sse_response(&[tool_frame(0, "c1", "bash", &args, Some("tool_calls"))]),
-        sse_response(&[text_frame("OK", Some("stop"))]),
-    ], false);
+    let server = FakeServer::start(vec![sse_response(&[tool_frame(0, "c1", "bash", &args, Some("tool_calls"))]), sse_response(&[text_frame("OK", Some("stop"))])], false);
     let state = state_for(&sb);
     let rt = runtime(&server.url, state, &sb.state);
     let a = rt.state.lock().unwrap().agents[0].clone();
@@ -411,7 +376,6 @@ fn bash_tool_passes_agent_id_and_state_dir() {
     }).unwrap();
     assert!(result.contains(&format!("a1|{}", sb.state.display())), "{}", result);
 }
-
 #[test]
 fn run_root_with_parent_links_child_and_sets_profile() {
     let sb = sandbox("parent-link");
@@ -435,7 +399,6 @@ fn run_root_with_parent_links_child_and_sets_profile() {
     assert_eq!(sys.matches("## Role profile: worker (source:").count(), 1, "{}", sys);
     assert!(!sys.contains("## Role profile: angel"), "{}", sys);
 }
-
 #[test]
 fn run_cli_with_parent_env_links_and_avoids_duplicate_profile() {
     let sb = sandbox("cli-parent");
@@ -468,7 +431,6 @@ fn run_cli_with_parent_env_links_and_avoids_duplicate_profile() {
     assert_eq!(sys.matches("## Role profile: worker (source:").count(), 1, "{}", sys);
     assert!(!sys.contains("## Role profile: angel"), "{}", sys);
 }
-
 #[test]
 fn run_root_json_skips_stale_reconcile_when_live_gui_exists() {
     let sb = sandbox("live-gui-run");
@@ -495,4 +457,34 @@ fn run_root_json_skips_stale_reconcile_when_live_gui_exists() {
     let saved = load_state(&sb.state).unwrap();
     assert_eq!(saved.agents.iter().find(|a| a.id == "stale").unwrap().status, "working");
     assert_eq!(saved.agents.iter().find(|a| a.name == "root").unwrap().status, "done");
+}
+#[test]
+fn submit_refuses_external_working_agent() {
+    let sb = sandbox("external-working");
+    let server = FakeServer::start(vec![sse_response(&[text_frame("SHOULD NOT RUN", Some("stop"))])], false);
+    let mut st = state_for(&sb);
+    st.agents[0].status = "working".into();
+    let (engine, _rx) = Engine::new(config(&server.url), st, sb.state.clone());
+    let err = engine.submit("a1", "duplicate prompt").unwrap_err();
+    assert!(err.contains("working"), "{}", err);
+    assert!(!engine.is_active("a1") && engine.queued_counts().is_empty());
+    assert!(server.requests().is_empty());
+}
+#[test]
+fn bash_and_verify_shells_have_null_stdin() {
+    let sb = sandbox("null-stdin");
+    let args = json!({"command": "readlink /proc/self/fd/0"}).to_string();
+    let server = FakeServer::start(vec![sse_response(&[tool_frame(0, "c1", "bash", &args, Some("tool_calls"))]), sse_response(&[text_frame("OK", Some("stop"))])], false);
+    let mut st = state_for(&sb);
+    st.workspaces[0].acceptance_cmd = Some("readlink /proc/self/fd/0".into());
+    let (engine, rx) = Engine::new(config(&server.url), st, sb.state.clone());
+    engine.submit("a1", "check stdin").unwrap();
+    wait_until(|| !engine.is_active("a1"));
+    let bash = rx.try_iter().find_map(|(_, e)| match e {
+        EngineEvent::ToolResult { name, result } if name == "bash" => Some(result), _ => None,
+    }).unwrap();
+    assert!(bash.contains("/dev/null"), "{}", bash);
+    let verified = engine.verify_workspace("w1", true).unwrap();
+    assert_eq!(verified.status, "passed", "{}", verified.output_tail);
+    assert!(verified.output_tail.contains("/dev/null"), "{}", verified.output_tail);
 }

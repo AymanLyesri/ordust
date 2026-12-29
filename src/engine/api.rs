@@ -49,6 +49,9 @@ impl Engine {
         if agent.status == "blocked" && agent.pending_approval.is_some() {
             return Err(format!("approval pending for agent {} (use approve)", agent_id));
         }
+        if agent.status == "working" && !self.is_active(agent_id) {
+            return Err(format!("agent {} is working in an external process", agent_id));
+        }
         let started = {
             let mut q = self.queue.lock().unwrap();
             if q.active.contains(agent_id) {
@@ -217,9 +220,7 @@ impl Engine {
             let profile = crate::profiles::resolve_child_profile(&parent.profile, Path::new(&parent.cwd), None, name)?;
             let mut child = crate::state::new_agent(&mut state, Some(parent.id.clone()), name, &parent.workspace, Path::new(&parent.cwd), &self.rt.state_dir);
             child.profile = profile;
-            if prompt.is_none() {
-                child.status = "idle".into();
-            }
+            child.status = "idle".into();
             state.agents.push(child.clone());
             save_state(&self.rt.state_dir, &state)?;
             child

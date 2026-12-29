@@ -3,7 +3,8 @@ use crate::common;
 use common::{sandbox, FakeServer, Reply};
 use ordust::gui::model::{
     hit_test, status_bar_text, wheel_scroll_lines, Action, ClickTarget, GuiState, InputAction,
-    KeyInput, LayoutGeometry, TreeRow, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH,
+    KeyInput, LayoutGeometry, Phase, TranscriptKind, TreeRow, LIVE_TOOL_OUTPUT_CAP,
+    WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH,
 };
 use ordust::{load_state, save_state, Engine, EngineEvent, Message};
 use std::fs;
@@ -79,6 +80,77 @@ fn wheel_delta_sign_is_inverted_for_content_scrolling() {
     assert!(!view.auto_follow);
     view.scroll_transcript(5);
     assert!(view.auto_follow);
+}
+
+#[test]
+fn thinking_and_live_tool_output_are_ephemeral_and_replace_cleanly() {
+    let sb = sandbox("live-ephemeral");
+    let mut state = two_ws_state();
+    state.agents[0].status = "working".into();
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
+    view.select_agent("a1");
+    let tokens_before = view.history_tokens.get("a1").copied().unwrap_or(0);
+
+    view.apply_event("a1", &EngineEvent::Phase(Phase::Thinking));
+    view.apply_event("a1", &EngineEvent::ThinkingDelta("checking ".into()));
+    view.apply_event("a1", &EngineEvent::ThinkingDelta("context".into()));
+    {
+        let lines = &view.transcripts["a1"];
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, TranscriptKind::Thinking);
+        assert_eq!(lines[0].text, "checking context");
+    }
+    assert_eq!(view.history_tokens.get("a1").copied().unwrap_or(0), tokens_before);
+
+    view.apply_event("a1", &EngineEvent::ToolCall { name: "bash".into(), arguments: r#"{"command":"cargo test"}"#.into() });
+    let tokens_after_call = view.history_tokens.get("a1").copied().unwrap_or(0);
+    view.apply_event("a1", &EngineEvent::ToolOutput { name: "bash".into(), chunk: "running...".into() });
+    view.apply_event("a1", &EngineEvent::ToolOutput { name: "bash".into(), chunk: " ok".into() });
+    {
+        let lines = &view.transcripts["a1"];
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1].kind, TranscriptKind::ToolCall);
+        assert_eq!(lines[2].kind, TranscriptKind::ToolOutput);
+        assert_eq!(lines[2].text, "running... ok");
+    }
+    assert_eq!(view.history_tokens.get("a1").copied().unwrap_or(0), tokens_after_call);
+
+    view.apply_event("a1", &EngineEvent::ToolResult { name: "bash".into(), result: "test result: ok".into() });
+    {
+        let lines = &view.transcripts["a1"];
+        assert!(lines.iter().all(|l| l.kind != TranscriptKind::ToolOutput));
+        assert_eq!(lines.iter().filter(|l| l.kind == TranscriptKind::ToolResult).count(), 1);
+    }
+    view.apply_event("a1", &EngineEvent::TextDelta("answer".into()));
+    assert_eq!(view.transcripts["a1"].last().unwrap().kind, TranscriptKind::Assistant);
+    assert!(view.transcripts["a1"].iter().any(|l| l.kind == TranscriptKind::Thinking));
+
+    view.apply_event("a1", &EngineEvent::Done("answer".into()));
+    assert!(view.transcripts["a1"].iter().all(|l| l.kind != TranscriptKind::Thinking));
+    assert!(view.transcripts["a1"].iter().all(|l| l.kind != TranscriptKind::ToolOutput));
+    assert!(!fs::read_to_string(sb.state.join("sessions/a1.jsonl")).unwrap_or_default().contains("checking context"));
+}
+
+#[test]
+fn ephemeral_rows_clear_on_blocked_error_and_tool_output_is_bounded() {
+    let sb = sandbox("live-ephemeral-cap");
+    let mut state = two_ws_state();
+    state.agents[0].status = "working".into();
+    let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
+    view.select_agent("a1");
+    view.apply_event("a1", &EngineEvent::ThinkingDelta("reasoning".into()));
+    view.apply_event("a1", &EngineEvent::ToolCall { name: "bash".into(), arguments: "{}".into() });
+    for _ in 0..40 {
+        view.apply_event("a1", &EngineEvent::ToolOutput { name: "bash".into(), chunk: "x".repeat(500) });
+    }
+    let output = view.transcripts["a1"].iter().find(|l| l.kind == TranscriptKind::ToolOutput).unwrap();
+    assert!(output.text.len() <= LIVE_TOOL_OUTPUT_CAP, "{}", output.text.len());
+    view.apply_event("a1", &EngineEvent::Status("blocked".into()));
+    assert!(view.transcripts["a1"].iter().all(|l| l.kind != TranscriptKind::Thinking && l.kind != TranscriptKind::ToolOutput));
+
+    view.apply_event("a1", &EngineEvent::ThinkingDelta("again".into()));
+    view.apply_event("a1", &EngineEvent::Error("boom".into()));
+    assert!(view.transcripts["a1"].iter().all(|l| l.kind != TranscriptKind::Thinking && l.kind != TranscriptKind::ToolOutput));
 }
 
 fn slash_key(view: &mut GuiState, text: &str) -> Action {

@@ -271,5 +271,6 @@ fn context_bar_renders_cells_and_thresholds() {
     let mut view = GuiState::with_model(fixture(&sb.root, &sb.state), &sb.state, "fake-model", 1000);
     view.history_tokens.insert("a1".into(), 800);
     let text = status_bar_text(&view);
-    assert!(text.contains("ctx 800/1000 (80.0%) [████████░░]"), "{}", text);
+    assert!(text.contains("ctx 800/1000 (80.0%)"), "{}", text);
+    assert!(!text.contains("[████████░░]"), "{}", text);
 }

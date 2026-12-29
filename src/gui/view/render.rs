@@ -51,12 +51,7 @@ impl Render for GuiView {
         } else {
             "❯  "
         };
-        let (status_left, status_bar, status_right, status_level) = status_bar_parts(&self.model);
-        let status_bar_color = match status_level {
-            2 => c.error,
-            1 => c.warn,
-            _ => c.muted,
-        };
+        let (status_left, _, status_right, _) = status_bar_parts(&self.model);
         div()
             .size_full()
             .relative()
@@ -198,8 +193,7 @@ impl Render for GuiView {
                                         .child(div().min_w(px(0.0)).truncate().text_color(c.accent)
                                             .child(crate::gui::model::INSPECT_HINT))
                                         .child(div().flex_shrink_0().text_color(c.muted).child("|")))
-                                    .child(div().min_w(px(0.0)).truncate().child(status_left))
-                                    .child(div().flex_shrink_0().text_color(status_bar_color).child(status_bar)),
+                                    .child(div().min_w(px(0.0)).truncate().child(status_left)),
                             )
                             .child(
                                 div().flex().items_center().justify_end().min_w(px(0.0)).flex_shrink_0().gap(px(6.0)).overflow_hidden()

@@ -97,7 +97,7 @@ fn status_bar_divides_left_and_right_cell_groups() {
     assert!(left.contains("yolo"));
     assert!(left.contains("idle"));
     assert!(left.contains("ctx "));
-    assert!(bar.starts_with('[') && bar.chars().count() == 12);
+    assert!(bar.is_empty(), "{}", bar);
     assert!(right.contains("tok/s"));
     assert!(right.contains("cache"));
     assert!(right.contains("↑") && right.contains("↓"));

@@ -23,7 +23,7 @@ use std::time::Instant;
 use crate::state::{append_session, ensure_workspace, new_agent, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
 use crate::pricing::estimate_cost;
-use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, Message, Runtime, State, ToolCall, Usage};
+use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, Message, Phase, Runtime, State, ToolCall, Usage};
 use crate::MAX_DEPTH;
 
 pub fn create_workspace(state_dir: &Path, state: &mut State, dir: &Path) -> Result<Agent, String> {
@@ -214,7 +214,13 @@ fn agent_loop(
             }
         }
         let started = Instant::now();
-        let response = request(config, &model, &messages, sink, &cancel)?;
+        let response = match request(config, &model, &messages, sink, &cancel) {
+            Ok(response) => response,
+            Err(e) => {
+                sink.emit(EngineEvent::Phase(Phase::Done));
+                return Err(e);
+            }
+        };
         let elapsed_ms = started.elapsed().as_millis();
         record_usage(rt, &ctx.id, &messages, &response.text, response.usage, Some(elapsed_ms));
         if let Some(cost_limit) = cost_limit {
@@ -242,6 +248,7 @@ fn agent_loop(
             }
         }
         if response.tool_calls.is_empty() {
+            sink.emit(EngineEvent::Phase(Phase::Done));
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
                 tool_calls: Some(response.tool_calls.clone()),
@@ -320,6 +327,7 @@ fn execute_calls(
     cancel: &AtomicBool,
     sink: &mut dyn EventSink,
 ) -> Result<(), String> {
+    sink.emit(EngineEvent::Phase(Phase::Executing));
     for (idx, call) in calls.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             cancel_tail(&calls[idx..], history, sink);
@@ -328,7 +336,7 @@ fn execute_calls(
         sink.emit(EngineEvent::ToolCall { name: call.function.name.clone(), arguments: call.function.arguments.clone() });
         let result = match check_approval(&call.function.name, &call.function.arguments, rt, ctx, cancel) {
             Approval::Proceed => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute_tool(&call.function.name, &call.function.arguments, rt, ctx, cancel)
+                execute_tool(&call.function.name, &call.function.arguments, rt, ctx, cancel, sink)
             })).unwrap_or_else(|_| format!("error: tool {} panicked", call.function.name)),
             Approval::Result(result) => result,
             Approval::Cancelled => {
