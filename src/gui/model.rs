@@ -38,13 +38,13 @@ pub use keymap::{bindings_for, help_text, question_key_captures, sidebar_keys, K
 pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
 pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
-pub use message_layout::{at_bottom, clamp_scroll_px, follow_after_scroll, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_after_delta, scroll_by_pixels, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, USER_BUBBLE_MAX_WIDTH};
+pub use message_layout::{at_bottom, clamp_scroll_px, follow_after_scroll, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_after_delta, scroll_by_pixels, transcript_band, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, TRANSCRIPT_ROW_ESTIMATE, TRANSCRIPT_ROW_GAP, USER_BUBBLE_MAX_WIDTH};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, phase_label, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG, LIVE_TOOL_OUTPUT_CAP};
-pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
+pub use tool_ux::{is_destructive_command, line_needs_toggle, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
 pub use mention::{collect_mention_files, MentionItem, MENTION_LIMIT, MENTION_ROW_HEIGHT};
@@ -384,12 +384,12 @@ impl GuiState {
     }
 
     pub fn follow_output(&mut self) {
-        self.scroll = self.transcript_lines().len();
+        self.scroll = self.transcript_len();
         self.auto_follow = true;
     }
 
     pub fn scroll_transcript(&mut self, delta: isize) {
-        let max = self.transcript_lines().len();
+        let max = self.transcript_len();
         let next = (self.scroll as isize).saturating_add(delta).clamp(0, max as isize) as usize;
         self.scroll = next;
         self.auto_follow = next == max;
@@ -445,12 +445,14 @@ impl GuiState {
         Action::Redraw
     }
 
+    pub fn active_lines(&self) -> Option<&[TranscriptLine]> {
+        self.selected_agent()
+            .and_then(|a| self.transcripts.get(&a.id))
+            .map(Vec::as_slice)
+    }
+
     pub fn transcript_lines(&self) -> Vec<TranscriptLine> {
-        let agent_id = match self.selected_agent() {
-            Some(a) => a.id.as_str(),
-            None => return Vec::new(),
-        };
-        self.transcripts.get(agent_id).cloned().unwrap_or_default()
+        self.active_lines().unwrap_or(&[]).to_vec()
     }
 
     pub fn transcript_len(&self) -> usize {

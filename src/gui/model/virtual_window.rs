@@ -17,13 +17,13 @@ pub fn visible_window(total: usize, scroll: usize, viewport_lines: usize, oversc
 
 impl GuiState {
     pub fn transcript_window(&self, viewport_lines: usize) -> (usize, Vec<TranscriptLine>) {
-        let lines = self.transcript_lines();
+        let lines = self.active_lines().unwrap_or(&[]);
         let (start, end) = visible_window(lines.len(), self.scroll, viewport_lines, TRANSCRIPT_OVERSCAN);
         (start, lines[start..end].to_vec())
     }
 
     pub fn visible_line_at_y(&self, y: f32, line_height: f32, viewport_lines: usize) -> Option<usize> {
-        let lines = self.transcript_lines();
+        let lines = self.active_lines().unwrap_or(&[]);
         let (start, end) = visible_window(lines.len(), self.scroll, viewport_lines, TRANSCRIPT_OVERSCAN);
         if start >= end || line_height <= 0.0 {
             return None;
