@@ -315,7 +315,7 @@ pub fn msg(role: &str, content: Option<&str>) -> Message {
         tool_calls: None,
         tool_call_id: None,
         name: None,
-        reasoning: None,
+        reasoning: None, images: None,
     }
 }
 

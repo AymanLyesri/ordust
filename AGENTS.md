@@ -40,7 +40,9 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/control/engine.rs` | control ops on engine |
 | `src/diff.rs` | line diff classification |
 | `src/pricing.rs` | price parsing, cache-aware cost math |
+| `src/image.rs` | image magic-byte detection, header dimensions, base64 encoder and vision part |
 | `src/metadata.rs` | `/models` context limit and pricing lookup |
+| `src/path.rs` | absolute path resolution for persisted image references |
 | `src/profiles.rs` | Ordo profile resolution |
 | `src/rebuild.rs` | self-rebuild and re-exec |
 | `src/engine.rs` | turn loop, usage accounting |
@@ -151,6 +153,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/cancel.rs` | turn, bash, blocked cancel |
 | `tests/engine.rs` | engine loop, events |
 | `tests/hardening.rs` | corrupt state, redaction |
+| `tests/image_tool.rs` | image read, magic bytes, base64, vision part, cap, missing path |
 | `tests/notifications.rs` | notify-send dedupe |
 | `tests/packaging.rs` | desktop, icon, doc refs |
 | `tests/permission.rs` | permission modes, approvals |

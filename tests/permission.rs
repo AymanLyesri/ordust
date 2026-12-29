@@ -236,7 +236,7 @@ fn reconcile_repairs_blocked_approval_and_orphan_tool_call() {
             }]),
             tool_call_id: None,
             name: None,
-            reasoning: None,
+            reasoning: None, images: None,
         },
     ];
     fs::create_dir_all(sb.state.join("sessions")).unwrap();

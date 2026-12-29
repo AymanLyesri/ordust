@@ -20,7 +20,7 @@ pub(crate) fn tool_schemas() -> Value {
             }, "required": ["command"]}
         }},
         {"type": "function", "function": {
-            "name": "read", "description": "Preferred over shell cat/head/tail/sed/less: read a file, optionally starting at line offset (1-based) and taking limit lines.",
+            "name": "read", "description": "Preferred over shell cat/head/tail/sed/less: read a file, optionally starting at line offset (1-based) and taking limit lines. PNG, JPEG, GIF and WebP images are attached for vision (up to 5 MB); no bash/PIL scripts needed.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
             }, "required": ["path"]}

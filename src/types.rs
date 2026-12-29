@@ -106,17 +106,34 @@ pub struct Message {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
 }
 
 impl Message {
     pub(crate) fn new(role: &str, content: Option<String>) -> Self {
-        Self { role: role.into(), content, tool_calls: None, tool_call_id: None, name: None, reasoning: None }
+        Self { role: role.into(), content, tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }
     }
 
     pub fn for_provider(&self) -> Value {
         let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(obj) = value.as_object_mut() {
             obj.remove("reasoning");
+            obj.remove("images");
+            if let Some(paths) = self.images.as_ref() {
+                let mut parts = Vec::new();
+                if let Some(text) = self.content.as_deref() {
+                    parts.push(serde_json::json!({"type": "text", "text": text}));
+                }
+                for path in paths {
+                    if let Some(part) = crate::image::image_part(path) {
+                        parts.push(part);
+                    }
+                }
+                if !parts.is_empty() {
+                    obj.insert("content".into(), Value::Array(parts));
+                }
+            }
         }
         value
     }

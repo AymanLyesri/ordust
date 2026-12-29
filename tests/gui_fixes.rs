@@ -289,7 +289,7 @@ fn external_reload_follows_selected_new_messages_without_yanking_pinned_scroll()
     assert!(view.select_agent("a1"));
     assert!(view.auto_follow);
 
-    let b1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("from worker".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None }]).unwrap();
+    let b1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("from worker".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }]).unwrap();
     fs::write(sb.state.join("sessions/b1.jsonl"), format!("{}\n", b1_line)).unwrap();
     view.reload_transcript("b1");
     assert!(view.auto_follow, "non-selected reload must not force follow state");
@@ -303,7 +303,7 @@ fn external_reload_follows_selected_new_messages_without_yanking_pinned_scroll()
     view.scroll_transcript(-1);
     let pinned = view.scroll;
     assert!(!view.auto_follow);
-    let a1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("later external".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None }]).unwrap();
+    let a1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("later external".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }]).unwrap();
     fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n", a1_line)).unwrap();
     view.reload_transcript("a1");
     assert!(!view.auto_follow, "external reload must not yank a pinned transcript");
