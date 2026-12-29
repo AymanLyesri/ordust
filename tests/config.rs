@@ -120,7 +120,7 @@ fn config_resolution_precedence_flags_env_file_defaults() {
     let default_cap = resolve(CliOverrides::default(), &default_env).unwrap();
     assert!(!default_cap.config.context_cap_explicit);
     assert_eq!(default_cap.config.context_cap, 1_000_000);
-    assert_eq!(DEFAULT_MAX_TURNS, 200);
+    assert_eq!(DEFAULT_MAX_TURNS, 1000);
     assert!(USAGE.contains("ORDUST_CONFIG") && USAGE.contains("OPENAI_API_KEY"));
 }
 
