@@ -359,7 +359,7 @@ impl GuiState {
             return agent.reported_cost;
         }
         let model = crate::profiles::agent_model(agent, &self.model);
-        crate::pricing::estimate_cost(self.pricing.get(&model), agent.prompt_tokens, agent.completion_tokens)
+        crate::pricing::estimate_cost(self.pricing.get(&model), agent.prompt_tokens, agent.completion_tokens, agent.cached_tokens)
             .unwrap_or(0.0)
     }
 

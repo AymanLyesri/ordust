@@ -135,10 +135,10 @@ fn pricing_parse_validates_and_cost_math_omitted_when_absent() {
         "pricing": {"m": {"input_per_mtok": 2.0, "output_per_mtok": 8.0}}
     });
     let parsed = parse_pricing(raw.get("pricing"), &cfg.display().to_string()).unwrap();
-    assert_eq!(parsed.get("m"), Some(&Pricing { input_per_mtok: 2.0, output_per_mtok: 8.0 }));
-    assert_eq!(estimate_cost(parsed.get("m"), 1_000_000, 500_000), Some(6.0));
-    assert_eq!(estimate_cost(None, 1_000_000, 500_000), None);
-    assert_eq!(estimate_cost(parsed.get("m"), 0, 0), Some(0.0));
+    assert_eq!(parsed.get("m"), Some(&Pricing { input_per_mtok: 2.0, output_per_mtok: 8.0, cache_read_per_mtok: None }));
+    assert_eq!(estimate_cost(parsed.get("m"), 1_000_000, 500_000, 0), Some(6.0));
+    assert_eq!(estimate_cost(None, 1_000_000, 500_000, 0), None);
+    assert_eq!(estimate_cost(parsed.get("m"), 0, 0, 0), Some(0.0));
 
     for bad in [
         serde_json::json!([]),

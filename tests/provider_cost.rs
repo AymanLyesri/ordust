@@ -185,7 +185,7 @@ fn cost_guard_warns_then_stops_before_next_request() {
     let server = FakeServer::start(vec![Reply::sse(&frames)]);
     let mut cfg = config(&server.url, 60_000);
     cfg.max_cost_usd = Some(0.001);
-    cfg.pricing.insert("deepseek-v4.1-flash".into(), Pricing { input_per_mtok: 1.0, output_per_mtok: 0.0 });
+    cfg.pricing.insert("deepseek-v4.1-flash".into(), Pricing { input_per_mtok: 1.0, output_per_mtok: 0.0, cache_read_per_mtok: None });
     let (engine, rx) = Engine::new(cfg, state_with(&sb.root, &sb.state), sb.state.clone());
     assert!(engine.submit("a1", "go").unwrap());
     wait_until(|| !engine.is_active("a1"), Duration::from_secs(5));
@@ -194,6 +194,42 @@ fn cost_guard_warns_then_stops_before_next_request() {
     assert!(has_event(&events, |e| matches!(e, EngineEvent::Error(err) if err.contains("cost budget exceeded"))), "{:?}", events);
     assert_eq!(server.requests().len(), 1);
     assert_eq!(load_state(&sb.state).unwrap().agents[0].status, "error");
+}
+
+#[test]
+fn cost_guard_uses_fetched_pricing_unless_config_prices_model() {
+    let sb = sandbox("pc-cost-fetched");
+    let frames = vec![usage_frame(1_000_000, 0), text_frame("ok", Some("stop"))];
+    let server = FakeServer::start(vec![Reply::sse(&frames)]);
+    let mut cfg = config(&server.url, 60_000);
+    cfg.model = "deepseek-v4.1-flash".into();
+    cfg.max_cost_usd = Some(0.01);
+    let (engine, rx) = Engine::new(cfg, state_with(&sb.root, &sb.state), sb.state.clone());
+    assert!(engine.submit("a1", "go").unwrap());
+    wait_until(|| !engine.is_active("a1"), Duration::from_secs(5));
+    assert_eq!(server.requests().len(), 1);
+    let events: Vec<_> = rx.try_iter().collect();
+    assert!(!has_event(&events, |e| matches!(e, EngineEvent::Error(_))), "{:?}", events);
+
+    let sb2 = sandbox("pc-cost-fetched-override");
+    let frames2 = vec![
+        usage_frame(1_000_000, 0),
+        tool_frame(0, Some("c1"), Some("read"), Some("{\"path\":\"/nonexistent-cost-guard\"}"), Some("tool_calls")),
+    ];
+    let server2 = FakeServer::start(vec![Reply::sse(&frames2)]);
+    let mut cfg2 = config(&server2.url, 60_000);
+    cfg2.model = "deepseek-v4.1-flash".into();
+    cfg2.max_cost_usd = Some(0.01);
+    let _ = ordust::model_pricing(&cfg2, "deepseek-v4.1-flash");
+    cfg2.pricing.insert("deepseek-v4.1-flash".into(), Pricing {
+        input_per_mtok: 10.0, output_per_mtok: 10.0, cache_read_per_mtok: None,
+    });
+    let (engine2, rx2) = Engine::new(cfg2, state_with(&sb2.root, &sb2.state), sb2.state.clone());
+    assert!(engine2.submit("a1", "go").unwrap());
+    wait_until(|| !engine2.is_active("a1"), Duration::from_secs(5));
+    let events: Vec<_> = rx2.try_iter().collect();
+    assert!(has_event(&events, |e| matches!(e, EngineEvent::Notice(n) if n.contains("cost warning: 90% of max_cost_usd used ($10.0000/$0.0100)"))), "{:?}", events);
+    assert!(server2.requests().len() >= 1);
 }
 
 #[test]

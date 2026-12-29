@@ -39,8 +39,8 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/control.rs` | control socket protocol |
 | `src/control/engine.rs` | control ops on engine |
 | `src/diff.rs` | line diff classification |
-| `src/pricing.rs` | price parsing, cost math |
-| `src/metadata.rs` | model context limit lookup |
+| `src/pricing.rs` | price parsing, cache-aware cost math |
+| `src/metadata.rs` | `/models` context limit and pricing lookup |
 | `src/profiles.rs` | Ordo profile resolution |
 | `src/rebuild.rs` | self-rebuild and re-exec |
 | `src/engine.rs` | turn loop, usage accounting |

@@ -401,5 +401,7 @@ fn session_cost(config: &Config, agent: &Agent) -> f64 {
         return agent.reported_cost;
     }
     let model = crate::profiles::agent_model(agent, &config.model);
-    estimate_cost(config.pricing.get(&model), agent.prompt_tokens, agent.completion_tokens).unwrap_or(0.0)
+    let pricing = config.pricing.get(&model).cloned()
+        .or_else(|| crate::metadata::model_pricing(config, &model));
+    estimate_cost(pricing.as_ref(), agent.prompt_tokens, agent.completion_tokens, agent.cached_tokens).unwrap_or(0.0)
 }

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub struct Pricing {
     pub input_per_mtok: f64,
     pub output_per_mtok: f64,
+    pub cache_read_per_mtok: Option<f64>,
 }
 
 fn number(v: &Value, key: &str, path: &str) -> Result<f64, String> {
@@ -26,14 +27,28 @@ pub fn parse_pricing(value: Option<&Value>, path: &str) -> Result<HashMap<String
             .ok_or_else(|| format!("invalid \"pricing\" in config file {}: missing input_per_mtok for model {}", path, model))?;
         let output = obj.get("output_per_mtok")
             .ok_or_else(|| format!("invalid \"pricing\" in config file {}: missing output_per_mtok for model {}", path, model))?;
+        let cache_read = obj.get("cache_read_per_mtok")
+            .map(|v| number(v, "cache_read_per_mtok", path))
+            .transpose()?;
         out.insert(model.clone(), Pricing {
             input_per_mtok: number(input, "input_per_mtok", path)?,
             output_per_mtok: number(output, "output_per_mtok", path)?,
+            cache_read_per_mtok: cache_read,
         });
     }
     Ok(out)
 }
 
-pub fn estimate_cost(pricing: Option<&Pricing>, prompt_tokens: u64, completion_tokens: u64) -> Option<f64> {
-    pricing.map(|p| (prompt_tokens as f64 * p.input_per_mtok + completion_tokens as f64 * p.output_per_mtok) / 1_000_000.0)
+pub fn estimate_cost(
+    pricing: Option<&Pricing>,
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    cached_tokens: u64,
+) -> Option<f64> {
+    pricing.map(|p| {
+        let cached = cached_tokens.min(prompt_tokens);
+        let uncached = prompt_tokens - cached;
+        let cache_rate = p.cache_read_per_mtok.unwrap_or(p.input_per_mtok);
+        (uncached as f64 * p.input_per_mtok + cached as f64 * cache_rate + completion_tokens as f64 * p.output_per_mtok) / 1_000_000.0
+    })
 }
