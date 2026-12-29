@@ -224,7 +224,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 - `ordust rebuild` replaces the binary and `ordust reload` re-execs the GUI; Rust cannot hot-patch process memory, so state survives by re-exec.
 - Scratch only: `/tmp/ordust-scratch` or `/tmp/ordust-*`; never touch real `~/.config/ordust`, `~/.local/state/ordust` or `~/.local/share`.
 - Bundled `assets/ordo/` markdown is canonical and preloaded; `~/.agents` Ordo core and skill overrides are ignored, local profiles override via `.ordust/agents`.
-- Effective model precedence: `Agent.model` override > profile frontmatter `models:` (strip `provider/` prefix and `:level` suffix, preserve case) > `config.model`; resolved via `profiles::agent_model` across requests, compaction, cost, GUI and CLI.
+- Model: `Agent.model` > profile frontmatter `models:` (strip `provider/` and `:level`) > `config.model` via `profiles::agent_model`.
 - Every tool result is bounded by `tool_output_cap` (default and hard max 51200 bytes) plus 2000 lines, with omitted-byte markers.
-- Streaming UX: `ThinkingDelta`/`ToolOutput`/`Phase` are ephemeral (not in JSONL/tokens); muted `thinking `/`output ` rows update in place, clear on ToolResult/blocked/error/Done. Status bar swaps only working glyph+word for sending/sent/thinking/replying/executing/done; ctx bar removed (`ctx N/M (P%)` stays).
-- Harness: stdin null safe; `Engine::submit` guards external-working; fake-agent scripts bounded.
+- Streaming UX: `ThinkingDelta`/`ToolOutput`/`Phase` ephemeral; thinking/output rows replace on ToolResult/Done; status bar working -> phases, ctx bar removed (`ctx N/M (P%)` stays).
+- Harness: null stdin shells; submit refuses external working; fake-agent watchdog 120s.

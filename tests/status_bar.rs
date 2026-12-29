@@ -185,7 +185,7 @@ fn status_bar_shows_working_phases_and_no_context_bar() {
     let (left, bar, right, _) = status_bar_parts(&v);
     assert!(bar.is_empty(), "ctx bar must be removed: {}", bar);
     assert!(left.contains("ctx 250/1000 (25.0%) "), "{}", left);
-    assert!(left.contains("opencode/fake-model | yolo |") && left.contains("| angel |"), "{}", left);
+    assert!(left.contains("opencode/deepseek-v4.1-flash | yolo |") && left.contains("| angel |"), "{}", left);
     assert!(right.contains("0.0 tok/s") && right.contains("↑200 ↓50") && right.contains("0 queued") && right.contains("/work/proj"), "{}", right);
     assert!(!status_bar_text(&v).contains('█') && !status_bar_text(&v).contains('░'));
 
