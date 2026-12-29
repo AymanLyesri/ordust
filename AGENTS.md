@@ -5,7 +5,7 @@ Budget: this file stays <= 16384 bytes (`wc -c AGENTS.md`). It is injected into 
 ## Rules
 
 - Shared Cargo target is mandatory: every worktree uses `/home/ayman/Projects/ordust/target` via checked-in `.cargo/config.toml` (`[build] target-dir`) and its `target` symlink. Never create per-worktree/tmp target dirs (`/tmp/ordust-*-target`). Before running Cargo, verify `readlink -f target` points at the main target.
-- Compile budget: `.cargo/config.toml` sets `jobs = 1` on the shared target; keep it. Iterate with targeted tests (`cargo test --test <group> <module>::`) and run full `cargo test` + `cargo build --release` once as the final serial gate on `master`. Worktree workers run ONLY targeted tests (and optional debug `cargo build` with `scripts/screenshot.sh ... target/debug/ordust` for screenshots) and NEVER run `cargo build --release`: the shared target release binary is the user's installed `ordust`, and a worktree release build overwrites it with that branch's code. Only Angel rebuilds release on `master` after merging. Never run heavy Cargo builds from multiple worktrees concurrently and never override `CARGO_TARGET_DIR` away from the shared target.
+- Compile budget: `.cargo/config.toml` sets `jobs = 4` on the shared target; keep it. Iterate with targeted tests (`cargo test --test <group> <module>::`) and run full `cargo test` + `cargo build --release` once as the final serial gate on `master`. Worktree workers run ONLY targeted tests (and optional debug `cargo build` with `scripts/screenshot.sh ... target/debug/ordust` for screenshots) and NEVER run `cargo build --release`: the shared target release binary is the user's installed `ordust`, and a worktree release build overwrites it with that branch's code. Only Angel rebuilds release on `master` after merging. Never run heavy Cargo builds from multiple worktrees concurrently and never override `CARGO_TARGET_DIR` away from the shared target.
 - No comments in code (`//`, `///`, `/* */`) in `src/` or `tests/`.
 - Any source or test file over 500 lines must be split into submodules; keep the public API re-exported from the crate root so `main.rs` and tests keep compiling unchanged.
 - Green gate before each commit: `cargo test` exit 0, `cargo build --release` exit 0, `grep -rnE '^\s*(//|/\*|\*)' src tests` empty, every `.rs` file <= 500 lines, and `AGENTS.md` + `README.md` updated.
@@ -218,7 +218,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 
 - Prompt order: base, Tool use policy, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap per section, missing files skipped.
 - Config precedence everywhere: CLI flag > env > JSON config > default; config errors exit before any window is created.
-- Shared Cargo target with `jobs = 1`; only `master` rebuilds the release binary, worktrees run targeted tests only.
+- Shared Cargo target with `jobs = 4`; only `master` rebuilds the release binary, worktrees run targeted tests only.
 - Tests: `autotests = false`; harnesses `core`, `engine`, `gui`, `features` include test files as modules, so names are module-qualified.
 - Ordo state: `<state_dir>/ordo/` holds registry and lock files, briefs, out, logs, pending, verify cache.
 - `ordust rebuild` replaces the binary and `ordust reload` re-execs the GUI; Rust cannot hot-patch process memory, so state survives by re-exec.
