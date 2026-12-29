@@ -32,8 +32,11 @@ impl GuiState {
             }
             EngineEvent::ToolCall { name, arguments } => {
                 added += (name.len() + arguments.len() + 3) / 4 + 1;
-                self.transcripts.entry(agent_id.to_string()).or_default()
-                    .push(TranscriptLine { kind: TranscriptKind::ToolCall, text: tool_call_display(name, arguments) });
+                let text = tool_call_display(name, arguments);
+                if !text.is_empty() {
+                    self.transcripts.entry(agent_id.to_string()).or_default()
+                        .push(TranscriptLine { kind: TranscriptKind::ToolCall, text });
+                }
             }
             EngineEvent::ToolOutput { chunk, .. } => {
                 let lines = self.transcripts.entry(agent_id.to_string()).or_default();

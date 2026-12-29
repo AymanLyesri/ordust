@@ -60,7 +60,8 @@ pub(crate) fn tool_schemas() -> Value {
         {"type": "function", "function": {
             "name": "ask_user", "description": "Ask the human user a question and pause this turn until they reply.",
             "parameters": {"type": "object", "properties": {
-                "question": {"type": "string"}
+                "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}}
             }, "required": ["question"]}
         }}
     ])

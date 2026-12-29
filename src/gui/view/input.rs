@@ -9,7 +9,8 @@ impl GuiView {
     pub(super) fn on_drop_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         let actions = self.model.drop_paths(paths.paths());
         if actions.is_empty() {
-            self.sync_input_state(&self.model.input, window, cx);
+            let value = self.model.input.clone();
+            self.sync_input_state(&value, window, cx);
             cx.notify();
             return;
         }

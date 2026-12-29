@@ -5,6 +5,9 @@ pub const BASH_TOOL_BG: u32 = 0x1E1E1E;
 pub const LIVE_TOOL_OUTPUT_CAP: usize = 4000;
 
 pub fn tool_call_display(name: &str, arguments: &str) -> String {
+    if name == "ask_user" {
+        return String::new();
+    }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
         if name == "bash" {
             if let Some(command) = value.get("command").and_then(|v| v.as_str()) {
@@ -80,11 +83,11 @@ pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>,
                 }
                 if let Some(calls) = &m.tool_calls {
                     for c in calls {
-                        lines.push(TranscriptLine {
-                            kind: TranscriptKind::ToolCall,
-                            text: tool_call_display(&c.function.name, &c.function.arguments),
-                        });
-                        indices.push(Some(index));
+                        let text = tool_call_display(&c.function.name, &c.function.arguments);
+                        if !text.is_empty() {
+                            lines.push(TranscriptLine { kind: TranscriptKind::ToolCall, text });
+                            indices.push(Some(index));
+                        }
                     }
                 }
             }

@@ -49,6 +49,7 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
         if agent.status == "working" || agent.status == "blocked" {
             agent.status = "idle".into();
             agent.pending_question = None;
+            agent.pending_options.clear();
             agent.pending_approval = None;
             dirty = true;
             repair_orphan_session(state_dir, &agent.id)?;
@@ -214,6 +215,7 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: None,
+        pending_options: Vec::new(),
         pending_approval: None,
         token_ratio: 1.0,
         model: None,
@@ -225,11 +227,12 @@ pub(crate) fn new_agent(state: &mut State, parent_id: Option<String>, name: &str
     }
 }
 
-pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str) {
+pub(crate) fn set_blocked(rt: &Runtime, id: &str, question: &str, options: Vec<String>) {
     let mut state = rt.state.lock().unwrap();
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = "blocked".into();
         a.pending_question = Some(question.to_string());
+        a.pending_options = options;
         a.pending_approval = None;
     }
     drop(state);
@@ -242,6 +245,7 @@ pub(crate) fn set_blocked_approval(rt: &Runtime, id: &str, approval: &PendingApp
         a.status = "blocked".into();
         a.pending_approval = Some(approval.clone());
         a.pending_question = None;
+        a.pending_options.clear();
     }
     drop(state);
     let _ = rt.save_state();
@@ -252,6 +256,7 @@ pub(crate) fn set_idle(rt: &Runtime, id: &str) {
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = "idle".into();
         a.pending_question = None;
+        a.pending_options.clear();
         a.pending_approval = None;
     }
     drop(state);
@@ -263,6 +268,7 @@ pub(crate) fn set_status(rt: &Runtime, id: &str, status: &str) {
     if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
         a.status = status.to_string();
         a.pending_question = None;
+        a.pending_options.clear();
         a.pending_approval = None;
     }
     drop(state);

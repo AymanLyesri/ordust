@@ -30,6 +30,7 @@ fn agent(status: &str, question: Option<&str>, approval: Option<(&str, &str)>) -
         prompt_tokens: 0,
         completion_tokens: 0,
         pending_question: question.map(str::to_string),
+        pending_options: Vec::new(),
         pending_approval: approval.map(|(tool, summary)| ordust::PendingApproval {
             tool: tool.into(),
             summary: summary.into(),

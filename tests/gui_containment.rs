@@ -21,7 +21,7 @@ fn state_with_long_fields() -> State {
             created: 1,
             prompt_tokens: 123,
             completion_tokens: 456,
-            pending_question: Some("q".repeat(300)),
+            pending_question: Some("q".repeat(300)), pending_options: Vec::new(),
             pending_approval: None,
             token_ratio: 1.0,
             model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
