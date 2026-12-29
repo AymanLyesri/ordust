@@ -82,7 +82,7 @@ fn verify_cache_dirty_tree_miss() {
 }
 
 #[test]
-fn land_fresh_verify_commit_and_nothing_to_commit() {
+fn land_fresh_verify_commit_and_clean_head() {
     let dir = scratch("land");
     let state = dir.join("state");
     let repo = dir.join("repo");
@@ -112,9 +112,18 @@ fn land_fresh_verify_commit_and_nothing_to_commit() {
     let landed2 = ordo(&state, &["land", "land-one"], None, None);
     assert!(landed2.status.success(), "{}", text(&landed2));
     assert_eq!(String::from_utf8_lossy(&git(&repo, &["log", "-1", "--pretty=%s"]).stdout).trim(), "from-report-trailer");
-    let none = ordo(&state, &["land", "land-one"], None, None);
-    assert!(!none.status.success());
-    assert!(text(&none).contains("nothing to commit"));
+    let head = String::from_utf8_lossy(&git(&repo, &["rev-parse", "HEAD"]).stdout).trim().to_string();
+    let clean = ordo(&state, &["land", "land-one"], None, None);
+    assert!(clean.status.success(), "{}", text(&clean));
+    assert!(text(&clean).contains(&format!("landed worker-land-one in {} (from-report-trailer)", &head[..7])), "{}", text(&clean));
+    assert_eq!(String::from_utf8_lossy(&git(&repo, &["rev-parse", "HEAD"]).stdout).trim(), head);
+    let subjects = String::from_utf8_lossy(&git(&repo, &["log", "--pretty=%s"]).stdout).to_string();
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), vec!["from-report-trailer", "custom land msg", "init"]);
+    assert_eq!(registry(&state)["worker-land-one"]["stage"], "shipped");
+    let again = ordo(&state, &["land", "land-one", "--commit", "ignored"], None, None);
+    assert!(again.status.success(), "{}", text(&again));
+    assert!(text(&again).contains("(from-report-trailer)"), "{}", text(&again));
+    assert_eq!(String::from_utf8_lossy(&git(&repo, &["rev-parse", "HEAD"]).stdout).trim(), head);
     assert_eq!(registry(&state)["worker-land-one"]["stage"], "shipped");
 }
 
