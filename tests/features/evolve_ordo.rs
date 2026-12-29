@@ -90,7 +90,9 @@ pub fn wait_dead(pid: u64) {
 
 pub fn fake_agent(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("fake-agent.sh");
-    fs::write(&path, body).unwrap();
+    let body = body.strip_prefix("#!/bin/bash\n").unwrap_or(body);
+    let script = format!("#!/bin/bash\n(sleep 120; grep -qa fake-agent.sh /proc/$$/cmdline 2>/dev/null && kill -9 $$ 2>/dev/null) >/dev/null 2>&1 </dev/null &\n_wd=$!\ntrap 'kill $_wd 2>/dev/null' EXIT\n{}\n", body);
+    fs::write(&path, script).unwrap();
     let mut perms = fs::metadata(&path).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&path, perms).unwrap();
@@ -367,4 +369,16 @@ fn report_validation_rotation_and_stage() {
     let done = ordo(&state, &["report", "worker", "rep-one"], Some(&report("done", "all green")), None);
     assert!(done.status.success());
     assert_eq!(registry(&state)["worker-rep-one"]["stage"], "done");
+}
+
+#[test]
+fn verify_acceptance_uses_null_stdin() {
+    let state = scratch("verify-stdin").join("state");
+    let start = ordo(&state, &["start", "worker", "stdin-one",
+        "--acceptance-cmd", "readlink /proc/self/fd/0", "--acceptance-timeout", "10"],
+        Some(&brief("STDIN")), Some("/bin/true"));
+    assert!(start.status.success(), "{}", text(&start));
+    let out = ordo(&state, &["verify", "stdin-one"], None, None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("/dev/null"), "{}", text(&out));
 }

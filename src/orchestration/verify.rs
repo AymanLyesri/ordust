@@ -37,7 +37,7 @@ fn tail(text: &str) -> String {
 pub fn run_acceptance(cmd: &str, cwd: &str, timeout_s: u64) -> (Option<i32>, String, bool) {
     let mut command = Command::new("bash");
     command.arg("-lc").arg(cmd).current_dir(cwd)
-        .stdout(Stdio::piped()).stderr(Stdio::piped());
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
