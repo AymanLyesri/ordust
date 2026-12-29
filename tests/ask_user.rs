@@ -8,6 +8,10 @@ fn ask_frame(id: &str, question: &str) -> String {
     tool_frame(0, Some(id), Some("ask_user"), Some(&json!({"question": question}).to_string()), Some("tool_calls"))
 }
 
+fn ask_with_options_frame(id: &str, question: &str, options: &[&str]) -> String {
+    tool_frame(0, Some(id), Some("ask_user"), Some(&json!({"question": question, "options": options}).to_string()), Some("tool_calls"))
+}
+
 fn ask_state(sb: &Sandbox) -> State {
     state_with(&sb.root, &sb.state)
 }
@@ -59,6 +63,37 @@ fn ask_user_persists_blocked_state_and_reply_resumes_turn() {
     assert_eq!(tool_msgs[0]["content"], "8080");
     let vals: Vec<Value> = reqs[1]["messages"].as_array().unwrap().iter().cloned().collect();
     assert_no_orphans(&vals);
+}
+
+#[test]
+fn ask_user_options_schema_and_persisted_pending_options() {
+    let sb = sandbox("ask-options");
+    let server = FakeServer::start(vec![
+        Reply::sse(&[ask_with_options_frame("c1", "Which port should I use?", &["8080", "9090"])]),
+        Reply::sse(&[text_frame("Using port 8080", Some("stop"))]),
+    ]);
+    let (engine, rx) = Engine::new(config(&server.url, 60_000), ask_state(&sb), sb.state.clone());
+    assert!(engine.submit("a1", "set up server").unwrap());
+    wait_until(|| load_state(&sb.state).unwrap().agents.iter().any(|a| a.status == "blocked"));
+    let saved = load_state(&sb.state).unwrap();
+    assert_eq!(saved.agents[0].pending_question.as_deref(), Some("Which port should I use?"));
+    assert_eq!(saved.agents[0].pending_options, vec!["8080", "9090"]);
+
+    let tools = server.stream_requests()[0]["tools"].as_array().unwrap().clone();
+    let schema = tools.iter().find(|t| t["function"]["name"] == "ask_user").unwrap()["function"]["parameters"].clone();
+    assert_eq!(schema["required"], json!(["question"]));
+    assert_eq!(schema["properties"]["options"]["type"], json!("array"));
+    assert_eq!(schema["properties"]["options"]["items"]["type"], json!("string"));
+
+    assert!(engine.reply("a1", "8080").unwrap());
+    wait_until(|| !engine.is_active("a1"));
+    let saved = load_state(&sb.state).unwrap();
+    assert_eq!(saved.agents[0].status, "done");
+    assert_eq!(saved.agents[0].pending_question, None);
+    assert!(saved.agents[0].pending_options.is_empty());
+    let events: Vec<(String, EngineEvent)> = rx.try_iter().collect();
+    assert!(events.iter().any(|(_, e)| matches!(e,
+        EngineEvent::ToolResult { name, result } if name == "ask_user" && result == "8080")));
 }
 
 #[test]
