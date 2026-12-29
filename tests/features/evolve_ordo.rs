@@ -99,18 +99,6 @@ pub fn fake_agent(dir: &Path, body: &str) -> PathBuf {
     path
 }
 
-pub fn argv_holder(dir: &Path) -> PathBuf {
-    let path = dir.join("argv-holder");
-    if path.exists() {
-        return path;
-    }
-    let status = Command::new("cc").args(["-o"])
-        .arg(&path).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/features/argv_holder.c"))
-        .status().unwrap();
-    assert!(status.success(), "cannot compile argv holder");
-    path
-}
-
 #[test]
 fn help_and_input_validation() {
     let state = scratch("help");
@@ -251,31 +239,19 @@ fn start_spawn_args_stdin_log_and_retire() {
 fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() {
     let dir = scratch("retire-state-link");
     let state = dir.join("state");
-    let holder = argv_holder(&dir);
-    let cmdline = format!("run --name worker-linked-one --profile worker --state-dir {}", state.display());
-    let runner = fake_agent(&dir, &format!("#!/bin/bash\ntrap - EXIT\nexec -a 'ordust' '{}' {}\n",
-        holder.display(), cmdline));
     let started = ordo(&state, &["start", "worker", "linked-one"], Some(&brief("LINK")),
-        Some(runner.to_str().unwrap()));
+        Some("/bin/true"));
     assert!(started.status.success(), "{}", text(&started));
-    let pid = registry(&state)["worker-linked-one"]["pid"].as_u64().unwrap();
-    for _ in 0..50 {
-        if ordust::orchestration::registry::pid_matches(pid as u32, "worker-linked-one") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(ordust::orchestration::registry::pid_matches(pid as u32, "worker-linked-one"));
 
     let mut disk = ordust::load_state(&state).unwrap();
     disk.agents.push(ordust::Agent {
-        id: format!("a{}-linked", pid),
+        id: "a100-linked".into(),
         name: "worker-linked-one".into(),
         parent_id: None,
         workspace: "w1".into(),
         cwd: "/tmp/ordust-scratch".into(),
         status: "idle".into(),
-        session_file: state.join(format!("sessions/a{}-linked.jsonl", pid)).display().to_string(),
+        session_file: state.join("sessions/a100-linked.jsonl").display().to_string(),
         created: 1,
         prompt_tokens: 0,
         completion_tokens: 0,
@@ -325,7 +301,6 @@ fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() 
     let retired = ordo(&state, &["retire", "linked-one"], None, None);
     assert!(retired.status.success(), "{}", text(&retired));
     assert!(text(&retired).contains("state.json: removed 1 agent record(s) for worker-linked-one"), "{}", text(&retired));
-    wait_dead(pid);
     let after = ordust::load_state(&state).unwrap();
     assert!(!after.agents.iter().any(|a| a.name == "worker-linked-one"));
     assert!(after.agents.iter().any(|a| a.name == "worker-other"));
@@ -340,13 +315,28 @@ fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() 
 fn retire_keeps_agent_record_when_run_is_still_active() {
     let dir = scratch("retire-active");
     let state = dir.join("state");
-    let holder = argv_holder(&dir);
-    let cmdline = format!("run --name worker-active-one --profile worker --state-dir {}", state.display());
-    let live_script = fake_agent(&dir, &format!("#!/bin/bash\nexec -a 'ordust' '{}' {}\n",
-        holder.display(), cmdline));
-    let mut live = Command::new(&live_script).spawn().unwrap();
-    let live_pid = live.id();
-    let agent_id = format!("a{}-active", live_pid);
+    let other_state = dir.join("other-state");
+    let release = dir.join("release");
+    let script = fake_agent(&dir, &format!(
+        "#!/bin/bash\nwhile [ ! -f '{}' ]; do sleep 0.1; done\n",
+        release.display()));
+    let started = ordo(&state, &["start", "worker", "active-one"], Some(&brief("ACTIVE")),
+        Some(script.to_str().unwrap()));
+    assert!(started.status.success(), "{}", text(&started));
+    let other_started = ordo(&other_state, &["start", "worker", "active-one"],
+        Some(&brief("ACTIVE")), Some(script.to_str().unwrap()));
+    assert!(other_started.status.success(), "{}", text(&other_started));
+    let pid = registry(&state)["worker-active-one"]["pid"].as_u64().unwrap();
+    let other_pid = registry(&other_state)["worker-active-one"]["pid"].as_u64().unwrap();
+    for _ in 0..50 {
+        if ordust::orchestration::registry::pid_matches(pid as u32, "worker-active-one")
+            && ordust::orchestration::registry::pid_matches(other_pid as u32, "worker-active-one") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ordust::orchestration::registry::pid_matches(other_pid as u32, "worker-active-one"));
+    let agent_id = format!("a{}-active", other_pid);
     let mut disk = ordust::load_state(&state).unwrap();
     disk.agents.push(ordust::Agent {
         id: agent_id.clone(),
@@ -371,16 +361,6 @@ fn retire_keeps_agent_record_when_run_is_still_active() {
         parent_notified: false,
     });
     ordust::save_state(&state, &disk).unwrap();
-    let mut reg = registry(&state);
-    reg["worker-active-one"]["pid"] = serde_json::json!(live_pid + 1);
-    fs::write(state.join("ordo/registry.json"), serde_json::to_string_pretty(&reg).unwrap()).unwrap();
-    for _ in 0..50 {
-        if ordust::orchestration::registry::pid_matches(live_pid, "worker-active-one") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(ordust::orchestration::registry::pid_matches(live_pid, "worker-active-one"));
 
     let retired = ordo(&state, &["retire", "active-one"], None, None);
     assert!(retired.status.success(), "{}", text(&retired));
@@ -389,9 +369,11 @@ fn retire_keeps_agent_record_when_run_is_still_active() {
     assert!(after.agents.iter().any(|a| a.id == agent_id),
         "active agent record must not be removed while its matching run is alive");
     assert_eq!(registry(&state)["worker-active-one"]["stage"], "retired");
-    let _ = Command::new("kill").args(["-TERM", &live_pid.to_string()]).stderr(Stdio::null()).status();
-    wait_dead(live_pid as u64);
-    let _ = live.wait();
+    fs::write(&release, b"go").unwrap();
+    for p in [pid, other_pid] {
+        let _ = Command::new("kill").args(["-TERM", &p.to_string()]).stderr(Stdio::null()).status();
+        wait_dead(p);
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

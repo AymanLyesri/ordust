@@ -65,6 +65,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/orchestration/paths.rs` | Ordo state dir layout |
 | `src/orchestration/lock.rs` | advisory lock helpers |
 | `src/orchestration/registry.rs` | records, validation, liveness |
+| `src/orchestration/state_link.rs` | state.json agent cleanup on retire |
 | `src/orchestration/brief.rs` | brief validation and writes |
 | `src/orchestration/spawn.rs` | spawn and queue promotion |
 | `src/orchestration/report.rs` | report header validation |
