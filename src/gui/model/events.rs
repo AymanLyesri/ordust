@@ -56,6 +56,7 @@ impl GuiState {
                     .map(|a| a.name.as_str()).unwrap_or(agent_id);
                 self.status_line = format!("{}: error {}", name, shorten(err, 80));
             }
+            _ => {}
         }
         let ratio = self.state.agents.iter().find(|a| a.id == agent_id)
             .map(|a| a.token_ratio.clamp(0.5, 2.0)).unwrap_or(1.0);

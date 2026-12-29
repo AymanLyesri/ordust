@@ -1,5 +1,5 @@
 use crate::config::credential::{auth_headers, ensure_token, force_refresh};
-use crate::types::{check_cancelled, Config, EngineEvent, EventSink, FunctionCall, Message, StreamResult, ToolCall, Usage};
+use crate::types::{check_cancelled, Config, EngineEvent, EventSink, FunctionCall, Message, Phase, StreamResult, ToolCall, Usage};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
@@ -195,6 +195,7 @@ pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: 
     let mut errors: Vec<String> = Vec::new();
     for (idx, target) in targets.iter().enumerate() {
         check_cancelled(cancel)?;
+        sink.emit(EngineEvent::Phase(Phase::Sending));
         let body = json!({
             "model": target.model,
             "stream": true,
@@ -202,7 +203,11 @@ pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: 
             "messages": messages,
             "tools": tool_schemas()
         });
-        match post_with_retries(&target.config, &body, "text/event-stream", cancel, |reader| parse_sse(reader, sink, cancel)) {
+        match post_with_retries(&target.config, &body, "text/event-stream", cancel, |reader| {
+            sink.emit(EngineEvent::Phase(Phase::Sent));
+            sink.emit(EngineEvent::Phase(Phase::Thinking));
+            parse_sse(reader, sink, cancel)
+        }) {
             Ok(result) => return Ok(result),
             Err(e) if e.contains(crate::CANCELLED) => return Err(e),
             Err(e) => {
@@ -283,6 +288,7 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
     let mut saw_done = false;
     let mut finish: Option<String> = None;
     let mut usage: Option<Usage> = None;
+    let mut replying = false;
 
     loop {
         check_cancelled(cancel)?;
@@ -311,7 +317,16 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
             finish = Some(fr.to_string());
         }
         let delta = &choice["delta"];
+        if let Some(chunk) = delta["reasoning_content"].as_str().or_else(|| delta["reasoning"].as_str()) {
+            if !chunk.is_empty() {
+                sink.emit(EngineEvent::ThinkingDelta(chunk.to_string()));
+            }
+        }
         if let Some(chunk) = delta["content"].as_str() {
+            if !replying {
+                replying = true;
+                sink.emit(EngineEvent::Phase(Phase::Replying));
+            }
             text.push_str(chunk);
             sink.emit(EngineEvent::TextDelta(chunk.to_string()));
         }
