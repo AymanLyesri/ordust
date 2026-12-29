@@ -82,7 +82,7 @@ fn run_root_inner(
     agent.pending_approval = None;
     agent.parent_notified = false;
     if let Some(existing) = state.agents.iter_mut().find(|a| a.id == agent.id) {
-        *existing = agent.clone();
+        existing.clone_from(&agent);
     }
     let depth = agent_depth(&state, &agent);
     let owned = HashSet::from([agent.id.clone()]);
