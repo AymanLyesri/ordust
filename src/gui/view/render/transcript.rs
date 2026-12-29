@@ -107,10 +107,12 @@ impl GuiView {
             let (text_color, block_bg) = match line.kind {
                 TranscriptKind::User => (c.fg, None),
                 TranscriptKind::Assistant => (c.fg, None),
+                TranscriptKind::Thinking => (c.muted, Some(c.tool_bg)),
                 TranscriptKind::ToolCall => (
                     tool_color(tool_name).map(color).unwrap_or(c.accent),
                     Some(if tool_name == "bash" { color(BASH_TOOL_BG) } else { c.tool_bg }),
                 ),
+                TranscriptKind::ToolOutput => (c.muted, Some(c.tool_bg)),
                 TranscriptKind::ToolResult => (if result_error { c.error } else { c.muted }, Some(c.tool_bg)),
                 TranscriptKind::Notice => (c.muted, Some(c.tool_bg)),
                 TranscriptKind::Error => (c.error, Some(c.tool_bg)),

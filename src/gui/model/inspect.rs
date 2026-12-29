@@ -275,6 +275,7 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
             return footer_info(req, prefs::footer_target(x));
         }
         let (left, _, right, _) = status_bar_parts(view);
+        let phase = view.selected_agent().and_then(|a| view.phases.get(&a.id).copied()).map(super::phase_label);
         let split = (g.sidebar_width + 5.0 + req.width) / 2.0;
         let is_left = x < split;
         let queued = view.queued_prompts.values().map(|v| v.len()).sum::<usize>();
@@ -289,6 +290,7 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
                 left, json!({
                     "provider": view.effective_provider(), "model": view.effective_model(),
                     "permission_mode": view.permission_mode, "status": agent.map(|a| a.status.as_str()),
+                    "phase": phase,
                     "profile": agent.map(|a| a.profile.as_str()), "context_cap": view.context_cap,
                     "history_tokens": agent.map(|a| view.history_tokens.get(&a.id).copied().unwrap_or(0)),
                     "tokens": tokens, "ctx_percent": context_percent(tokens, view.context_cap),
