@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Budget: this file stays <= 16384 bytes (`wc -c AGENTS.md`). It is injected into every prompt capped at 16 KB, so text past the cap is dropped. Compress before adding; tables beat prose.
+
 ## Rules
 
 - Shared Cargo target is mandatory: every worktree uses `/home/ayman/Projects/ordust/target` via checked-in `.cargo/config.toml` (`[build] target-dir`) and its `target` symlink. Never create per-worktree/tmp target dirs (`/tmp/ordust-*-target`). Before running Cargo, verify `readlink -f target` points at the main target.
