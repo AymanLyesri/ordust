@@ -42,7 +42,7 @@ impl GuiState {
     }
 
     pub fn search_matches(&self) -> Vec<usize> {
-        matching_lines(&self.transcript_lines(), &self.search_query)
+        matching_lines(self.active_lines().unwrap_or(&[]), &self.search_query)
     }
 
     pub fn search_status(&self) -> String {
