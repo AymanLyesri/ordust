@@ -48,8 +48,8 @@ impl GuiView {
             for (i, option) in agent.pending_options.iter().enumerate() {
                 let answer = option.clone();
                 widget = widget.child(
-                    button(format!("question-option-{}", i), option.clone(), ButtonKind::Secondary, &c)
-                        .w_full().h(px(26.0)).justify_start().px(px(SPACE_MD))
+                    button(format!("question-option-{}", i), shorten(option, 120), ButtonKind::Secondary, &c)
+                        .w_full().h(px(26.0)).justify_start().overflow_hidden().px(px(SPACE_MD))
                         .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
                         .on_click(cx.listener(move |this, _ev, window, cx| {
                             cx.stop_propagation();

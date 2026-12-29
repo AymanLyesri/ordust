@@ -118,6 +118,29 @@ fn tool_calls_show_bash_command_and_mapped_colors() {
 }
 
 #[test]
+fn ask_user_tool_call_line_is_not_rendered_as_text() {
+    let args = r#"{"question":"x"}"#;
+    assert_eq!(tool_call_display("ask_user", args), "");
+    let msgs = vec![Message {
+        role: "assistant".into(),
+        content: None,
+        tool_calls: Some(vec![ordust::ToolCall {
+            id: "c1".into(),
+            kind: "function".into(),
+            function: ordust::FunctionCall {
+                name: "ask_user".into(),
+                arguments: args.into(),
+            },
+        }]),
+        tool_call_id: None,
+        name: None,
+    }];
+    let lines = ordust::gui::model::messages_to_lines(&msgs);
+    assert!(lines.is_empty(), "{:?}", lines);
+    assert!(!lines.iter().any(|l| l.text.contains("ask_user")));
+}
+
+#[test]
 fn hit_test_uses_actual_varied_row_bounds() {
     let bounds = vec![(0.0, 22.0), (22.0, 154.0), (154.0, 176.0), (176.0, 420.0), (420.0, 442.0)];
     assert_eq!(line_at_y(&bounds, 0.0), Some(0));

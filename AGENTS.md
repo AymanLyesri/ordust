@@ -104,7 +104,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/gui/model/slash.rs` | slash command catalog |
 | `src/gui/model/spinner.rs` | spinner, status glyphs |
 | `src/gui/model/title.rs` | window title counts |
-| `src/gui/model/tool_ux.rs` | tool previews, approval cards |
+| `src/gui/model/tool_ux.rs` | tool previews, approval cards, question widget answers |
 | `src/gui/model/transcript.rs` | transcript rows, status bar |
 | `src/gui/model/tree.rs` | sidebar tree rows, hit-test |
 | `src/gui/model/virtual_window.rs` | visible line windowing |
