@@ -221,7 +221,12 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
     if result.is_ok() {
         assert_eq!(sink.0, vec![ordust::EngineEvent::Status("working".into()),
             ordust::EngineEvent::UserPrompt("hello".into()),
+            ordust::EngineEvent::Phase(ordust::Phase::Sending),
+            ordust::EngineEvent::Phase(ordust::Phase::Sent),
+            ordust::EngineEvent::Phase(ordust::Phase::Thinking),
+            ordust::EngineEvent::Phase(ordust::Phase::Replying),
             ordust::EngineEvent::TextDelta("OK".into()),
+            ordust::EngineEvent::Phase(ordust::Phase::Done),
             ordust::EngineEvent::Status("done".into()),
             ordust::EngineEvent::Done("OK".into())]);
     }
