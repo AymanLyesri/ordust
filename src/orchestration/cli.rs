@@ -1,4 +1,4 @@
-use super::{brief, land, lock, paths, registry, report, spawn, verify};
+use super::{brief, land, lock, paths, registry, report, spawn, state_link, verify};
 use paths::{OrdoError, OrdoPaths};
 use registry::{Record, Registry};
 use std::collections::{BTreeMap, HashSet};
@@ -253,15 +253,17 @@ fn status(paths: &OrdoPaths, flags: &HashSet<String>) -> Result<(), OrdoError> {
 fn retire(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
     let slug = get_arg(pos, 1, "<slug>")?;
     registry::validate_slug(slug)?;
-    lock::with_registry(paths, |reg| {
+    let key = lock::with_registry(paths, |reg| {
         let key = registry::find_key(reg, slug)
             .ok_or_else(|| OrdoError::new(1, format!("no such slug: {}", slug)))?;
         if let Some(pid) = reg.get(&key).and_then(|r| r.pid) {
             if registry::pid_matches(pid, &key) {
                 #[cfg(unix)]
                 {
-                    let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+                    let _ = std::process::Command::new("kill")
+                        .args(["-TERM", &pid.to_string()]).status();
                 }
+                state_link::wait_for_pid_exit(Some(pid), &key);
             }
         }
         if let Some(rec) = reg.get_mut(&key) {
@@ -273,8 +275,13 @@ fn retire(paths: &OrdoPaths, pos: &[String]) -> Result<(), OrdoError> {
             registry::touch(rec);
         }
         println!("{} -> retired", key);
-        Ok(())
-    })
+        Ok(key)
+    })?;
+    let removed = state_link::remove_family(paths, &key)?;
+    if removed > 0 {
+        println!("state.json: removed {} agent record(s) for {}", removed, key);
+    }
+    Ok(())
 }
 
 pub fn run(args: Vec<String>) -> Result<(), OrdoError> {

@@ -6,6 +6,7 @@ pub mod paths;
 pub mod registry;
 pub mod report;
 pub mod spawn;
+pub mod state_link;
 pub mod verify;
 
 pub use cli::{run, ORDO_USAGE};

@@ -311,3 +311,92 @@ fn resumed_agent_updates_row_in_place_without_adding_a_row() {
     }
     assert_eq!(view.rows.len(), 2);
 }
+
+#[test]
+fn tree_reflects_backend_additions_updates_and_deletions() {
+    use std::collections::HashSet;
+
+    let state_dir = sandbox("gui-backend-roundtrip");
+    let ws = Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None };
+    let mut local = State {
+        ui: Default::default(),
+        workspaces: vec![ws],
+        agents: vec![agent("keep", "worker-keep", None, "w1", "idle", 1, "/work/wt")],
+    };
+    let active = HashSet::new();
+    let mut view = GuiState::with_model(local.clone(), &state_dir, "fake-model", CAP);
+    let agent_rows = |v: &GuiState| v.rows.iter()
+        .filter_map(|r| match r {
+            TreeRow::Agent { agent, .. } => Some((agent.id.clone(), agent.name.clone(), agent.status.clone())),
+            _ => None,
+        }).collect::<Vec<_>>();
+    assert_eq!(agent_rows(&view), vec![("keep".into(), "worker-keep".into(), "idle".into())]);
+
+    let mut disk = local.clone();
+    disk.agents.push(agent("added", "worker-added", None, "w1", "working", 2, "/work/wt"));
+    ordust::save_state(&state_dir, &disk).unwrap();
+    let disk = ordust::load_state(&state_dir).unwrap();
+    assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
+    view.refresh_state(local.clone());
+    assert_eq!(agent_rows(&view), vec![
+        ("added".into(), "worker-added".into(), "working".into()),
+        ("keep".into(), "worker-keep".into(), "idle".into()),
+    ]);
+
+    for status in ["done", "idle"] {
+        let mut disk = local.clone();
+        disk.agents.iter_mut().find(|a| a.id == "added").unwrap().status = status.into();
+        ordust::save_state(&state_dir, &disk).unwrap();
+        let disk = ordust::load_state(&state_dir).unwrap();
+        assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
+        view.refresh_state(local.clone());
+        assert_eq!(agent_rows(&view), vec![
+            ("added".into(), "worker-added".into(), status.into()),
+            ("keep".into(), "worker-keep".into(), "idle".into()),
+        ]);
+    }
+
+    let mut disk = local.clone();
+    disk.agents.retain(|a| a.id != "added");
+    ordust::save_state(&state_dir, &disk).unwrap();
+    let disk = ordust::load_state(&state_dir).unwrap();
+    assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
+    view.refresh_state(local);
+    assert_eq!(agent_rows(&view), vec![("keep".into(), "worker-keep".into(), "idle".into())]);
+    assert_eq!(view.rows.len(), 2);
+}
+
+#[test]
+fn retire_removal_drops_selected_row_and_keeps_locally_active_agent() {
+    use std::collections::HashSet;
+
+    let state_dir = sandbox("gui-retire-selected");
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        agents: vec![
+            agent("retired", "worker-slice", None, "w1", "idle", 1, "/work/wt"),
+            agent("live", "worker-live", None, "w1", "working", 2, "/work/wt"),
+            agent("other", "worker-other", None, "w1", "idle", 3, "/work/wt"),
+        ],
+    };
+    let active = HashSet::from(["live".to_string()]);
+    let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
+    assert!(view.select_agent("retired"));
+    assert_eq!(view.selected_agent().unwrap().id, "retired");
+
+    let mut disk = state;
+    disk.agents.retain(|a| a.name != "worker-slice");
+    ordust::save_state(&state_dir, &disk).unwrap();
+    let disk = ordust::load_state(&state_dir).unwrap();
+    assert!(ordust::state::merge_external_state(&mut view.state, &disk, &active));
+    view.refresh_state(view.state.clone());
+    let ids: Vec<&str> = view.rows.iter().filter_map(|r| match r {
+        TreeRow::Agent { agent, .. } => Some(agent.id.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(ids, vec!["live", "other"]);
+    assert_eq!(view.selected, 0, "selection falls back to workspace row");
+    assert!(view.selected_workspace().is_some());
+    assert!(view.selected < view.rows.len());
+}

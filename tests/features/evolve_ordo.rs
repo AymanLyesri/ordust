@@ -99,6 +99,18 @@ pub fn fake_agent(dir: &Path, body: &str) -> PathBuf {
     path
 }
 
+pub fn argv_holder(dir: &Path) -> PathBuf {
+    let path = dir.join("argv-holder");
+    if path.exists() {
+        return path;
+    }
+    let status = Command::new("cc").args(["-o"])
+        .arg(&path).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/features/argv_holder.c"))
+        .status().unwrap();
+    assert!(status.success(), "cannot compile argv holder");
+    path
+}
+
 #[test]
 fn help_and_input_validation() {
     let state = scratch("help");
@@ -233,6 +245,154 @@ fn start_spawn_args_stdin_log_and_retire() {
     assert_eq!(registry(&state)["worker-slice-one"]["stage"], "retired");
     fs::write(&release, b"go").unwrap();
     let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(Stdio::null()).status();
+}
+
+#[test]
+fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() {
+    let dir = scratch("retire-state-link");
+    let state = dir.join("state");
+    let sleep = fake_agent(&dir, "#!/bin/bash\nexec sleep 30\n");
+    let holder = argv_holder(&dir);
+    let cmdline = format!("ordust run --name worker-linked-one --profile worker --state-dir {}", state.display());
+    let runner = dir.join("runner.sh");
+    fs::write(&runner, format!("#!/bin/bash\nexec '{}' '{}' '{}' \"$@\" 30\n",
+        holder.display(), sleep.display(), cmdline)).unwrap();
+    let mut perms = fs::metadata(&runner).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&runner, perms).unwrap();
+    let started = ordo(&state, &["start", "worker", "linked-one"], Some(&brief("LINK")),
+        Some(runner.to_str().unwrap()));
+    assert!(started.status.success(), "{}", text(&started));
+    let pid = registry(&state)["worker-linked-one"]["pid"].as_u64().unwrap();
+    for _ in 0..50 {
+        if ordust::orchestration::registry::pid_matches(pid as u32, "worker-linked-one") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ordust::orchestration::registry::pid_matches(pid as u32, "worker-linked-one"));
+
+    let mut disk = ordust::load_state(&state).unwrap();
+    assert!(disk.agents.iter().any(|a| a.name == "worker-linked-one"));
+    disk.agents.push(ordust::Agent {
+        id: "a999-other".into(),
+        name: "worker-other".into(),
+        parent_id: None,
+        workspace: "w1".into(),
+        cwd: "/tmp/ordust-scratch".into(),
+        status: "idle".into(),
+        session_file: state.join("sessions/a999-other.jsonl").display().to_string(),
+        created: 2,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        pending_question: None,
+        pending_options: Vec::new(),
+        pending_approval: None,
+        token_ratio: 1.0,
+        model: None,
+        last_tok_s: 0.0,
+        cached_tokens: 0,
+        reported_cost: 0.0,
+        profile: "worker".into(),
+        parent_notified: false,
+    });
+    disk.ui.selected_agent = Some("a999-other".into());
+    ordust::save_state(&state, &disk).unwrap();
+    let session = state.join("sessions/a999-other.jsonl");
+    fs::create_dir_all(session.parent().unwrap()).unwrap();
+    fs::write(&session, "[]\n").unwrap();
+    let target_session = disk.agents.iter().find(|a| a.name == "worker-linked-one")
+        .map(|a| PathBuf::from(&a.session_file)).unwrap();
+    fs::create_dir_all(target_session.parent().unwrap()).unwrap();
+    fs::write(&target_session, "[]\n").unwrap();
+
+    let retired = ordo(&state, &["retire", "linked-one"], None, None);
+    assert!(retired.status.success(), "{}", text(&retired));
+    wait_dead(pid);
+    let after = ordust::load_state(&state).unwrap();
+    assert!(!after.agents.iter().any(|a| a.name == "worker-linked-one"));
+    assert!(after.agents.iter().any(|a| a.name == "worker-other"));
+    assert_eq!(after.ui.selected_agent.as_deref(), Some("a999-other"));
+    assert_eq!(registry(&state)["worker-linked-one"]["stage"], "retired");
+    assert!(session.exists(), "sessions must stay on disk");
+    assert!(target_session.exists(), "retired agent session must stay on disk");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn retire_keeps_agent_record_when_run_is_still_active() {
+    let dir = scratch("retire-active");
+    let state = dir.join("state");
+    let started = ordo(&state, &["start", "worker", "active-one"], Some(&brief("ACTIVE")),
+        Some("/bin/true"));
+    assert!(started.status.success(), "{}", text(&started));
+    let pid = registry(&state)["worker-active-one"]["pid"].as_u64().unwrap();
+    let agent_id = format!("a{}-active", pid);
+    let mut disk = ordust::load_state(&state).unwrap();
+    disk.agents.push(ordust::Agent {
+        id: agent_id.clone(),
+        name: "worker-active-one".into(),
+        parent_id: None,
+        workspace: "w1".into(),
+        cwd: "/tmp/ordust-scratch".into(),
+        status: "working".into(),
+        session_file: state.join(format!("sessions/{}.jsonl", agent_id)).display().to_string(),
+        created: 1,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        pending_question: None,
+        pending_options: Vec::new(),
+        pending_approval: None,
+        token_ratio: 1.0,
+        model: None,
+        last_tok_s: 0.0,
+        cached_tokens: 0,
+        reported_cost: 0.0,
+        profile: "worker".into(),
+        parent_notified: false,
+    });
+    ordust::save_state(&state, &disk).unwrap();
+    let sleep = fake_agent(&dir, "#!/bin/bash\nexec sleep 30\n");
+    let holder = argv_holder(&dir);
+    let cmdline = format!("ordust run --name worker-active-one --profile worker --state-dir {}", state.display());
+    let mut live = Command::new(&holder).args([sleep.to_str().unwrap(), &cmdline, "30"])
+        .spawn().unwrap();
+    let live_pid = live.id();
+    let mut reg = registry(&state);
+    reg["worker-active-one"]["pid"] = serde_json::json!(live_pid);
+    fs::write(state.join("ordo/registry.json"), serde_json::to_string_pretty(&reg).unwrap()).unwrap();
+    for _ in 0..50 {
+        if ordust::orchestration::registry::pid_matches(live_pid, "worker-active-one") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ordust::orchestration::registry::pid_matches(live_pid, "worker-active-one"));
+
+    let retired = ordo(&state, &["retire", "active-one"], None, None);
+    assert!(retired.status.success(), "{}", text(&retired));
+    let after = ordust::load_state(&state).unwrap();
+    assert!(after.agents.iter().any(|a| a.id == agent_id),
+        "active agent record must not be removed while its matching run is alive");
+    assert_eq!(registry(&state)["worker-active-one"]["stage"], "retired");
+    let _ = Command::new("kill").args(["-TERM", &live_pid.to_string()]).stderr(Stdio::null()).status();
+    wait_dead(live_pid as u64);
+    let _ = live.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn retire_without_matching_agent_record_succeeds() {
+    let dir = scratch("retire-no-agent");
+    let state = dir.join("state");
+    let started = ordo(&state, &["start", "worker", "lonely-one"], Some(&brief("LONELY")),
+        Some("/bin/true"));
+    assert!(started.status.success(), "{}", text(&started));
+    let retired = ordo(&state, &["retire", "lonely-one"], None, None);
+    assert!(retired.status.success(), "{}", text(&retired));
+    assert_eq!(registry(&state)["worker-lonely-one"]["stage"], "retired");
+    assert!(!state.join("state.json").exists());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
