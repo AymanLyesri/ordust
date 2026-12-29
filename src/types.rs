@@ -342,9 +342,6 @@ pub enum EngineEvent {
     Notice(String),
     Done(String),
     Error(String),
-    ToolOutput { name: String, chunk: String },
-    ThinkingDelta(String),
-    Phase(Phase),
 }
 
 pub trait EventSink {
