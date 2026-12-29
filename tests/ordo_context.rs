@@ -2,7 +2,7 @@ use crate::common;
 use common::*;
 use ordust::config::{parse_args, resolve, CliOverrides};
 use ordust::gui::model::{status_bar_text, GuiState};
-use ordust::{compact_history, model_context_limit, model_context_limit_cancel, parse_context_length, Config, Engine, CANCELLED, DEFAULT_CONTEXT_CAP};
+use ordust::{compact_history, estimate_cost, model_context_limit, model_context_limit_cancel, model_pricing, parse_context_length, parse_pricing_from_models, parse_pricing, Config, Engine, Pricing, CANCELLED, DEFAULT_CONTEXT_CAP};
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -186,6 +186,65 @@ fn parse_context_length_supports_fields_shapes_and_prefixes() {
     let root = json!([{"id": "vendor/z", "context_length": 1_000_000_000u64}]);
     assert_eq!(parse_context_length(&root, "z"), Some(1_000_000_000));
     assert_eq!(parse_context_length(&json!({"data": []}), "z"), None);
+    let opencode = json!({"data": [{"id": "deepseek-v4.1-flash", "limit": {"context": 1_000_000, "output": 384_000}}]});
+    assert_eq!(parse_context_length(&opencode, "deepseek-v4.1-flash"), Some(1_000_000));
+}
+
+#[test]
+fn models_response_yields_pricing_context_and_cache_read_rates() {
+    let body = json!({"data": [{
+        "id": "deepseek-v4.1-flash",
+        "limit": {"context": 1_000_000, "output": 384_000},
+        "cost": {"text": {"input": {"price": 0.15, "cache": {"read": 0.003}}, "output": {"price": 0.6}}}
+    }]});
+    assert_eq!(parse_context_length(&body, "deepseek-v4.1-flash"), Some(1_000_000));
+    let pricing = parse_pricing_from_models(&body, "deepseek-v4.1-flash").unwrap();
+    assert_eq!(pricing, Pricing { input_per_mtok: 0.15, output_per_mtok: 0.6, cache_read_per_mtok: Some(0.003) });
+    assert_eq!(estimate_cost(Some(&pricing), 1_000_000, 0, 1_000_000), Some(0.003));
+    assert_eq!(estimate_cost(Some(&pricing), 1_000_000, 100_000, 400_000), Some(0.15 * 0.6 + 0.003 * 0.4 + 0.6 * 0.1));
+    let flat = json!({"data": [{"id": "m", "cost": {"input": {"price": 0.15}, "output": {"price": 0.6}}}]});
+    let flat_pricing = parse_pricing_from_models(&flat, "m").unwrap();
+    assert_eq!(flat_pricing.cache_read_per_mtok, None);
+    assert_eq!(estimate_cost(Some(&flat_pricing), 1_000_000, 0, 1_000_000), Some(0.15));
+    assert!(parse_pricing_from_models(&json!({"data": []}), "m").is_none());
+    let cfg_pricing = parse_pricing(Some(&json!({"m": {"input_per_mtok": 2.0, "output_per_mtok": 3.0, "cache_read_per_mtok": 0.5}})), "cfg").unwrap();
+    assert_eq!(cfg_pricing["m"].cache_read_per_mtok, Some(0.5));
+    assert_eq!(estimate_cost(cfg_pricing.get("m"), 1_000_000, 0, 1_000_000), Some(0.5));
+    assert!(parse_pricing(Some(&json!({"m": {"input_per_mtok": 2.0, "output_per_mtok": 3.0, "cache_read_per_mtok": -1.0}})), "cfg").is_err());
+}
+
+#[test]
+fn fetched_pricing_fills_status_bar_and_config_pricing_wins() {
+    let body = json!({"data": [{
+        "id": "deepseek-v4.1-flash",
+        "limit": {"context": 1_000_000},
+        "cost": {"text": {"input": {"price": 0.15, "cache": {"read": 0.003}}, "output": {"price": 0.6}}}
+    }]}).to_string();
+    let server = MetaServer::start(200, body, BASE_REPLY.into());
+    let mut c = cfg(&server.url, "deepseek-v4.1-flash", DEFAULT_CONTEXT_CAP, false);
+    assert_eq!(model_pricing(&c, "deepseek-v4.1-flash"), Some(Pricing {
+        input_per_mtok: 0.15, output_per_mtok: 0.6, cache_read_per_mtok: Some(0.003),
+    }));
+    assert_eq!(server.model_hits().len(), 1);
+
+    let sb = sandbox("ctx-fetched-pricing");
+    let mut state = state_with(&sb.root, &sb.state);
+    state.agents[0].model = Some("deepseek-v4.1-flash".into());
+    state.agents[0].prompt_tokens = 1_000_000;
+    state.agents[0].cached_tokens = 1_000_000;
+    let mut view = GuiState::with_model(state.clone(), &sb.state, "deepseek-v4.1-flash", DEFAULT_CONTEXT_CAP);
+    assert_eq!(status_bar_text(&view).matches("$—").count(), 1);
+    view.refresh_context_cap(&c);
+    assert_eq!(view.context_cap, 1_000_000);
+    assert!(status_bar_text(&view).contains("$0.0030"), "{}", status_bar_text(&view));
+    assert_eq!(view.session_cost(Some(&state.agents[0])), 0.003);
+
+    c.pricing.insert("deepseek-v4.1-flash".into(), Pricing {
+        input_per_mtok: 5.0, output_per_mtok: 10.0, cache_read_per_mtok: None,
+    });
+    view.pricing = c.pricing.clone();
+    assert!(status_bar_text(&view).contains("$5.0000"), "{}", status_bar_text(&view));
+    assert_eq!(view.session_cost(Some(&state.agents[0])), 5.0);
 }
 
 #[test]

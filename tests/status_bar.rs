@@ -122,12 +122,12 @@ fn cache_hit_percent_and_format() {
 fn cost_source_precedence_reported_pricing_unknown() {
     let mut a = agent("idle");
     let mut pricing: HashMap<String, ordust::Pricing> = HashMap::new();
-    assert_eq!(format_cost(0.0, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens), "$—");
-    pricing.insert("fake-model".into(), ordust::Pricing { input_per_mtok: 5.0, output_per_mtok: 10.0 });
-    assert_eq!(format_cost(0.0, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens), "$0.0015");
-    assert_eq!(format_cost(0.0, pricing.get("other-model"), a.prompt_tokens, a.completion_tokens), "$—");
+    assert_eq!(format_cost(0.0, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens, a.cached_tokens), "$—");
+    pricing.insert("fake-model".into(), ordust::Pricing { input_per_mtok: 5.0, output_per_mtok: 10.0, cache_read_per_mtok: None });
+    assert_eq!(format_cost(0.0, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens, a.cached_tokens), "$0.0015");
+    assert_eq!(format_cost(0.0, pricing.get("other-model"), a.prompt_tokens, a.completion_tokens, a.cached_tokens), "$—");
     a.reported_cost = 0.25;
-    assert_eq!(format_cost(a.reported_cost, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens), "$0.2500");
+    assert_eq!(format_cost(a.reported_cost, pricing.get("fake-model"), a.prompt_tokens, a.completion_tokens, a.cached_tokens), "$0.2500");
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn status_bar_shows_provider_model_rate_cache_and_cost() {
     let mut v = view(a, "gpt-4o-mini");
     v.history_tokens.insert("a1".into(), 250);
     v.provider = "opencode".into();
-    v.pricing.insert("deepseek-v4.1-flash".into(), ordust::Pricing { input_per_mtok: 1.0, output_per_mtok: 2.0 });
+    v.pricing.insert("deepseek-v4.1-flash".into(), ordust::Pricing { input_per_mtok: 1.0, output_per_mtok: 2.0, cache_read_per_mtok: None });
     let text = status_bar_text(&v);
     assert!(text.contains("opencode/deepseek-v4.1-flash"), "{}", text);
     assert!(text.contains("12.3 tok/s"), "{}", text);
