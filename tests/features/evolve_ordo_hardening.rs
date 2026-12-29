@@ -5,12 +5,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-fn parallel_ordo(state: &Path, jobs: &[(Vec<String>, Option<String>)]) -> Vec<Output> {
+fn parallel_ordo(state: &Path, agent_bin: &str, jobs: &[(Vec<String>, Option<String>)]) -> Vec<Output> {
     let mut children = Vec::new();
     for (args, stdin) in jobs {
         let mut cmd = Command::new(bin());
         cmd.arg("ordo").args(args).arg("--state-dir").arg(state)
             .env("ORDUST_STATE_DIR", state)
+            .env("ORDUST_CONFIG", state.join("no-config.json"))
+            .env("ORDUST_ORDO_AGENT_BIN", agent_bin)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().unwrap();
@@ -63,7 +65,7 @@ fn parallel_start_dispatch_report_status_no_lost_records() {
              Some(worker_brief(&format!("PAR{}", i))))
         })
         .collect();
-    let outs = parallel_ordo(&state, &jobs);
+    let outs = parallel_ordo(&state, script.to_str().unwrap(), &jobs);
     for out in &outs {
         assert!(out.status.success(), "{}", text(out));
     }
@@ -80,7 +82,7 @@ fn parallel_start_dispatch_report_status_no_lost_records() {
              Some(report("done", &format!("finished {}", i))))
         })
         .collect();
-    for out in parallel_ordo(&state, &rep_jobs) {
+    for out in parallel_ordo(&state, script.to_str().unwrap(), &rep_jobs) {
         assert!(out.status.success(), "{}", text(&out));
     }
     let status = ordo(&state, &["status", "--json"], None, Some(script.to_str().unwrap()));
@@ -119,7 +121,7 @@ fn parallel_dispatch_promotes_pending_once() {
     let jobs: Vec<(Vec<String>, Option<String>)> = (0..4)
         .map(|i| (vec!["dispatch".into(), "worker".into(), "pq-one".into()], Some(worker_brief(&format!("QUEUE{}", i)))))
         .collect();
-    for out in parallel_ordo(&state, &jobs) {
+    for out in parallel_ordo(&state, script.to_str().unwrap(), &jobs) {
         assert!(out.status.success(), "{}", text(&out));
     }
     let pending_dir = state.join("ordo/pending");
@@ -138,7 +140,7 @@ fn parallel_dispatch_promotes_pending_once() {
     let status_jobs: Vec<(Vec<String>, Option<String>)> = (0..3)
         .map(|_| (vec!["status".into()], None))
         .collect();
-    let outs = parallel_ordo(&state, &status_jobs);
+    let outs = parallel_ordo(&state, script.to_str().unwrap(), &status_jobs);
     for out in &outs { assert!(out.status.success(), "{}", text(out)); }
     let promoted: Vec<u64> = outs.iter()
         .filter_map(|o| String::from_utf8_lossy(&o.stdout).lines()
@@ -173,7 +175,7 @@ fn concurrent_verify_cache_writes_keep_all_entries() {
     let jobs: Vec<(Vec<String>, Option<String>)> = (0..4)
         .map(|i| (vec!["verify".into(), format!("cache-{}", i)], None))
         .collect();
-    for out in parallel_ordo(&state, &jobs) {
+    for out in parallel_ordo(&state, "/bin/true", &jobs) {
         assert!(out.status.success(), "{}", text(&out));
     }
     let cache_path = state.join("ordo/verify-cache.json");
@@ -343,6 +345,7 @@ fn land_with_precommit_hook_invoking_ordo_status() {
     let landed = Command::new("timeout").args(["15", bin()])
         .args(["ordo", "land", "hook-one", "--state-dir", state.to_str().unwrap()])
         .env("ORDUST_STATE_DIR", &state)
+        .env("ORDUST_CONFIG", state.join("no-config.json"))
         .env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com")
         .output().unwrap();

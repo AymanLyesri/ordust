@@ -36,7 +36,8 @@ pub fn report(status: &str, summary: &str) -> String {
 pub fn ordo(state: &Path, args: &[&str], stdin: Option<&str>, agent_bin: Option<&str>) -> Output {
     let mut cmd = Command::new(bin());
     cmd.arg("ordo").args(args).arg("--state-dir").arg(state)
-        .env("ORDUST_STATE_DIR", state);
+        .env("ORDUST_STATE_DIR", state)
+        .env("ORDUST_CONFIG", state.join("no-config.json"));
     if let Some(b) = agent_bin {
         cmd.env("ORDUST_ORDO_AGENT_BIN", b);
     }
@@ -52,7 +53,8 @@ pub fn ordo(state: &Path, args: &[&str], stdin: Option<&str>, agent_bin: Option<
 pub fn ordo_as(state: &Path, args: &[&str], stdin: Option<&str>, agent_bin: Option<&str>, agent_id: Option<&str>) -> Output {
     let mut cmd = Command::new(bin());
     cmd.arg("ordo").args(args).arg("--state-dir").arg(state)
-        .env("ORDUST_STATE_DIR", state);
+        .env("ORDUST_STATE_DIR", state)
+        .env("ORDUST_CONFIG", state.join("no-config.json"));
     if let Some(b) = agent_bin {
         cmd.env("ORDUST_ORDO_AGENT_BIN", b);
     }

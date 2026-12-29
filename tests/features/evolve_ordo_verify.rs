@@ -124,7 +124,8 @@ fn state_dir_before_subcommand_and_working_land_refusal() {
     let state = dir.join("state");
     let mut cmd = Command::new(bin());
     cmd.args(["ordo", "--state-dir", state.to_str().unwrap(), "status", "--json"])
-        .env("ORDUST_STATE_DIR", &dir.join("wrong"));
+        .env("ORDUST_STATE_DIR", &dir.join("wrong"))
+        .env("ORDUST_CONFIG", state.join("no-config.json"));
     let out = cmd.output().unwrap();
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "{}");
