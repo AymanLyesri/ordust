@@ -133,7 +133,7 @@ fn coalesce(queue: &mut VecDeque<EngineEvent>) {
             _ => out.push_back(event),
         }
     }
-    *queue = out;
+    std::mem::swap(queue, &mut out);
 }
 
 pub fn parse_event_args(args: &Value) -> Option<(String, EngineEvent)> {
