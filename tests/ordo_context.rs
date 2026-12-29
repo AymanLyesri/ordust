@@ -242,9 +242,14 @@ fn fetched_pricing_fills_status_bar_and_config_pricing_wins() {
     c.pricing.insert("deepseek-v4.1-flash".into(), Pricing {
         input_per_mtok: 5.0, output_per_mtok: 10.0, cache_read_per_mtok: None,
     });
-    view.pricing = c.pricing.clone();
+    view.refresh_context_cap(&c);
     assert!(status_bar_text(&view).contains("$5.0000"), "{}", status_bar_text(&view));
     assert_eq!(view.session_cost(Some(&state.agents[0])), 5.0);
+
+    c.pricing.clear();
+    view.pricing = c.pricing.clone();
+    view.refresh_context_cap(&c);
+    assert!(status_bar_text(&view).contains("$0.0030"), "{}", status_bar_text(&view));
 }
 
 #[test]

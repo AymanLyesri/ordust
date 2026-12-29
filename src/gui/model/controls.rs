@@ -6,6 +6,7 @@ impl GuiState {
         let model = self.effective_model();
         let (cap, fetched) = crate::metadata::model_metadata_cancel(config, &model, &std::sync::atomic::AtomicBool::new(false));
         self.context_cap = cap;
+        self.pricing = config.pricing.clone();
         if !self.pricing.contains_key(&model) {
             if let Some(pricing) = fetched {
                 self.pricing.insert(model, pricing);
