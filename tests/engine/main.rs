@@ -37,7 +37,7 @@ mod streaming {
     }
 
     #[test]
-    fn reasoning_deltas_emit_thinking_delta_and_stay_ephemeral() {
+    fn reasoning_deltas_emit_thinking_delta_and_persist_without_roundtripping() {
         let sb = sandbox("stream-reasoning");
         let body = sse_response(&[
             reasoning_frame("THINK_SECRET_ONE ", None),
@@ -64,11 +64,21 @@ mod streaming {
         assert_eq!(phases, vec![Phase::Sending, Phase::Sent, Phase::Thinking, Phase::Replying, Phase::Done]);
 
         let history = load_session_history(&sb.state, "a1");
+        let assistant = history.iter().find(|m| m.role == "assistant").unwrap();
+        assert_eq!(assistant.reasoning.as_deref(), Some("THINK_SECRET_ONE THINK_SECRET_TWO"));
+        assert_eq!(assistant.content.as_deref(), Some("visible answer"));
         let serialized = serde_json::to_string(&history).unwrap();
-        assert!(!serialized.contains("THINK_SECRET"));
-        let sent = server.stream_requests();
+        assert!(serialized.contains("THINK_SECRET_ONE THINK_SECRET_TWO"));
+
+        let server2 = FakeServer::start(vec![Reply::sse(&[text_frame("second answer", Some("stop"))])]);
+        let rt2 = runtime(&server2.url, state.clone(), &sb.state, 100_000);
+        let mut sink2 = VecSink::default();
+        assert_eq!(run_agent_turn(&rt2, &state.agents[0], "follow up", &mut sink2).unwrap(), "second answer");
+        let sent = server2.stream_requests();
         assert_eq!(sent.len(), 1);
-        assert!(!sent[0].to_string().contains("THINK_SECRET"));
+        let sent_str = sent[0].to_string();
+        assert!(!sent_str.contains("THINK_SECRET"), "reasoning leaked to provider: {}", sent_str);
+        assert!(sent_str.contains("visible answer"));
         let agent_state = rt.state.lock().unwrap().agents[0].clone();
         assert_eq!(agent_state.completion_tokens, 7);
         assert_eq!(agent_state.prompt_tokens, 10);

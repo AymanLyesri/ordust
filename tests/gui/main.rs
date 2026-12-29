@@ -19,5 +19,9 @@ mod gui_model_tree;
 mod gui_scroll;
 #[path = "../input_ux.rs"]
 mod input_ux;
+#[path = "../live_events.rs"]
+mod live_events;
 #[path = "../polish.rs"]
 mod polish;
+#[path = "../status.rs"]
+mod status;

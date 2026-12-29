@@ -1,4 +1,5 @@
 mod api;
+pub(crate) mod events_push;
 mod root;
 mod approval;
 mod compact;
@@ -247,11 +248,13 @@ fn agent_loop(
                 }
             }
         }
+        let reasoning = (!response.reasoning.is_empty()).then_some(response.reasoning);
         if response.tool_calls.is_empty() {
             sink.emit(EngineEvent::Phase(Phase::Done));
             let text = if response.text.is_empty() { None } else { Some(response.text.clone()) };
             history.push(Message {
                 tool_calls: Some(response.tool_calls.clone()),
+                reasoning,
                 ..Message::new("assistant", text)
             });
             append_session(rt, &ctx.id, &history);
@@ -267,6 +270,7 @@ fn agent_loop(
         let text = if response.text.is_empty() { None } else { Some(response.text) };
         history.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
+            reasoning,
             ..Message::new("assistant", text)
         });
         let calls = response.tool_calls;

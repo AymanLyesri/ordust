@@ -74,6 +74,13 @@ pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>,
                 push_tool_result(&mut lines, &mut indices, index, m.name.as_deref().unwrap_or("tool"), m.content.as_deref().unwrap_or(""));
             }
             role => {
+                if let Some(reasoning) = m.reasoning.as_deref().filter(|s| !s.is_empty()) {
+                    lines.push(TranscriptLine {
+                        kind: TranscriptKind::Thinking,
+                        text: reasoning.to_string(),
+                    });
+                    indices.push(Some(index));
+                }
                 if let Some(text) = m.content.as_deref().filter(|s| !s.is_empty()) {
                     lines.push(TranscriptLine {
                         kind: if role == "user" { TranscriptKind::User } else { TranscriptKind::Assistant },

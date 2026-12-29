@@ -70,8 +70,8 @@ fn markdown_only_for_assistant_lines() {
         assert!(!is_markdown_line(kind));
     }
     let lines = messages_to_lines(&[
-        Message { role: "user".into(), content: Some("**hi**".into()), name: None, tool_calls: None, tool_call_id: None },
-        Message { role: "assistant".into(), content: Some("# Title\n\n**bold** `code`".into()), name: None, tool_calls: None, tool_call_id: None },
+        Message { role: "user".into(), content: Some("**hi**".into()), name: None, tool_calls: None, tool_call_id: None, reasoning: None },
+        Message { role: "assistant".into(), content: Some("# Title\n\n**bold** `code`".into()), name: None, tool_calls: None, tool_call_id: None, reasoning: None },
     ]);
     assert_eq!(lines.len(), 2);
     assert!(!is_markdown_line(lines[0].kind));

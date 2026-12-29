@@ -201,7 +201,7 @@ pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: 
             "model": target.model,
             "stream": true,
             "stream_options": {"include_usage": true},
-            "messages": messages,
+            "messages": messages.iter().map(Message::for_provider).collect::<Vec<_>>(),
             "tools": tool_schemas()
         });
         match post_with_retries(&target.config, &body, "text/event-stream", cancel, |reader| {
@@ -247,7 +247,7 @@ pub(crate) fn summary(
         messages.push(json!({"role": "user", "content": prior}));
     }
     for m in oldest {
-        messages.push(serde_json::to_value(m).map_err(|e| format!("serialize summary message: {}", e))?);
+        messages.push(m.for_provider());
     }
     let target = super::targets::primary(config, model);
     let body = json!({"model": target.model, "stream": false, "messages": messages});
@@ -285,6 +285,7 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
         }
     });
     let mut text = String::new();
+    let mut reasoning = String::new();
     let mut calls: Vec<Option<ToolCall>> = Vec::new();
     let mut saw_done = false;
     let mut finish: Option<String> = None;
@@ -320,6 +321,7 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
         let delta = &choice["delta"];
         if let Some(chunk) = delta["reasoning_content"].as_str().or_else(|| delta["reasoning"].as_str()) {
             if !chunk.is_empty() {
+                reasoning.push_str(chunk);
                 sink.emit(EngineEvent::ThinkingDelta(chunk.to_string()));
             }
         }
@@ -357,7 +359,7 @@ fn parse_sse(raw: Box<dyn Read + Send>, sink: &mut dyn EventSink, cancel: &Atomi
         }
     }
     match finish.as_deref() {
-        Some("stop") | Some("tool_calls") => Ok(StreamResult { text, tool_calls: calls.into_iter().flatten().collect(), usage }),
+        Some("stop") | Some("tool_calls") => Ok(StreamResult { text, reasoning, tool_calls: calls.into_iter().flatten().collect(), usage }),
         Some("length") => Err("truncated SSE: finish_reason=length".into()),
         Some(other) => Err(format!("request stopped: finish_reason={}", other)),
         None if saw_done => Err("truncated SSE: missing finish_reason".into()),

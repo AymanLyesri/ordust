@@ -160,6 +160,7 @@ fn reconcile_clears_blocked_pending_and_repairs_orphan_ask_call() {
             }]),
             tool_call_id: None,
             name: None,
+            reasoning: None,
         },
     ];
     fs::create_dir_all(sb.state.join("sessions")).unwrap();

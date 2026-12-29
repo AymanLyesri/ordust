@@ -155,7 +155,7 @@ fn cfg(url: &str, model: &str, cap: usize, explicit: bool) -> Config {
 }
 
 fn msg(role: &str, content: String) -> Message {
-    Message { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None }
+    Message { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None, reasoning: None }
 }
 
 fn env_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {

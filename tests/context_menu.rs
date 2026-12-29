@@ -171,6 +171,7 @@ fn message_right_click_revert_maps_every_line_of_a_message() {
             }]),
             tool_call_id: None,
             name: None,
+            reasoning: None,
         },
         msg("tool", Some("hi")),
         msg("assistant", Some("final answer")),

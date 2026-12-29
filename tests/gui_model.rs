@@ -231,8 +231,8 @@ fn transcript_lines_from_messages_and_events() {
     let state_dir = sandbox("gui-transcript");
     let mut view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
     let msgs = vec![
-        Message { role: "system".into(), content: Some("hidden system".into()), tool_calls: None, tool_call_id: None, name: None },
-        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "system".into(), content: Some("hidden system".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
+        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
         Message {
             role: "assistant".into(),
             content: Some("thinking".into()),
@@ -243,8 +243,9 @@ fn transcript_lines_from_messages_and_events() {
             }]),
             tool_call_id: None,
             name: None,
+            reasoning: None,
         },
-        Message { role: "tool".into(), content: Some("file1".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()) },
+        Message { role: "tool".into(), content: Some("file1".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None },
     ];
     assert!(context_tokens(&msgs) > 0);
     let lines = messages_to_lines(&msgs);
@@ -381,9 +382,9 @@ fn keyboard_navigation_focus_and_bounded_scroll() {
 fn startup_selects_first_agent_and_restores_session_transcript() {
     let state_dir = sandbox("gui-startup");
     fs::create_dir_all(state_dir.join("sessions")).unwrap();
-    let older = vec![Message { role: "user".into(), content: Some("old prompt".into()), tool_calls: None, tool_call_id: None, name: None }];
+    let older = vec![Message { role: "user".into(), content: Some("old prompt".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None }];
     let latest = vec![
-        Message { role: "user".into(), content: Some("resume me".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "user".into(), content: Some("resume me".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
         Message {
             role: "assistant".into(),
             content: Some("running tool".into()),
@@ -394,8 +395,9 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
             }]),
             tool_call_id: None,
             name: None,
+            reasoning: None,
         },
-        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()) },
+        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None },
     ];
     let jsonl = format!("{}\n{}\n{{broken\n", serde_json::to_string(&older).unwrap(), serde_json::to_string(&latest).unwrap());
     fs::write(state_dir.join("sessions").join("a1.jsonl"), jsonl).unwrap();
@@ -468,33 +470,3 @@ fn blocked_agent_shows_needs_you_badge_status_hint_and_reply_action() {
     assert_eq!(view.input, "");
 }
 
-#[test]
-fn status_bar_reports_usage_and_badges_stay_error_only() {
-    let state_dir = sandbox("gui-usage");
-    let mut state = fixture();
-    state.agents[0].prompt_tokens = 120;
-    state.agents[0].completion_tokens = 34;
-    state.agents[0].status = "idle".into();
-    state.agents[1].prompt_tokens = 900;
-    state.agents[1].completion_tokens = 77;
-    let mut view = GuiState::with_model(state, &state_dir, "real-model", 400);
-    view.sync_queued([("a1".into(), 2)].into_iter().collect());
-    let text = status_bar_text(&view);
-    assert!(text.contains("deepseek-v4.1-flash"), "{}", text);
-    assert!(text.contains("idle"), "{}", text);
-    assert!(text.contains("↑120 ↓34"), "{}", text);
-    assert!(text.contains("ctx ") && text.contains("/400"), "{}", text);
-    assert!(text.contains("2 queued"), "{}", text);
-    assert!(text.contains("/work/proj"), "{}", text);
-    assert!(!text.contains('\n'));
-
-    assert_eq!(format_tree_row(&view.rows[1], 2), format!("{} root-name  2 queued", WAITING_GLYPH));
-    assert_eq!(needs_attention("idle"), None);
-    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
-    view.toggle_collapse("w1");
-    assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
-    view.toggle_collapse("w1");
-    view.refresh_state(view.state.clone());
-    assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
-    assert!(matches!(&view.rows[4], TreeRow::Workspace { agent_count: 1, .. }));
-}

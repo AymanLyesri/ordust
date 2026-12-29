@@ -1,4 +1,4 @@
-use super::{agent_depth, run_agent};
+use super::{agent_depth, events_push::EventPushSink, run_agent};
 use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, save_merged_state};
 use crate::default_state_dir;
 use crate::types::{AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Runtime};
@@ -81,7 +81,8 @@ fn run_root_inner(
     let ctx = AgentCtx {
         id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth,
     };
-    run_agent(&runtime, &ctx, brief, sink).map(|text| (text, agent.id))
+    let mut pushed = EventPushSink::new(&mut *sink, state_dir, &agent.id);
+    run_agent(&runtime, &ctx, brief, &mut pushed).map(|text| (text, agent.id))
 }
 
 struct JsonSink {

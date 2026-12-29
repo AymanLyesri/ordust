@@ -44,6 +44,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/profiles.rs` | Ordo profile resolution |
 | `src/rebuild.rs` | self-rebuild and re-exec |
 | `src/engine.rs` | turn loop, usage accounting |
+| `src/engine/events_push.rs` | non-blocking control-socket event forwarder for external runs |
 | `src/engine/api.rs` | engine command surface |
 | `src/engine/root.rs` | headless root run |
 | `src/engine/http.rs` | requests, retries, streaming |
@@ -159,9 +160,11 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/gui_containment.rs` | soft breaks, width containment |
 | `tests/gui_fixes.rs` | gui key, transcript fixes |
 | `tests/gui_model.rs` | gui view-model basics |
+| `tests/status.rs` | gui status bar usage and badges |
 | `tests/gui_model_tree.rs` | sidebar tree view-model |
 | `tests/gui_scroll.rs` | scroll bounds, follow |
 | `tests/input_ux.rs` | prompt history, mentions |
+| `tests/live_events.rs` | event push, reasoning history, GUI model roundtrip |
 | `tests/polish.rs` | spinner, virtualization, pricing |
 | `tests/live_transcript.rs` | live transcript, model switch |
 | `tests/context_menu.rs` | menu, revert, copy |

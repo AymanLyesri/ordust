@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -103,11 +104,21 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
 }
 
 impl Message {
     pub(crate) fn new(role: &str, content: Option<String>) -> Self {
-        Self { role: role.into(), content, tool_calls: None, tool_call_id: None, name: None }
+        Self { role: role.into(), content, tool_calls: None, tool_call_id: None, name: None, reasoning: None }
+    }
+
+    pub fn for_provider(&self) -> Value {
+        let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("reasoning");
+        }
+        value
     }
 }
 
@@ -321,7 +332,7 @@ pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     Sending,
     Sent,
@@ -331,7 +342,7 @@ pub enum Phase {
     Done,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EngineEvent {
     UserPrompt(String),
     TextDelta(String),
@@ -403,6 +414,7 @@ pub struct Usage {
 
 pub(crate) struct StreamResult {
     pub(crate) text: String,
+    pub(crate) reasoning: String,
     pub(crate) tool_calls: Vec<ToolCall>,
     pub(crate) usage: Option<Usage>,
 }

@@ -5,6 +5,10 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use super::GuiView;
 
+fn op_is_engine_event(op: &str) -> bool {
+    op == crate::engine::events_push::EVENT_OP
+}
+
 impl GuiView {
     fn flush_responses(&mut self) {
         let pending = std::mem::take(&mut self.pending_responses);
@@ -36,7 +40,17 @@ impl GuiView {
         for mut stream in pending_streams {
             match control::read_request(&mut stream) {
                 Ok(Some(req)) => {
+                    let is_event = op_is_engine_event(&req.op);
                     let response = control::dispatch(req, &mut |op, args| {
+                        if op == crate::engine::events_push::EVENT_OP {
+                            return crate::engine::events_push::parse_event_args(args)
+                                .filter(|(agent, _)| self.model.state.agents.iter().any(|a| a.id == *agent))
+                                .map(|(agent, event)| {
+                                    self.model.apply_event(&agent, &event);
+                                    serde_json::json!({"ok": true})
+                                })
+                                .ok_or_else(|| "invalid agent or event payload".to_string());
+                        }
                         if op == crate::rebuild::RELOAD_OP {
                             self.handle_reload_control(args)
                         } else {
@@ -50,7 +64,9 @@ impl GuiView {
                         }
                     }
                     changed = true;
-                    if response.ok {
+                    if response.ok && is_event {
+                        cx.notify();
+                    } else if response.ok {
                         self.after_control(&response, cx);
                     }
                 }

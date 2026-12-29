@@ -66,6 +66,9 @@ impl GuiState {
                 if status == "blocked" || status == "error" {
                     self.clear_ephemeral(agent_id);
                 }
+                if status == "done" || status == "error" || status == "idle" {
+                    self.phases.remove(agent_id);
+                }
                 let name = self.state.agents.iter().find(|a| a.id == agent_id)
                     .map(|a| a.name.as_str()).unwrap_or(agent_id);
                 self.status_line = format!("{}: {}", name, status);
