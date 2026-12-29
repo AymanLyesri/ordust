@@ -18,6 +18,57 @@ fn view(sb: &Sandbox) -> GuiState {
 }
 
 #[test]
+fn bundled_system_asset_is_embedded_injected_first_and_has_no_override_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let asset = fs::read_to_string(root.join("assets/SYSTEM.md")).unwrap();
+    assert_eq!(asset, profiles::SYSTEM_ASSET);
+    assert!(asset.starts_with("## Environment\n"));
+    assert!(asset.contains("{{CWD}}"));
+    assert!(asset.contains("do NOT prefix commands with `cd <dir> &&`"));
+    assert!(asset.contains("## Tool use policy"));
+    for needle in ["tool loop detected", "50 KiB", "2000 lines", "60 s", "600 s", "1000 turns", "5 MB", "image <mime> WxH <path> (attached)", "a summary is not proof", "dd of=", "truncate", "perl -i", "ruby -i"] {
+        assert!(profiles::system_asset_with_cwd(Path::new("/tmp/x")).0.contains(needle), "SYSTEM.md missing {}", needle);
+    }
+    assert_eq!(profiles::system_asset_with_cwd(Path::new("/tmp/x")).1, "assets/SYSTEM.md");
+
+    let sb = sandbox("system-asset");
+    let cwd = sb.root.join("proj");
+    fs::create_dir_all(cwd.join(".ordust")).unwrap();
+    fs::write(cwd.join("SYSTEM.md"), "OVERRIDE_SYSTEM").unwrap();
+    fs::write(cwd.join(".ordust/SYSTEM.md"), "LOCAL_OVERRIDE_SYSTEM").unwrap();
+    let home = sb.root.join("home");
+    fs::create_dir_all(home.join(".config/ordust")).unwrap();
+    fs::write(home.join(".config/ordust/SYSTEM.md"), "HOME_OVERRIDE_SYSTEM").unwrap();
+    assert!(!std::path::Path::new("SYSTEM.md").exists(), "runtime cwd must not contain SYSTEM.md");
+    let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
+        .arg("run").arg("--name").arg("root")
+        .current_dir(&cwd)
+        .env("HOME", &home)
+        .env("ORDUST_CONFIG", sb.root.join("no-config.json"))
+        .env("ORDUST_STATE_DIR", &sb.state)
+        .env("OPENAI_BASE_URL", &server.url)
+        .env("OPENAI_API_KEY", "test-key")
+        .env("ORDUST_MODEL", "fake-model")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "stderr: {}", String::from_utf8_lossy(&status.stderr));
+    let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(sys.starts_with(&format!("## Environment\nWorking directory: {}\n", cwd.display())), "{}", &sys[..sys.len().min(300)]);
+    assert!(sys.contains("source: assets/SYSTEM.md"));
+    assert!(!sys.contains("{{CWD}}"));
+    assert!(sys.contains("do NOT prefix commands with `cd <dir> &&`"));
+    assert!(sys.contains("## Tool use policy"));
+    assert!(sys.contains(&format!("Working directory: {}", cwd.display())));
+    assert!(!sys.contains("OVERRIDE_SYSTEM") && !sys.contains("LOCAL_OVERRIDE_SYSTEM") && !sys.contains("HOME_OVERRIDE_SYSTEM"));
+    assert!(sys.find("## Environment").unwrap() < sys.find("## Tool use policy").unwrap());
+    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Ordo skill").unwrap());
+}
+
+#[test]
 fn bundled_ordo_assets_exist_and_are_wired() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let core = fs::read_to_string(root.join("assets/ordo/SKILL.md")).unwrap();

@@ -15,15 +15,14 @@ Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/or
 **Loaded.** Skills/profiles ship with the role; trust them.
 
 1. **Shell reads.** Prefix reads with `rtk` (inside ssh too); `rtk bypass <cmd>` for proof; `read` ranges only; `git status` before settle.
-2. **Silent.** Only calls, report, `<name>.progress.md`, <=3-line final; blocked = his call.
-3. **Report once** at close via `ordust ordo report <role> <slug>`; validate/persist there.
-4. **Reads.** Brief first; code beats brief; range-first; no edits from compressed views; skip deps/lockfiles.
-5. **Facts** `measured@<hash>`/`recalled`; measure recalled facts; summaries never proof.
-6. **Guards.** `tools:`/`writes:` are guardrails, not sandbox; no `writes:` = unrestricted (worker: owned + report); shell write outside report path = finding.
-7. **Spawn** only roles on your `subagents:` line in your family (`<role>-<slug>[-<task>]`); Angel any role. Detached `ordust run` spawns carry the brief on stdin.
-8. **Verbatim.** Pass user words verbatim down every hop to the smallest child; trim only if large, never rewrite.
-9. **Scouts.** Planner/foreman/reviewer use read-only scouts; brief covering rest allows 1-2 `file:line` reads; workers read only `AGENTS.md`, brief hooks, owned files; never re-verify `measured@` facts.
-10. **Status.** `idle` without report is a turn boundary, not completion; `ordust ordo status` shows registry state and promotes queued briefs.
+2. **Report once** at close via `ordust ordo report <role> <slug>`; validate/persist there.
+3. **Reads.** Brief first; code beats brief; range-first; no edits from compressed views; skip deps/lockfiles.
+4. **Facts** `measured@<hash>`/`recalled`; measure recalled facts; summaries never proof.
+5. **Guards.** `tools:`/`writes:` are guardrails, not sandbox; no `writes:` = unrestricted (worker: owned + report); shell write outside report path = finding.
+6. **Spawn** only roles on your `subagents:` line in your family (`<role>-<slug>[-<task>]`); Angel any role. Detached `ordust run` spawns carry the brief on stdin.
+7. **Verbatim.** Pass user words verbatim down every hop to the smallest child; trim only if large, never rewrite.
+8. **Scouts.** Planner/foreman/reviewer use read-only scouts; brief covering rest allows 1-2 `file:line` reads; workers read only `AGENTS.md`, brief hooks, owned files; never re-verify `measured@` facts.
+9. **Status.** `idle` without report is a turn boundary, not completion; `ordust ordo status` shows registry state and promotes queued briefs.
 
 **Wait rule.** No `sleep`+poll, timers, `--wait`; dispatch, end turn, then read `status` / `out/<family>.md` / `logs/<family>.log`. Workers block long jobs in-turn.
 

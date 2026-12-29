@@ -23,6 +23,7 @@ fn tool_use_policy_is_always_in_system_prompt_and_ordered() {
     let reqs = srv.stream_requests();
     let sys = reqs[0]["messages"][0]["content"].as_str().unwrap();
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {} in:\n{}", s, sys));
+    assert!(pos("## Environment") < pos("## Tool use policy"));
     assert!(pos("## Tool use policy") < pos("## Ordo skill"));
     let policy = sys.split("## Tool use policy").nth(1).unwrap().split("## Ordo skill").next().unwrap();
     for needle in ["read", "edit", "write", "grep", "glob", "bash", "cat", "sed -i", "tee", "verify edits"] {
@@ -35,7 +36,10 @@ fn tool_use_policy_is_always_in_system_prompt_and_ordered() {
     run_root(&cfg2, "HI", "root", &sb.state, &mut out2, &mut err2).unwrap();
     let reqs2 = srv.stream_requests();
     let sys2 = reqs2[1]["messages"][0]["content"].as_str().unwrap();
-    assert!(sys2.find("CUSTOM_BASE").unwrap() < sys2.find("## Tool use policy").unwrap());
+    assert!(sys2.starts_with("## Environment\n"));
+    assert!(sys2.find("## Environment").unwrap() < sys2.find("## Tool use policy").unwrap());
+    assert!(sys2.find("source: assets/SYSTEM.md").unwrap() < sys2.find("CUSTOM_BASE").unwrap());
+    assert!(sys2.find("CUSTOM_BASE").unwrap() < sys2.find("## Ordo skill").unwrap());
     assert!(sys2.find("## Tool use policy").unwrap() < sys2.find("## Ordo skill").unwrap());
 }
 

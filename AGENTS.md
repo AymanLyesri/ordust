@@ -205,6 +205,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `Cargo.toml` | manifest, four test targets |
 | `.cargo/config.toml` | shared target dir, jobs |
 | `README.md` | quickstart, feature reference |
+| `assets/SYSTEM.md` | bundled top prompt: Environment (dynamic cwd), Tool use policy, guards, limits, evidence rule |
 | `assets/ordo/SKILL.md` | bundled Ordo core |
 | `assets/ordo/AGENTS.md` | bundled Ordo layout reference |
 | `assets/ordo/agents/angel.md` | angel role profile |
@@ -225,7 +226,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 
 ## Invariants
 
-- Prompt order: base, Tool use policy, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap, missing files skipped.
+- Prompt order: `## Environment` (bundled `assets/SYSTEM.md` with dynamic cwd, includes Tool use policy and guards), base, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap, missing files skipped; bundled only, no SYSTEM.md override path.
 - Config precedence: CLI flag > env > JSON config > default; config errors exit before any window is created.
 - Shared Cargo target with `jobs = 4`; only `master` rebuilds the release binary, worktrees run targeted tests only.
 - Tests: `autotests = false`; harnesses `core`, `engine`, `gui`, `features` include test files as modules, so names are module-qualified.
