@@ -46,7 +46,7 @@ pub fn reconcile_stale_status(state_dir: &Path) -> Result<State, String> {
     let mut state = load_state_mode(state_dir, true)?;
     let mut dirty = false;
     for agent in &mut state.agents {
-        if agent.status == "working" && live_pid_from_id(&agent.id).is_some() {
+        if agent.status == "working" && agent_run_alive(agent) {
             continue;
         }
         if agent.status == "working" || agent.status == "blocked" {
@@ -208,9 +208,13 @@ fn next_created(state: &State) -> u64 {
     state.agents.iter().map(|a| a.created).max().unwrap_or(0).max(now).saturating_add(1)
 }
 
-fn live_pid_from_id(id: &str) -> Option<u32> {
-    let pid: u32 = id.split_once('-')?.0.strip_prefix('a')?.parse().ok()?;
-    crate::control::pid_alive(pid).then_some(pid)
+fn agent_pid_from_id(id: &str) -> Option<u32> {
+    id.split_once('-')?.0.strip_prefix('a')?.parse().ok()
+}
+
+pub fn agent_run_alive(agent: &Agent) -> bool {
+    agent_pid_from_id(&agent.id)
+        .is_some_and(|pid| crate::orchestration::registry::pid_matches(pid, &agent.name))
 }
 
 pub(crate) fn reusable_agent<'a>(
@@ -226,7 +230,7 @@ pub(crate) fn reusable_agent<'a>(
                 && a.workspace == workspace
                 && a.parent_id.as_deref() == parent_id
                 && (matches!(a.status.as_str(), "idle" | "done" | "error" | "blocked")
-                    || (a.status == "working" && live_pid_from_id(&a.id).is_none()))
+                    || (a.status == "working" && !agent_run_alive(a)))
                 && !a.session_file.is_empty()
                 && {
                     let p = PathBuf::from(&a.session_file);
