@@ -180,7 +180,7 @@ fn control_ops_apply_to_engine_and_live_send() {
 
     assert_eq!(control::request(&dir, "model", json!({"agent": "a1", "model": "new-model"})).unwrap()["model"], "new-model");
     assert_eq!(ordust::load_state(&dir).unwrap().agents[0].model.as_deref(), Some("new-model"));
-    assert_eq!(control::request(&dir, "model", json!({"agent": "a1", "model": "default"})).unwrap()["model"], "fake-model");
+    assert_eq!(control::request(&dir, "model", json!({"agent": "a1", "model": "default"})).unwrap()["model"], "hy4-flash");
 
     let added = control::request(&dir, "workspace_add", json!({"path": dir.join("extra").display().to_string(), "name": "Extra"})).unwrap();
     assert_eq!(added["name"], "Extra");

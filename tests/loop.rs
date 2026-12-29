@@ -214,7 +214,7 @@ fn streamed_text_answer() {
     let reqs = server.requests();
     assert_eq!(reqs.len(), 1);
     let req = &reqs[0];
-    assert_eq!(req["model"], "fake-model");
+    assert_eq!(req["model"], "deepseek-v4.1-flash");
     assert_eq!(req["stream"], true);
     assert_eq!(req["messages"][0]["role"], "system");
     let sys = req["messages"][0]["content"].as_str().unwrap();

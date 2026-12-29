@@ -44,7 +44,7 @@ fn large_request_is_gzipped_and_decoded_by_server() {
     assert_eq!(headers[0].get("authorization").map(String::as_str), Some("Bearer test-key"));
     let reqs = server.stream_requests();
     assert_eq!(reqs.len(), 1);
-    assert_eq!(reqs[0]["model"], "fake-model");
+    assert_eq!(reqs[0]["model"], "deepseek-v4.1-flash");
     assert_eq!(reqs[0]["messages"][1]["content"], prompt);
     assert!(reqs[0]["tools"].as_array().unwrap().len() >= 8);
 }

@@ -276,7 +276,8 @@ fn gui_refresh_context_cap_updates_status_bar_and_model_switch() {
         {"id": "m-b", "context_length": 77777}
     ]}).to_string(), BASE_REPLY.into());
     let mut c = cfg(&server.url, "m", DEFAULT_CONTEXT_CAP, false);
-    let state = state_with(&sb.root, &sb.state);
+    let mut state = state_with(&sb.root, &sb.state);
+    state.agents[0].model = Some("m".into());
     let (engine, _rx) = Engine::new(c.clone(), state.clone(), sb.state.clone());
     let mut view = GuiState::with_model(state.clone(), &sb.state, "m", DEFAULT_CONTEXT_CAP);
     view.refresh_context_cap(&c);

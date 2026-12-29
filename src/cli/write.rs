@@ -172,8 +172,10 @@ fn fallback(state_dir: &Path, op: &str, args: &Value) -> Result<Value, String> {
             agent_mut(&mut state, id)?.model = model;
             save_state(state_dir, &state)?;
             let configured = config_value(&config_path())
-                .and_then(|v| v.get("model").and_then(Value::as_str).map(String::from));
-            let effective = raw_model_or(configured, raw);
+                .and_then(|v| v.get("model").and_then(Value::as_str).map(String::from))
+                .unwrap_or_else(|| "default".into());
+            let agent = state.agents.iter().find(|a| a.id == id).unwrap();
+            let effective = profiles::agent_model(agent, &configured);
             Ok(json!({"agent": id, "model": effective}))
         }
         "workspace_add" => {
@@ -299,14 +301,6 @@ fn fallback(state_dir: &Path, op: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({"agent": id, "deleted": file}))
         }
         _ => Err(format!("unknown control op: {}", op)),
-    }
-}
-
-fn raw_model_or(configured: Option<String>, raw: &str) -> String {
-    if raw == "default" || raw == "reset" {
-        configured.unwrap_or_else(|| "default".into())
-    } else {
-        raw.to_string()
     }
 }
 

@@ -138,16 +138,16 @@ fn status_bar_shows_provider_model_rate_cache_and_cost() {
     let mut v = view(a, "gpt-4o-mini");
     v.history_tokens.insert("a1".into(), 250);
     v.provider = "opencode".into();
-    v.pricing.insert("gpt-4o-mini".into(), ordust::Pricing { input_per_mtok: 1.0, output_per_mtok: 2.0 });
+    v.pricing.insert("deepseek-v4.1-flash".into(), ordust::Pricing { input_per_mtok: 1.0, output_per_mtok: 2.0 });
     let text = status_bar_text(&v);
-    assert!(text.contains("opencode/gpt-4o-mini"), "{}", text);
+    assert!(text.contains("opencode/deepseek-v4.1-flash"), "{}", text);
     assert!(text.contains("12.3 tok/s"), "{}", text);
     assert!(text.contains("cache 42%"), "{}", text);
     assert!(text.contains("$0.0003"), "{}", text);
     assert!(!text.contains('\n'));
 
     let (left, _, right, _) = status_bar_parts(&v);
-    assert!(left.starts_with("opencode/gpt-4o-mini"));
+    assert!(left.starts_with("opencode/deepseek-v4.1-flash"));
     assert!(left.contains("ctx 250/1000 (25.0%) "), "{}", left);
     assert!(right.contains("12.3 tok/s") && right.contains("cache 42%"));
     let cells: Vec<&str> = right.split(" | ").map(str::trim).collect();
@@ -228,7 +228,7 @@ fn fake_server_turn_records_rate_cache_and_reported_cost() {
     let mut v = GuiState::with_model(saved.clone(), &sb.state, "fake-model", 60_000);
     v.provider = "my-provider".into();
     let text = status_bar_text(&v);
-    assert!(text.contains("my-provider/fake-model"), "{}", text);
+    assert!(text.contains("my-provider/deepseek-v4.1-flash"), "{}", text);
     assert!(text.contains("$0.0040"), "{}", text);
     assert!(text.contains("cache 25%"), "{}", text);
     assert!(text.contains("tok/s"), "{}", text);

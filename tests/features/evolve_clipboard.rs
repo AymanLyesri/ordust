@@ -93,7 +93,7 @@ fn status_bar_divides_left_and_right_cell_groups() {
     v.provider = "opencode".into();
     v.status_line = "copied".into();
     let (left, bar, right, _) = status_bar_parts(&v);
-    assert!(left.contains("opencode/fake-model"));
+    assert!(left.contains("opencode/deepseek-v4.1-flash"));
     assert!(left.contains("yolo"));
     assert!(left.contains("idle"));
     assert!(left.contains("ctx "));
@@ -104,6 +104,6 @@ fn status_bar_divides_left_and_right_cell_groups() {
     assert!(right.contains("$"));
     assert!(right.contains("queued"));
     assert!(!left.contains("tok/s"), "right-side cells must not be in left group");
-    assert!(!right.contains("opencode/fake-model"), "left-side cells must not be in right group");
+    assert!(!right.contains("opencode/deepseek-v4.1-flash"), "left-side cells must not be in right group");
     assert!(status_bar_text(&v).contains("copied"));
 }

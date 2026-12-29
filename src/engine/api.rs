@@ -167,7 +167,7 @@ impl Engine {
             let agent = state.agents.iter_mut().find(|a| a.id == agent_id)
                 .ok_or_else(|| format!("unknown agent {}", agent_id))?;
             agent.model = model.map(|m| m.trim().to_string());
-            let effective = agent.model.clone().unwrap_or_else(|| self.rt.config.model.clone());
+            let effective = crate::profiles::agent_model(agent, &self.rt.config.model);
             save_state(&self.rt.state_dir, &state)?;
             effective
         };
@@ -279,7 +279,7 @@ impl Engine {
         }
         let history = load_session_history(&self.rt.state_dir, agent_id);
         let cancel = AtomicBool::new(false);
-        let model = agent.model.clone().unwrap_or_else(|| self.rt.config.model.clone());
+        let model = crate::profiles::agent_model(&agent, &self.rt.config.model);
         let (messages, usage, compacted) = compact_history(&self.rt.config, &model, &history, &cancel, agent.token_ratio.clamp(0.5, 2.0))?;
         check_cancelled(&cancel)?;
         if !compacted {

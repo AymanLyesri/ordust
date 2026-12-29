@@ -35,7 +35,7 @@ fn compaction_summarizes_without_orphans_and_persists_snapshot() {
     assert_eq!(stream_reqs.len(), 7);
     assert!(!summary_reqs.is_empty(), "expected non-streaming summary call");
     assert_eq!(summary_reqs[0]["stream"], false);
-    assert_eq!(summary_reqs[0]["model"], "fake-model");
+    assert_eq!(summary_reqs[0]["model"], "deepseek-v4.1-flash");
     let last = stream_reqs.last().unwrap()["messages"].as_array().unwrap();
     assert_eq!(last[0]["role"], "system");
     let sys = last[0]["content"].as_str().unwrap();

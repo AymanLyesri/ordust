@@ -113,12 +113,12 @@ fn engine_set_model_persists_and_overrides_stream_and_summary_requests() {
     assert!(events.iter().any(|e| matches!(e, EngineEvent::Done(_))));
     assert_eq!(srv.stream_requests()[0]["model"], "special-model");
 
-    assert_eq!(engine.set_model("a1", None).unwrap(), "fake-model");
+    assert_eq!(engine.set_model("a1", None).unwrap(), "deepseek-v4.1-flash");
     assert_eq!(load_state(&sb.state).unwrap().agents[0].model, None);
     engine.submit("a1", "two").unwrap();
     let events = drain(&rx, &mut view, "a1");
     assert!(events.iter().any(|e| matches!(e, EngineEvent::Done(_))));
-    assert_eq!(srv.stream_requests()[1]["model"], "fake-model");
+    assert_eq!(srv.stream_requests()[1]["model"], "deepseek-v4.1-flash");
 
     let compact_srv = FakeServer::start(vec![common::Reply::sse(&[
         text_frame("COMPACTED", Some("stop")),
@@ -162,7 +162,7 @@ fn slash_model_alone_and_unknown_do_not_hit_server() {
     view.set_input("/model".into());
     let action = view.handle_input_enter();
     assert_eq!(action, Some(InputAction::Slash(Action::Redraw)));
-    assert!(view.status_line.contains("fake-model"), "{}", view.status_line);
+    assert!(view.status_line.contains("deepseek-v4.1-flash"), "{}", view.status_line);
     assert!(view.status_line.contains("/model default"), "{}", view.status_line);
 
     view.set_input("/bogus".into());

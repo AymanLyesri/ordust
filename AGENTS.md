@@ -222,4 +222,5 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 - `ordust rebuild` replaces the binary and `ordust reload` re-execs the GUI; Rust cannot hot-patch process memory, so state survives by re-exec.
 - Scratch only: `/tmp/ordust-scratch` or `/tmp/ordust-*`; never touch real `~/.config/ordust`, `~/.local/state/ordust` or `~/.local/share`.
 - Bundled `assets/ordo/` markdown is canonical and preloaded; `~/.agents` Ordo core and skill overrides are ignored, local profiles override via `.ordust/agents`.
+- Effective model precedence: `Agent.model` override > profile frontmatter `models:` (strip `provider/` prefix and `:level` suffix, preserve case) > `config.model`; resolved via `profiles::agent_model` across requests, compaction, cost, GUI and CLI.
 - Every tool result is bounded by `tool_output_cap` (default and hard max 51200 bytes) plus 2000 lines, with omitted-byte markers.

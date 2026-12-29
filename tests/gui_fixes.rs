@@ -107,7 +107,7 @@ fn slash_commands_map_to_actions_and_status_without_sending() {
     assert_eq!(slash_key(&mut view, "/model reset"),
         Action::SetModel { agent_id: "a1".into(), model: None });
     assert_eq!(slash_key(&mut view, "/model"), Action::Redraw);
-    assert!(view.status_line.contains("model: fake-model"), "{}", view.status_line);
+    assert!(view.status_line.contains("model: deepseek-v4.1-flash"), "{}", view.status_line);
     assert_eq!(slash_key(&mut view, "/oops"), Action::Redraw);
     assert!(view.status_line.contains("unknown command /oops"), "{}", view.status_line);
     assert!(view.status_line.contains("/model <name>"), "{}", view.status_line);
@@ -129,9 +129,9 @@ fn submit_still_sends_normal_prompts_and_set_model_updates_status_bar() {
     let state2 = load_state(&sb.state).unwrap();
     view.refresh_state(state2);
     assert!(status_bar_text(&view).contains("fancy-model"), "{}", status_bar_text(&view));
-    assert_eq!(engine.set_model("a1", None).unwrap(), "fake-model");
+    assert_eq!(engine.set_model("a1", None).unwrap(), "deepseek-v4.1-flash");
     view.refresh_state(load_state(&sb.state).unwrap());
-    assert!(status_bar_text(&view).contains("fake-model"));
+    assert!(status_bar_text(&view).contains("deepseek-v4.1-flash"));
     drop(rx);
 }
 

@@ -170,7 +170,7 @@ fn fallback_on_retry_after_and_all_providers_failed() {
         _ => None,
     }).expect("expected error");
     assert!(err.contains("all 2 providers failed"), "{}", err);
-    assert!(err.contains("fake-model"), "{}", err);
+    assert!(err.contains("deepseek-v4.1-flash"), "{}", err);
     assert!(err.contains("backup/backup-model"), "{}", err);
     assert!(!err.contains("fallback-secret-key"));
 }
@@ -185,7 +185,7 @@ fn cost_guard_warns_then_stops_before_next_request() {
     let server = FakeServer::start(vec![Reply::sse(&frames)]);
     let mut cfg = config(&server.url, 60_000);
     cfg.max_cost_usd = Some(0.001);
-    cfg.pricing.insert("fake-model".into(), Pricing { input_per_mtok: 1.0, output_per_mtok: 0.0 });
+    cfg.pricing.insert("deepseek-v4.1-flash".into(), Pricing { input_per_mtok: 1.0, output_per_mtok: 0.0 });
     let (engine, rx) = Engine::new(cfg, state_with(&sb.root, &sb.state), sb.state.clone());
     assert!(engine.submit("a1", "go").unwrap());
     wait_until(|| !engine.is_active("a1"), Duration::from_secs(5));

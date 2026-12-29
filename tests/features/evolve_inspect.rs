@@ -248,7 +248,7 @@ fn inspect_empty_state_includes_selected_agent_configuration() {
     assert_eq!(state["workspace"], "w1");
     assert!(state["cwd"].as_str().unwrap().contains("ordust-scratch"));
     assert_eq!(state["profile"], "angel");
-    assert_eq!(state["model"], "fake-model");
+    assert_eq!(state["model"], "deepseek-v4.1-flash");
     assert_eq!(state["provider"], "openai");
     assert_eq!(state["permission_mode"], "yolo");
     assert_eq!(state["context_cap"], 60_000);
@@ -328,4 +328,22 @@ fn inspect_reports_overlay_screen_and_items() {
     assert_schema(&menu, "context-menu-item-0");
     assert_eq!(menu.value["screen"], "context-menu");
     assert_eq!(menu.value["action"], "none");
+}
+
+#[test]
+fn inspect_follows_profile_model_and_override() {
+    let mut v = view("evolve-inspect-model");
+    assert!(v.select_agent("a1"));
+    let sidebar_model = |v: &GuiState| inspect(v, 120.0, 90.0).value["state"]["model"].clone();
+    assert_eq!(sidebar_model(&v), "deepseek-v4.1-flash");
+    v.state.agents[0].profile = "worker".into();
+    v.rebuild_rows();
+    assert_eq!(sidebar_model(&v), "hy4-flash");
+    v.state.agents[0].model = Some("pinned-model".into());
+    v.rebuild_rows();
+    assert_eq!(sidebar_model(&v), "pinned-model");
+    assert_eq!(inspect(&v, 600.0, 200.0).value["state"]["model"], "pinned-model");
+    v.state.agents[0].model = None;
+    v.rebuild_rows();
+    assert_eq!(inspect(&v, 600.0, 200.0).value["state"]["model"], "hy4-flash");
 }

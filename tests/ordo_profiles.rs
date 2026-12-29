@@ -311,3 +311,110 @@ fn empty_state_skills_helper_reports_profile_skills() {
         vec!["foreman", "researcher", "scout", "worker"]);
     assert!(!profiles::profile_info("angel", &sb.root).description.is_empty());
 }
+
+#[test]
+fn frontmatter_models_normalize_provider_prefix_and_level() {
+    assert_eq!(profiles::normalize_model("opencode-go/deepseek-v4.1-flash"), Some("deepseek-v4.1-flash".into()));
+    assert_eq!(profiles::normalize_model(" opencode-go/hy4-flash:high "), Some("hy4-flash".into()));
+    assert_eq!(profiles::normalize_model("opencode-go/beam-contributor:max"), Some("beam-contributor".into()));
+    assert_eq!(profiles::normalize_model("Mixed-Case/My-Model:low"), Some("My-Model".into()));
+    assert_eq!(profiles::normalize_model(""), None);
+    assert_eq!(profiles::normalize_model("provider/"), None);
+    let info = profiles::profile_info_from("---\ndescription: Test\nmodels: opencode-go/hy4-flash:low\n---\nbody");
+    assert_eq!(info.model.as_deref(), Some("hy4-flash"));
+    assert_eq!(info.description, "Test");
+}
+
+#[test]
+fn profile_models_drive_effective_model_and_overrides() {
+    let sb = sandbox("ordo-models");
+    assert_eq!(profiles::profile_info("angel", &sb.root).model.as_deref(), Some("deepseek-v4.1-flash"));
+    assert_eq!(profiles::profile_info("worker", &sb.root).model.as_deref(), Some("hy4-flash"));
+    assert_eq!(profiles::profile_info("researcher", &sb.root).model.as_deref(), Some("hy4-flash"));
+    assert_eq!(profiles::profile_info("scout", &sb.root).model.as_deref(), Some("beam-contributor"));
+    assert_eq!(profiles::effective_model("angel", &sb.root, None, "fake-model"), "deepseek-v4.1-flash");
+    assert_eq!(profiles::effective_model("angel", &sb.root, Some("custom-model"), "fake-model"), "custom-model");
+    let mut state = state_with(&sb.root, &sb.state);
+    assert_eq!(profiles::agent_model(&state.agents[0], "fake-model"), "deepseek-v4.1-flash");
+    state.agents[0].model = Some("custom-model".into());
+    assert_eq!(profiles::agent_model(&state.agents[0], "fake-model"), "custom-model");
+    state.agents[0].model = None;
+    state.agents[0].profile = "worker".into();
+    assert_eq!(profiles::agent_model(&state.agents[0], "fake-model"), "hy4-flash");
+    fs::create_dir_all(sb.root.join(".ordust/agents")).unwrap();
+    fs::write(sb.root.join(".ordust/agents/angel.md"),
+        "---\ndescription: Local\nmodels: provider/Custom-Model:max\n---\nbody").unwrap();
+    assert_eq!(profiles::effective_model("angel", &sb.root, None, "fake-model"), "Custom-Model");
+}
+
+fn wait_idle(engine: &Engine, id: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.is_active(id) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!engine.is_active(id), "agent {} did not finish", id);
+}
+
+#[test]
+fn spawned_child_uses_its_profile_model() {
+    let sb = sandbox("ordo-child-model");
+    let server = FakeServer::start(vec![
+        Reply::sse(&[text_frame("PARENT", Some("stop"))]),
+        Reply::sse(&[text_frame("CHILD", Some("stop"))]),
+    ]);
+    let (engine, _rx) = Engine::new(config(&server.url, 60_000), state_with(&sb.root, &sb.state), sb.state.clone());
+    assert!(engine.submit("a1", "parent go").unwrap());
+    wait_idle(&engine, "a1");
+    let child = engine.spawn_child("a1", "worker-job", Some("child go")).unwrap();
+    assert_eq!(child.profile, "worker");
+    assert_eq!(child.model, None);
+    wait_idle(&engine, &child.id);
+    let reqs = server.stream_requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0]["model"], "deepseek-v4.1-flash");
+    assert_eq!(reqs[1]["model"], "hy4-flash");
+}
+
+#[test]
+fn model_override_and_profile_switch_update_requests_and_status() {
+    let sb = sandbox("ordo-model-switch");
+    let server = FakeServer::start(vec![
+        Reply::sse(&[text_frame("ONE", Some("stop"))]),
+        Reply::sse(&[text_frame("TWO", Some("stop"))]),
+        Reply::sse(&[text_frame("THREE", Some("stop"))]),
+    ]);
+    let (engine, rx) = Engine::new(config(&server.url, 60_000), state_with(&sb.root, &sb.state), sb.state.clone());
+    let mut view = view(&sb);
+    assert_eq!(engine.set_model("a1", Some("special-model")).unwrap(), "special-model");
+    view.refresh_state(engine.rt.state.lock().unwrap().clone());
+    assert!(status_bar_text(&view).contains("special-model"));
+    view.set_input("/model default".into());
+    assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::SetModel { agent_id: "a1".into(), model: None })));
+    assert_eq!(engine.set_model("a1", None).unwrap(), "deepseek-v4.1-flash");
+    view.refresh_state(engine.rt.state.lock().unwrap().clone());
+    assert!(status_bar_text(&view).contains("deepseek-v4.1-flash"));
+    engine.set_profile("a1", "worker").unwrap();
+    view.refresh_state(engine.rt.state.lock().unwrap().clone());
+    assert!(status_bar_text(&view).contains("hy4-flash"), "{}", status_bar_text(&view));
+    assert_eq!(engine.set_model("a1", Some("pinned-model")).unwrap(), "pinned-model");
+    engine.set_profile("a1", "scout").unwrap();
+    assert_eq!(engine.set_model("a1", None).unwrap(), "beam-contributor");
+    view.refresh_state(engine.rt.state.lock().unwrap().clone());
+    assert!(status_bar_text(&view).contains("beam-contributor"), "{}", status_bar_text(&view));
+
+    engine.set_model("a1", Some("special-model")).unwrap();
+    engine.submit("a1", "one").unwrap();
+    wait_idle(&engine, "a1");
+    let _ = rx.try_iter().count();
+    engine.set_model("a1", None).unwrap();
+    engine.submit("a1", "two").unwrap();
+    wait_idle(&engine, "a1");
+    engine.set_profile("a1", "worker").unwrap();
+    engine.submit("a1", "three").unwrap();
+    wait_idle(&engine, "a1");
+    let reqs = server.stream_requests();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0]["model"], "special-model");
+    assert_eq!(reqs[1]["model"], "beam-contributor");
+    assert_eq!(reqs[2]["model"], "hy4-flash");
+}
