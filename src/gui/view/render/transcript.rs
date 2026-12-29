@@ -1,7 +1,7 @@
 #[path = "transcript/transcript_rows.rs"]
 mod transcript_rows;
 
-use super::super::{GuiView, CARD_MARGIN};
+use super::super::GuiView;
 use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
     empty_state_hints, empty_state_rows, is_destructive_command, shorten, soft_break_long_tokens,
@@ -16,7 +16,7 @@ use gpui_component::{
 };
 
 impl GuiView {
-    pub(super) fn render_transcript(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_transcript(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();
         let lines = self.model.active_lines().unwrap_or(&[]);
@@ -116,8 +116,7 @@ impl GuiView {
             body = body.child(self.empty_state_panel(&c, &mono));
         } else {
             let scroll_bounds = self.transcript_scroll.bounds();
-            let content_width = (scroll_bounds.size.width.as_f32() - 40.0).max(80.0)
-                + self.model.sidebar_width - (window.bounds().size.width.as_f32() - self.model.sidebar_width - 5.0 - 2.0 * CARD_MARGIN);
+            let content_width = scroll_bounds.size.width.as_f32();
             let (start, end, top_pad, bottom_pad) = transcript_band(
                 lines,
                 content_width,

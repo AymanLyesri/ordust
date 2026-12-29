@@ -224,6 +224,38 @@ fn transcript_band_pads_preserve_full_scroll_extent_and_cover_visible_band() {
 }
 
 #[test]
+fn transcript_band_math_is_independent_of_window_width() {
+    let lines: Vec<TranscriptLine> = (0..300).map(|i| TranscriptLine {
+        kind: match i % 3 {
+            0 => TranscriptKind::User,
+            1 => TranscriptKind::Assistant,
+            _ => TranscriptKind::ToolCall,
+        },
+        text: format!("row {}: {}", i, "payload ".repeat(5)),
+    }).collect();
+    let viewport = 500.0;
+
+    for width in [600.0, 1600.0] {
+        let bounds = transcript_line_bounds(&lines, width, 0.0, TRANSCRIPT_ROW_ESTIMATE, |_| false);
+        let full_height = bounds.last().unwrap().1;
+        for offset in [0.0, -(full_height * 0.4), -(full_height - viewport)] {
+            let (start, end, top_pad, bottom_pad) =
+                transcript_band(&lines, width, viewport, offset, TRANSCRIPT_OVERSCAN, |_| false);
+            assert!(start < end);
+            let rendered_height = top_pad
+                + (start..end).map(|i| bounds[i].1 - bounds[i].0 + TRANSCRIPT_ROW_GAP).sum::<f32>()
+                + bottom_pad;
+            assert!((rendered_height - full_height).abs() <= TRANSCRIPT_ROW_ESTIMATE + TRANSCRIPT_ROW_GAP,
+                "width {}: offset {} rendered {} vs full {}", width, offset, rendered_height, full_height);
+            let top = (-offset).clamp(0.0, (full_height - viewport).max(0.0));
+            let bottom = top + viewport;
+            assert!(bounds[start].0 <= top && bounds[end - 1].1 >= bottom.min(full_height),
+                "width {}: offset {} band {}..{} missing visible {}..{}", width, offset, start, end, top, bottom);
+        }
+    }
+}
+
+#[test]
 fn pricing_parse_validates_and_cost_math_omitted_when_absent() {
     let sb = sandbox("pricing");
     let cfg = sb.0.join("config.json");
