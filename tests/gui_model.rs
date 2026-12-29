@@ -28,7 +28,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         created,
         prompt_tokens: 0,
         completion_tokens: 0,
-        pending_question: None,
+        pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
         token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
     }

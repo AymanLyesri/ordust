@@ -229,10 +229,12 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_eq!(card.value["state"]["destructive"], true);
     v.state.agents[0].pending_approval = None;
     v.state.agents[0].pending_question = Some("which port?".into());
+    v.state.agents[0].pending_options = vec!["8080".into(), "9090".into()];
     v.refresh_state(v.state.clone());
     let answer = inspect(&v, 700.0, 40.0);
-    assert_schema(&answer, "answer-card");
+    assert_schema(&answer, "question-widget");
     assert_eq!(answer.value["text"], "which port?");
+    assert_eq!(answer.value["state"]["options"], json!(["8080", "9090"]));
     assert!(v.transcript_lines().len() == 2, "inspection must not mutate transcript");
 }
 

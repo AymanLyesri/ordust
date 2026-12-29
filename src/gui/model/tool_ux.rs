@@ -1,4 +1,4 @@
-use super::{Action, Focus, GuiState, TranscriptKind};
+use super::{Action, GuiState, TranscriptKind};
 
 pub const TOOL_PREVIEW_LINES: usize = 4;
 pub const TOOL_PREVIEW_CHARS: usize = 240;
@@ -84,17 +84,31 @@ impl GuiState {
     }
 
     pub fn answer_button(&mut self) -> Action {
+        let text = self.answer_input.trim().to_string();
+        self.answer_text(&text)
+    }
+
+    pub fn answer_text(&mut self, text: &str) -> Action {
         let Some(agent) = self.selected_agent().filter(|a| a.pending_question.is_some()).cloned() else {
             return Action::Redraw;
         };
-        let text = self.input.trim().to_string();
+        let text = text.trim().to_string();
         if text.is_empty() {
-            self.focus = Focus::Input;
-            self.status_line = format!("type your answer to {} in the input below", agent.name);
+            self.status_line = format!("type a custom answer to {} or pick an option", agent.name);
             Action::Redraw
         } else {
             Action::Reply { agent_id: agent.id, text }
         }
+    }
+
+    pub fn answer_option(&mut self, option: &str) -> Action {
+        let Some(agent) = self.selected_agent().filter(|a| a.pending_question.is_some()).cloned() else {
+            return Action::Redraw;
+        };
+        if !agent.pending_options.iter().any(|o| o == option) {
+            return Action::Redraw;
+        }
+        Action::Reply { agent_id: agent.id, text: option.to_string() }
     }
 
     pub fn copy_drag_selection(&mut self) -> String {

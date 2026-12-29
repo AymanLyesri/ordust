@@ -31,7 +31,7 @@ fn state_fixture(dir: &Path) -> State {
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: dir.display().to_string(), status: "idle".into(),
             session_file: dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None,
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(),
             pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0,
             cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
         }],

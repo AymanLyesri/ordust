@@ -12,7 +12,7 @@ use state::state_file_stamp;
 pub use transcript_interaction::clean_selected_text;
 
 use super::model::{
-    notification_target, page_scroll_delta, question_key_captures, send_notification, shorten,
+    notification_target, page_scroll_delta, question_key_captures, send_notification,
     sidebar_keys, Action, Focus,
     GuiState, KeyInput, ModelChoice, LayoutGeometry, NotificationTracker,
     ARROW_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SIDEBAR_WIDTH,
@@ -46,6 +46,8 @@ pub struct GuiView {
     rx: Arc<Mutex<mpsc::Receiver<(String, EngineEvent)>>>,
     focus_handle: FocusHandle,
     input_state: Entity<TextareaState>,
+    answer_state: Entity<TextareaState>,
+    _answer_subscription: Subscription,
     transcript_scroll: ScrollHandle,
     help_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
@@ -98,6 +100,28 @@ impl GuiView {
                 _ => {}
             }
         });
+        let answer_state = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 2).submit_on_enter(true).placeholder("Custom answer… (Enter submits)")
+        });
+        let answer_subscription = cx.subscribe(&answer_state, |this, entity, event: &InputEvent, cx| {
+            match event {
+                InputEvent::PressEnter { secondary: false, shift: false } => {
+                    let value = entity.read(cx).value().to_string();
+                    let action = this.model.answer_text(&value);
+                    if matches!(action, Action::Reply { .. }) {
+                        this.model.answer_input.clear();
+                        this.clear_answer_input(cx);
+                    }
+                    this.submit_answer(action, cx);
+                    cx.notify();
+                }
+                InputEvent::Change => {
+                    this.model.answer_input = entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+                _ => {}
+            }
+        });
         let (picker_tx, picker_rx) = mpsc::channel();
         let picker_rx = Arc::new(Mutex::new(picker_rx));
         let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
@@ -131,6 +155,8 @@ impl GuiView {
             rx,
             focus_handle: cx.focus_handle(),
             input_state,
+            answer_state,
+            _answer_subscription: answer_subscription,
             transcript_scroll: ScrollHandle::new(),
             help_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
@@ -239,9 +265,45 @@ impl GuiView {
         cx.notify();
     }
 
-    fn sync_input_state(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn clear_answer_input(&mut self, cx: &mut Context<Self>) {
+        if self.model.answer_input.is_empty() {
+            return;
+        }
+        self.model.answer_input.clear();
+        let should_clear = self.model.selected_agent()
+            .is_none_or(|a| a.pending_question.is_none());
+        if should_clear {
+            let answer = self.answer_state.clone();
+            if let Some(handle) = cx.windows().first().copied() {
+                let _ = cx.update_window(handle, |_, window, app| {
+                    let _ = answer.update(app, |state, cx| state.set_value("", window, cx));
+                });
+            }
+        }
+    }
+
+    fn submit_answer(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Reply { agent_id, text } = action {
+            let status = match self.engine.reply(&agent_id, &text) {
+                Ok(_) => format!("replied to {}", self.model.state.agents.iter()
+                    .find(|a| a.id == agent_id).map(|a| a.name.as_str()).unwrap_or(&agent_id)),
+                Err(e) => e,
+            };
+            self.model.status_line = status;
+            cx.notify();
+        }
+    }
+
+    fn sync_input_state(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input_state.clone();
         let value = value.to_string();
+        let selected_id = self.model.selected_agent().map(|a| a.id.clone());
+        let pending_question = selected_id.as_deref()
+            .and_then(|id| self.engine.rt.state.lock().unwrap().agents.iter()
+                .find(|a| a.id == id).and_then(|a| a.pending_question.clone()));
+        if pending_question.is_none() {
+            self.clear_answer_input(cx);
+        }
         let placeholder = if self.model.model_picker_open {
             "Search models…".into()
         } else if self.model.history_rename.is_some() {
@@ -268,8 +330,8 @@ impl GuiView {
             "Search…".into()
         } else if self.model.selected_agent().is_some_and(|a| a.pending_approval.is_some()) {
             "y / n to approve…".into()
-        } else if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.as_deref()) {
-            format!("answer: {}", shorten(&question.replace(['\r', '\n'], " "), 60))
+        } else if self.model.selected_agent().is_some_and(|a| a.pending_question.is_some()) {
+            "Answer in the question widget above…".into()
         } else {
             "Ask the selected agent…".into()
         };
@@ -277,6 +339,7 @@ impl GuiView {
             state.set_placeholder(placeholder, window, cx);
             state.set_value(value, window, cx);
         });
+        self.answer_state.update(cx, |state, cx| state.set_placeholder("Custom answer… (Enter submits)", window, cx));
     }
 
     fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {

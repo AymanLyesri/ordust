@@ -142,6 +142,8 @@ pub struct Agent {
     #[serde(default)]
     pub pending_question: Option<String>,
     #[serde(default)]
+    pub pending_options: Vec<String>,
+    #[serde(default)]
     pub pending_approval: Option<PendingApproval>,
     #[serde(default)]
     pub token_ratio: f32,

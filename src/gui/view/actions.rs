@@ -41,7 +41,8 @@ impl super::GuiView {
                     Err(e) => e,
                 };
                 self.model.status_line = status;
-                self.sync_input_state("", window, cx);
+                let value = self.model.input.clone();
+                self.sync_input_state(&value, window, cx);
             }
             Action::PickFolder => {
                 let tx = self.picker_tx.clone();
@@ -425,7 +426,8 @@ impl super::GuiView {
                 }
             }
         }
-        self.sync_input_state(&self.model.input, window, cx);
+        let value = self.model.input.clone();
+        self.sync_input_state(&value, window, cx);
         self.apply_scroll_offset();
         if self.model.help_open {
             self.apply_help_scroll();

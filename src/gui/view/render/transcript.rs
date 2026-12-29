@@ -9,6 +9,7 @@ use crate::gui::theme::{color, diff_color, palette, Colors, RADIUS_MD, SPACE_LG,
 use gpui::{div, prelude::*, px, Context, InteractiveElement, MouseButton, MouseDownEvent, Window};
 use gpui_base::SelectableText;
 use gpui_component::{
+    input::Textarea,
     scroll::{ScrollableElement, Scrollbar},
     text::TextView,
     ActiveTheme, StyledExt as _,
@@ -31,26 +32,51 @@ impl GuiView {
                 .whitespace_normal().font_family(mono.clone()).text_color(c.warn)
                 .child(soft_break_long_tokens(&text, SOFT_BREAK_CAP))
         };
-        if let Some(question) = self.model.selected_agent().and_then(|a| a.pending_question.clone()) {
-            let label = if self.model.input.trim().is_empty() { "Answer below" } else { "Submit answer" };
-            body = body.child(
-                div().w_full().min_w(px(0.0)).flex().flex_col().gap_2().px(px(SPACE_MD)).py(px(SPACE_SM))
-                    .rounded(px(RADIUS_MD)).border_1().border_color(c.warn).bg(c.tool_bg)
-                    .child(div().text_xs().text_color(c.warn).child("needs you"))
-                    .child(div().text_sm().whitespace_normal().font_family(mono.clone()).text_color(c.warn)
-                        .child(soft_break_long_tokens(&shorten(&question.replace(['\r', '\n'], " "), 400), SOFT_BREAK_CAP)))
+        if let Some(agent) = self.model.selected_agent().filter(|a| a.pending_question.is_some()).cloned() {
+            let question = agent.pending_question.unwrap_or_default();
+            let mut widget = div().w_full().min_w(px(0.0)).flex().flex_col().gap_2()
+                .px(px(SPACE_MD)).py(px(SPACE_SM))
+                .rounded(px(RADIUS_MD)).border_1().border_color(c.warn).bg(c.tool_bg)
+                .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                .child(
+                    div().flex().items_center().gap_2()
+                        .child(pill("needs you", "warn", &c))
+                        .child(div().text_xs().text_color(c.muted).child("pick an option or type a custom answer")),
+                )
+                .child(div().w_full().min_w(px(0.0)).text_base().whitespace_normal()
+                    .text_color(c.fg).child(soft_break_long_tokens(&question, SOFT_BREAK_CAP)));
+            for (i, option) in agent.pending_options.iter().enumerate() {
+                let answer = option.clone();
+                widget = widget.child(
+                    button(format!("question-option-{}", i), option.clone(), ButtonKind::Secondary, &c)
+                        .w_full().h(px(26.0)).justify_start().px(px(SPACE_MD))
+                        .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                        .on_click(cx.listener(move |this, _ev, window, cx| {
+                            cx.stop_propagation();
+                            let action = this.model.answer_option(&answer);
+                            this.perform(action, window, cx);
+                        })),
+                );
+            }
+            widget = widget.child(
+                div().flex().items_center().gap_2()
                     .child(
-                        div().flex().items_center().gap_2()
-                            .child(button("answer-card-btn", label, ButtonKind::Primary, &c)
-                                .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
-                                .on_click(cx.listener(|this, _ev, window, cx| {
-                                    cx.stop_propagation();
-                                    let action = this.model.answer_button();
-                                    this.perform(action, window, cx);
-                                })))
-                            .child(div().text_xs().text_color(c.muted).child("type in the input below; Enter submits")),
-                    ),
+                        Textarea::new(&self.answer_state)
+                            .bordered(true)
+                            .appearance(true)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(28.0)),
+                    )
+                    .child(button("answer-card-btn", "Submit", ButtonKind::Primary, &c)
+                        .on_mouse_down(MouseButton::Left, cx.listener(GuiView::swallow_mouse_down))
+                        .on_click(cx.listener(|this, _ev, window, cx| {
+                            cx.stop_propagation();
+                            let action = this.model.answer_button();
+                            this.perform(action, window, cx);
+                        }))),
             );
+            body = body.child(widget);
         }
         if let Some(prompt) = self.model.workspace_remove_prompt() {
             body = body.child(banner(prompt));

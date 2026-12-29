@@ -35,7 +35,7 @@ fn fixture_view() -> GuiState {
             token_ratio: 1.0,
             last_tok_s: 0.0,
             reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
-            pending_question: None,
+            pending_question: None, pending_options: Vec::new(),
             pending_approval: None,
         }],
         ui: Default::default(),

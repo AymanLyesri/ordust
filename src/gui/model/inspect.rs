@@ -232,7 +232,8 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
                 "profile": agent.profile, "cwd": agent.cwd, "queued": queued,
                 "model": crate::profiles::agent_model(agent, &view.model),
                 "parent_id": agent.parent_id, "session_file": agent.session_file,
-                "pending_question": agent.pending_question, "pending_approval": agent.pending_approval,
+                "pending_question": agent.pending_question, "pending_options": agent.pending_options,
+                "pending_approval": agent.pending_approval,
                 "waiting": waiting
             });
             if matches!(target, super::ClickTarget::AgentMenu(_)) {
@@ -354,10 +355,12 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
         }
     }
     if let Some(question) = view.selected_agent().and_then(|a| a.pending_question.clone()) {
-        if y >= content_top && y < content_top + 120.0 {
-            return build(screen, "src/gui/view/render/transcript.rs", "answer-card", "card",
-                "Answer card", &shorten(&question, 100), (left, content_top, w, 120.0),
-                "answer", json!({ "question": question }));
+        let options = view.selected_agent().map(|a| a.pending_options.clone()).unwrap_or_default();
+        let height = 120.0 + options.len() as f32 * 28.0;
+        if y >= content_top && y < content_top + height {
+            return build(screen, "src/gui/view/render/transcript.rs", "question-widget", "widget",
+                "Question widget", &shorten(&question, 100), (left, content_top, w, height),
+                "answer", json!({ "question": question, "options": options, "input": view.input }));
         }
     }
     let lines = view.transcript_lines();

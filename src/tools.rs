@@ -164,6 +164,9 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &Atomi
         return "error: ask_user requires a non-empty question".into();
     };
     let question = question.to_string();
+    let options: Vec<String> = args["options"].as_array()
+        .map(|items| items.iter().filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect())
+        .unwrap_or_default();
     if rt.events.is_none() {
         let mut err = StderrWriter;
         let _ = writeln!(err, "{}", question);
@@ -171,7 +174,7 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &Atomi
     }
     let mut asks = rt.asks.lock().unwrap();
     asks.insert(ctx.id.clone(), (Wait::Question, None));
-    set_blocked(rt, &ctx.id, &question);
+    set_blocked(rt, &ctx.id, &question, options);
     if let Some(tx) = &rt.events {
         let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
     }

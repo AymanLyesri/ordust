@@ -24,7 +24,7 @@ fn agent(id: &str, name: &str, status: &str) -> Agent {
         created: 1,
         prompt_tokens: 0,
         completion_tokens: 0,
-        pending_question: None,
+        pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
         token_ratio: 1.0,
         model: None,

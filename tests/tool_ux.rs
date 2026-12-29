@@ -1,7 +1,7 @@
 use crate::common;
 use common::*;
 use ordust::gui::model::{
-    is_destructive_command, status_bar_text, tool_needs_toggle, tool_preview, Action, Focus,
+    is_destructive_command, status_bar_text, tool_needs_toggle, tool_preview, Action,
     GuiState, TranscriptKind, TranscriptLine, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES,
 };
 use ordust::PendingApproval;
@@ -83,13 +83,15 @@ fn approval_and_answer_card_actions() {
     assert_eq!(v.approval_decision(false), Action::Approve { agent_id: "a1".into(), allow: false });
     v.state.agents[0].pending_approval = None;
     v.state.agents[0].pending_question = Some("Which file?".into());
+    v.state.agents[0].pending_options = vec!["first.rs".into(), "second.rs".into()];
     v.refresh_state(v.state.clone());
-    v.input.clear();
+    v.answer_input.clear();
     let action = v.answer_button();
     assert_eq!(action, Action::Redraw);
-    assert_eq!(v.focus, Focus::Input);
     assert!(v.status_line.contains("answer"), "{}", v.status_line);
-    v.input = "  the second one  ".into();
+    assert_eq!(v.answer_option("second.rs"), Action::Reply { agent_id: "a1".into(), text: "second.rs".into() });
+    assert_eq!(v.answer_option("third.rs"), Action::Redraw);
+    v.answer_input = "  the second one  ".into();
     assert_eq!(v.answer_button(), Action::Reply { agent_id: "a1".into(), text: "the second one".into() });
 }
 

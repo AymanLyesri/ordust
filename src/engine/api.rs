@@ -123,6 +123,7 @@ impl Engine {
             if let Some(a) = state.agents.iter_mut().find(|a| a.id == agent_id) {
                 a.status = "working".into();
                 a.pending_question = None;
+                a.pending_options.clear();
             }
             let _ = save_state(&self.rt.state_dir, &state);
         }
