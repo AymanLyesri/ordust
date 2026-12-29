@@ -278,7 +278,7 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id
     cmd.arg("-c").arg(command).current_dir(cwd)
         .env("ORDUST_AGENT_ID", agent_id)
         .env("ORDUST_STATE_DIR", state_dir)
-        .stdout(Stdio::piped()).stderr(Stdio::piped());
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
