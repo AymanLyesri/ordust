@@ -1,5 +1,5 @@
 use super::{agent_depth, events_push::EventPushSink, run_agent};
-use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, save_merged_state};
+use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, reusable_agent, save_merged_state};
 use crate::default_state_dir;
 use crate::types::{AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Runtime};
 use std::collections::{HashMap, HashSet};
@@ -65,10 +65,25 @@ fn run_root_inner(
             .unwrap_or_else(|| ensure_workspace(&mut state, &cwd)),
         None => ensure_workspace(&mut state, &cwd),
     };
-    let mut agent = new_agent(&mut state, parent.as_ref().map(|p| p.id.clone()), name, &ws.id, &cwd, state_dir);
-    agent.profile = profile.filter(|p| crate::profiles::is_known_profile(p))
-        .unwrap_or(crate::profiles::DEFAULT_PROFILE).to_string();
-    state.agents.push(agent.clone());
+    let parent_id = parent.as_ref().map(|p| p.id.clone());
+    let mut agent = match reusable_agent(&state, parent_id.as_deref(), name, &ws.id, state_dir) {
+        Some(existing) => existing.clone(),
+        None => {
+            let mut created = new_agent(&mut state, parent_id, name, &ws.id, &cwd, state_dir);
+            created.profile = profile.filter(|p| crate::profiles::is_known_profile(p))
+                .unwrap_or(crate::profiles::DEFAULT_PROFILE).to_string();
+            state.agents.push(created.clone());
+            created
+        }
+    };
+    agent.status = "working".into();
+    agent.pending_question = None;
+    agent.pending_options.clear();
+    agent.pending_approval = None;
+    agent.parent_notified = false;
+    if let Some(existing) = state.agents.iter_mut().find(|a| a.id == agent.id) {
+        *existing = agent.clone();
+    }
     let depth = agent_depth(&state, &agent);
     let owned = HashSet::from([agent.id.clone()]);
     save_merged_state(state_dir, &state, &owned)?;

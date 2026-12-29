@@ -44,7 +44,7 @@ scripts/install-desktop.sh
 
 The helper uses `mkdir`/`cp` only to install `ordust.desktop` into `~/.local/share/applications` and `ordust.svg` into `~/.local/share/icons/hicolor/scalable/apps`, so `ordust` appears in the desktop application menu with its icon. Run it again after updating the packaged files.
 
-`ordust` and `ordust gui` launch the GUI. `ordust run [--name NAME] [--profile PROFILE]` runs one headless turn reading its brief from stdin and prints the answer to stdout (tool lines to stderr); `--profile` sets the agent role profile and `ORDUST_PARENT_ID` links it under the caller agent and workspace. `ordust tree [--state-dir DIR]` prints the agent tree read-only. `ordust ordo [...]` runs the Rust Ordo orchestration CLI. `-h`/`--help` prints usage without opening a window.
+`ordust` and `ordust gui` launch the GUI. `ordust run [--name NAME] [--profile PROFILE]` runs one headless turn reading its brief from stdin and prints the answer to stdout (tool lines to stderr); `--profile` sets the agent role profile and `ORDUST_PARENT_ID` links it under the caller agent and workspace. A resumed run with the same `--name`, workspace and parent reuses the existing non-active agent record and its session file instead of adding a duplicate row to the tree; an active `working` record with a live pid is left alone. `ordust tree [--state-dir DIR]` prints the agent tree read-only. `ordust ordo [...]` runs the Rust Ordo orchestration CLI. `-h`/`--help` prints usage without opening a window.
 
 ## Ordo orchestration CLI (`ordust ordo`)
 

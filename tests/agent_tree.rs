@@ -268,27 +268,31 @@ fn external_worker_transcript_reloads_and_status_updates_apply() {
 }
 
 #[test]
-fn merge_external_state_updates_idle_agents_and_workspaces_and_keeps_local_only_agents() {
+fn merge_external_state_updates_idle_agents_and_workspaces_and_keeps_local_active_agents() {
     use std::collections::HashSet;
 
     let sb = sandbox("merge-external-update");
     let mut local = state_with(&sb.root, &sb.state);
-    let mut local_only = common::agent("a7", "local-only", &sb.root, &sb.state);
-    local_only.status = "done".into();
-    local.agents.push(local_only);
+    let mut local_active = common::agent("a7", "local-active", &sb.root, &sb.state);
+    local_active.status = "working".into();
+    local.agents.push(local_active);
     let mut disk = local.clone();
     disk.agents.retain(|a| a.id != "a7");
     disk.agents[0].status = "done".into();
     disk.agents[0].prompt_tokens = 42;
     disk.workspaces[0].name = "renamed-by-worker".into();
-    let active = HashSet::new();
+    let active = HashSet::from(["a7".to_string()]);
     assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
     assert_eq!(local.workspaces[0].name, "renamed-by-worker");
     let root = local.agents.iter().find(|a| a.id == "a1").unwrap();
     assert_eq!(root.status, "done");
     assert_eq!(root.prompt_tokens, 42);
-    assert!(local.agents.iter().any(|a| a.id == "a7"));
+    assert!(local.agents.iter().any(|a| a.id == "a7" && a.status == "working"));
     assert!(!ordust::state::merge_external_state(&mut local, &disk, &active));
+    let inactive = HashSet::new();
+    assert!(ordust::state::merge_external_state(&mut local, &disk, &inactive));
+    assert!(!local.agents.iter().any(|a| a.id == "a7"));
+    assert!(!ordust::state::merge_external_state(&mut local, &disk, &inactive));
 }
 
 #[test]

@@ -19,6 +19,7 @@ mod packaging;
 mod permission;
 #[path = "../provider_cost.rs"]
 mod provider_cost;
+mod reuse;
 
 mod streaming {
     use super::common::{load_session_history, runtime, sse_frame, sse_response, state_with, sandbox, text_frame, tool_frame, usage_frame, FakeServer, Reply, VecSink};

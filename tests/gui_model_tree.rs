@@ -278,3 +278,36 @@ fn click_on_agent_title_or_detail_line_selects_that_agent() {
     assert_eq!(view.click_target(ClickTarget::SidebarRow(idx)), ordust::gui::model::Action::Redraw);
     assert_eq!(view.selected_agent().unwrap().id, "c");
 }
+
+#[test]
+fn resumed_agent_updates_row_in_place_without_adding_a_row() {
+    use std::collections::HashSet;
+
+    let state_dir = sandbox("gui-resume-in-place");
+    let mut state = State {
+        ui: Default::default(),
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        agents: vec![
+            agent("a", "worker-one", None, "w1", "error", 1, "/work/wt"),
+        ],
+    };
+    let active = HashSet::new();
+    let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
+    let agent_rows = |v: &GuiState| v.rows.iter()
+        .filter_map(|r| match r {
+            TreeRow::Agent { agent, .. } => Some((agent.id.clone(), agent.status.clone())),
+            _ => None,
+        }).collect::<Vec<_>>();
+    assert_eq!(agent_rows(&view), vec![("a".into(), "error".into())]);
+
+    for status in ["working", "done"] {
+        let mut disk = state.clone();
+        disk.agents[0].status = status.into();
+        ordust::save_state(&state_dir, &disk).unwrap();
+        let disk = ordust::load_state(&state_dir).unwrap();
+        assert!(ordust::state::merge_external_state(&mut state, &disk, &active));
+        view.refresh_state(state.clone());
+        assert_eq!(agent_rows(&view), vec![("a".into(), status.into())]);
+    }
+    assert_eq!(view.rows.len(), 2);
+}
