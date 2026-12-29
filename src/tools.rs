@@ -9,11 +9,11 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use crate::state::{new_agent, set_blocked};
-use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
+use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, EventSink, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
 use crate::{HARD_MAX_TOOL_OUTPUT_BYTES, MAX_CHILDREN, MAX_DEPTH, MAX_OUTPUT_LINES};
 use crate::engine::run_agent;
 
@@ -63,13 +63,13 @@ pub(crate) fn needs_approval(name: &str, args: &Value, cwd: &Path, mode: Permiss
     }
 }
 
-pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool) -> String {
+pub(crate) fn execute_tool(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool, sink: &mut dyn EventSink) -> String {
     let cap = rt.config.tool_output_cap.min(HARD_MAX_TOOL_OUTPUT_BYTES);
-    let result = execute_tool_inner(name, arguments, rt, ctx, cancel, cap);
+    let result = execute_tool_inner(name, arguments, rt, ctx, cancel, cap, sink);
     truncate(&result, cap)
 }
 
-fn execute_tool_inner(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool, cap: usize) -> String {
+fn execute_tool_inner(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &AtomicBool, cap: usize, sink: &mut dyn EventSink) -> String {
     if cancel.load(Ordering::SeqCst) {
         return crate::CANCELLED.into();
     }
@@ -83,7 +83,7 @@ fn execute_tool_inner(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &Agen
     let field = |k: &str| args[k].as_str();
     let path_of = |k: &str| field(k).map(|p| resolve_path(p, &ctx.cwd));
     match name {
-        "bash" => tool_bash(&args, &ctx.cwd, cancel, cap, &ctx.id, &rt.state_dir),
+        "bash" => tool_bash(&args, &ctx.cwd, cancel, cap, &ctx.id, &rt.state_dir, sink),
         "read" => {
             let Some(path) = path_of("path") else { return "error: missing path".into() };
             let content = match fs::read_to_string(&path) {
@@ -268,7 +268,7 @@ pub(crate) fn terminate_child(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id: &str, state_dir: &Path) -> String {
+fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id: &str, state_dir: &Path, sink: &mut dyn EventSink) -> String {
     let Some(command) = args["command"].as_str() else { return "error: missing command".into() };
     if let Some(reason) = bash_policy_violation(command) {
         return format!("error: bash file edits are blocked by tool policy ({}); use the edit or write tool for file changes (bash is for builds, tests, git and system commands).", reason);
@@ -278,6 +278,7 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id
     cmd.arg("-c").arg(command).current_dir(cwd)
         .env("ORDUST_AGENT_ID", agent_id)
         .env("ORDUST_STATE_DIR", state_dir)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
@@ -288,17 +289,66 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id
         Ok(c) => c,
         Err(e) => return format!("error: {}", e),
     };
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let (tx_o, rx_o) = mpsc::channel();
-    let (tx_e, rx_e) = mpsc::channel();
-    thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); let _ = tx_o.send(b); });
-    thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); let _ = tx_e.send(b); });
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel::<(usize, Vec<u8>)>();
+    let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let err_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    fn spawn_reader<R: Read + Send + 'static>(mut stream: R, id: usize, buf: Arc<Mutex<Vec<u8>>>, tx: mpsc::Sender<(usize, Vec<u8>)>) {
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.lock().unwrap().extend_from_slice(&chunk[..n]);
+                        if tx.send((id, chunk[..n].to_vec())).is_err() { break; }
+                    }
+                }
+            }
+        });
+    }
+    spawn_reader(stdout, 0, out_buf.clone(), tx.clone());
+    spawn_reader(stderr, 1, err_buf.clone(), tx);
     let deadline = Instant::now() + Duration::from_secs_f64(timeout_s);
+    let mut pending = String::new();
+    let mut since: Option<Instant> = None;
+    let flush = |pending: &mut String, since: &mut Option<Instant>, sink: &mut dyn EventSink| {
+        if !pending.is_empty() {
+            sink.emit(EngineEvent::ToolOutput { name: "bash".into(), chunk: std::mem::take(pending) });
+        }
+        since.take();
+    };
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
             terminate_child(&mut child);
             break None;
+        }
+        let mut flushed = false;
+        while !flushed {
+            let wait = since.map(|t| Duration::from_millis(50).saturating_sub(t.elapsed()))
+                .unwrap_or(Duration::from_millis(20))
+                .min(Duration::from_millis(20));
+            match rx.recv_timeout(wait) {
+                Ok((_, bytes)) => {
+                    pending.push_str(&String::from_utf8_lossy(&bytes));
+                    if since.is_none() { since = Some(Instant::now()); }
+                    if pending.len() >= 4096 || since.is_some_and(|t| t.elapsed() >= Duration::from_millis(50)) {
+                        flush(&mut pending, &mut since, sink);
+                        flushed = true;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if since.is_some_and(|t| t.elapsed() >= Duration::from_millis(50)) {
+                        flush(&mut pending, &mut since, sink);
+                    }
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    flush(&mut pending, &mut since, sink);
+                    break;
+                }
+            }
         }
         if let Some(st) = child.try_wait().unwrap_or(None) {
             break Some(st);
@@ -309,8 +359,22 @@ fn tool_bash(args: &Value, cwd: &Path, cancel: &AtomicBool, cap: usize, agent_id
         }
         thread::sleep(Duration::from_millis(20));
     };
-    let mut output = String::from_utf8_lossy(&rx_o.recv().unwrap_or_default()).into_owned();
-    output.push_str(&String::from_utf8_lossy(&rx_e.recv().unwrap_or_default()));
+    let drain_deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < drain_deadline {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok((_, bytes)) => {
+                pending.push_str(&String::from_utf8_lossy(&bytes));
+                if pending.len() >= 4096 {
+                    flush(&mut pending, &mut since, sink);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => if Instant::now() >= drain_deadline { break; },
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    flush(&mut pending, &mut since, sink);
+    let mut output = String::from_utf8_lossy(&out_buf.lock().unwrap()).into_owned();
+    output.push_str(&String::from_utf8_lossy(&err_buf.lock().unwrap()));
     let header = match status {
         Some(st) => format!("exit code: {}", st.code().unwrap_or(-1)),
         None if cancel.load(Ordering::SeqCst) => "cancelled".into(),

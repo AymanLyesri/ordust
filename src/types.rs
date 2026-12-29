@@ -319,6 +319,16 @@ pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Sending,
+    Sent,
+    Thinking,
+    Replying,
+    Executing,
+    Done,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineEvent {
     UserPrompt(String),
@@ -329,6 +339,9 @@ pub enum EngineEvent {
     Notice(String),
     Done(String),
     Error(String),
+    ToolOutput { name: String, chunk: String },
+    ThinkingDelta(String),
+    Phase(Phase),
 }
 
 pub trait EventSink {
