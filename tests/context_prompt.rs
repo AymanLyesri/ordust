@@ -74,6 +74,9 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     let reqs = server.stream_requests();
     let sys = reqs[0]["messages"][0]["content"].as_str().unwrap().to_string();
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {} in:\n{}", s, &sys[..sys.len().min(400)]));
+    assert!(pos("## Environment") < pos("## Tool use policy"));
+    assert!(pos("## Tool use policy") < pos("source: assets/SYSTEM.md"));
+    assert!(pos("source: assets/SYSTEM.md") < pos("BASE_SYSTEM"));
     assert!(pos("BASE_SYSTEM") < pos("## Ordo skill"));
     assert!(pos("## Ordo skill") < pos("## Ordo agents"));
     assert!(pos("## Ordo agents") < pos("## Skill: ordust"));
@@ -118,6 +121,8 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(sys2.contains(&format!("## Role profile: angel (source: {})",
         home.join(".config/ordust/agents/angel.md").display())));
     assert!(sys2.contains("HOME_ROLE_PROFILE"));
+    assert!(sys2.contains("source: assets/SYSTEM.md"));
+    assert!(sys2.contains(&format!("Working directory: {}", cwd.display())));
     assert!(sys2.contains("source: assets/ordo/SKILL.md"));
     assert!(sys2.contains("source: assets/ordo/AGENTS.md"));
     assert!(sys2.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"));

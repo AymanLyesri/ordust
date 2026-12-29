@@ -6,8 +6,6 @@ use std::path::Path;
 
 pub(crate) const MAX_SECTION_CHARS: usize = 16 * 1024;
 
-pub(crate) const TOOL_USE_POLICY: &str = "## Tool use policy\nUse dedicated tools instead of bash for file operations and search:\n- Read files with `read` (never cat/head/tail/sed -n/less).\n- Modify an existing file with `edit` using exact old/new text (never sed -i, perl/ruby -i, tee, shell redirection, or python/node inline file writes).\n- Create or overwrite a file with `write` (never cat >, printf >, echo >, tee).\n- Search files with `grep` and `glob` (never shell grep/rg/find).\n- Use `bash` only for builds, tests, git, package managers, running scripts/processes, and operations with no dedicated tool (mkdir/cp/mv/rm/etc).\n- If a dedicated tool fails, fix or retry it instead of falling back to bash; verify edits with read/grep/tests.";
-
 fn cap_section(header: &str, body: &str) -> Option<String> {
     let budget = MAX_SECTION_CHARS.saturating_sub(header.chars().count() + 1);
     let text: String = body.chars().take(budget).collect();
@@ -25,11 +23,14 @@ fn read_capped(path: &Path) -> Option<String> {
 
 pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
     let mut sections = Vec::new();
+    let (system_text, system_source) = profiles::system_asset_with_cwd(&ctx.cwd);
+    if let Some(section) = cap_str(&format!("{}\nsource: {}", system_text.trim(), system_source)) {
+        sections.push(section);
+    }
     let base = rt.config.system_prompt.trim();
     if !base.is_empty() {
         sections.push(base.to_string());
     }
-    sections.push(TOOL_USE_POLICY.to_string());
     if let Some((text, source)) = profiles::ordo_core_with_source("SKILL.md") {
         if let Some(section) = cap_section("## Ordo skill", &format!("source: {}\n{}", source, text)) {
             sections.push(section);

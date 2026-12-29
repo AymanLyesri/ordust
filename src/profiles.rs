@@ -5,6 +5,14 @@ pub const DEFAULT_PROFILE: &str = "angel";
 pub const UNIVERSAL_SKILL: &str = "ordust";
 pub const KNOWN_PROFILES: &[&str] = &["angel", "foreman", "planner", "researcher", "reviewer", "scout", "worker"];
 
+pub const SYSTEM_ASSET: &str = include_str!("../assets/SYSTEM.md");
+pub const SYSTEM_SOURCE: &str = "assets/SYSTEM.md";
+pub const SYSTEM_CWD_TOKEN: &str = "{{CWD}}";
+
+pub fn system_asset_with_cwd(cwd: &Path) -> (String, String) {
+    (SYSTEM_ASSET.replace(SYSTEM_CWD_TOKEN, &cwd.display().to_string()), SYSTEM_SOURCE.to_string())
+}
+
 const ORDO_CORE: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../assets/ordo/SKILL.md")),
     ("AGENTS.md", include_str!("../assets/ordo/AGENTS.md")),
