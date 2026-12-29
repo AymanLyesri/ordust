@@ -190,6 +190,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/features/evolve_ordo.rs` | Ordo CLI behaviors |
 | `tests/features/evolve_ordo_hardening.rs` | Ordo concurrency, recovery |
 | `tests/features/evolve_ordo_verify.rs` | Ordo verify, land |
+| `tests/features/evolve_ordo_retire.rs` | Ordo retire, state link |
 | `tests/features/evolve_clipboard.rs` | copy, clipboard behavior |
 | `tests/features/evolve_inspect.rs` | inspect payload, toggle |
 | `tests/features/evolve_profiles.rs` | bundled markdown provenance |
