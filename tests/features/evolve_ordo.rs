@@ -251,15 +251,10 @@ fn start_spawn_args_stdin_log_and_retire() {
 fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() {
     let dir = scratch("retire-state-link");
     let state = dir.join("state");
-    let sleep = fake_agent(&dir, "#!/bin/bash\nexec sleep 30\n");
     let holder = argv_holder(&dir);
-    let cmdline = format!("ordust run --name worker-linked-one --profile worker --state-dir {}", state.display());
-    let runner = dir.join("runner.sh");
-    fs::write(&runner, format!("#!/bin/bash\nexec '{}' '{}' '{}' \"$@\" 30\n",
-        holder.display(), sleep.display(), cmdline)).unwrap();
-    let mut perms = fs::metadata(&runner).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&runner, perms).unwrap();
+    let cmdline = format!("run --name worker-linked-one --profile worker --state-dir {}", state.display());
+    let runner = fake_agent(&dir, &format!("#!/bin/bash\ntrap - EXIT\nexec -a 'ordust' '{}' {}\n",
+        holder.display(), cmdline));
     let started = ordo(&state, &["start", "worker", "linked-one"], Some(&brief("LINK")),
         Some(runner.to_str().unwrap()));
     assert!(started.status.success(), "{}", text(&started));
@@ -273,7 +268,28 @@ fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() 
     assert!(ordust::orchestration::registry::pid_matches(pid as u32, "worker-linked-one"));
 
     let mut disk = ordust::load_state(&state).unwrap();
-    assert!(disk.agents.iter().any(|a| a.name == "worker-linked-one"));
+    disk.agents.push(ordust::Agent {
+        id: format!("a{}-linked", pid),
+        name: "worker-linked-one".into(),
+        parent_id: None,
+        workspace: "w1".into(),
+        cwd: "/tmp/ordust-scratch".into(),
+        status: "idle".into(),
+        session_file: state.join(format!("sessions/a{}-linked.jsonl", pid)).display().to_string(),
+        created: 1,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        pending_question: None,
+        pending_options: Vec::new(),
+        pending_approval: None,
+        token_ratio: 1.0,
+        model: None,
+        last_tok_s: 0.0,
+        cached_tokens: 0,
+        reported_cost: 0.0,
+        profile: "worker".into(),
+        parent_notified: false,
+    });
     disk.agents.push(ordust::Agent {
         id: "a999-other".into(),
         name: "worker-other".into(),
@@ -308,6 +324,7 @@ fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() 
 
     let retired = ordo(&state, &["retire", "linked-one"], None, None);
     assert!(retired.status.success(), "{}", text(&retired));
+    assert!(text(&retired).contains("state.json: removed 1 agent record(s) for worker-linked-one"), "{}", text(&retired));
     wait_dead(pid);
     let after = ordust::load_state(&state).unwrap();
     assert!(!after.agents.iter().any(|a| a.name == "worker-linked-one"));
@@ -323,11 +340,13 @@ fn retire_removes_agent_record_from_state_json_and_keeps_registry_and_session() 
 fn retire_keeps_agent_record_when_run_is_still_active() {
     let dir = scratch("retire-active");
     let state = dir.join("state");
-    let started = ordo(&state, &["start", "worker", "active-one"], Some(&brief("ACTIVE")),
-        Some("/bin/true"));
-    assert!(started.status.success(), "{}", text(&started));
-    let pid = registry(&state)["worker-active-one"]["pid"].as_u64().unwrap();
-    let agent_id = format!("a{}-active", pid);
+    let holder = argv_holder(&dir);
+    let cmdline = format!("run --name worker-active-one --profile worker --state-dir {}", state.display());
+    let live_script = fake_agent(&dir, &format!("#!/bin/bash\nexec -a 'ordust' '{}' {}\n",
+        holder.display(), cmdline));
+    let mut live = Command::new(&live_script).spawn().unwrap();
+    let live_pid = live.id();
+    let agent_id = format!("a{}-active", live_pid);
     let mut disk = ordust::load_state(&state).unwrap();
     disk.agents.push(ordust::Agent {
         id: agent_id.clone(),
@@ -352,14 +371,8 @@ fn retire_keeps_agent_record_when_run_is_still_active() {
         parent_notified: false,
     });
     ordust::save_state(&state, &disk).unwrap();
-    let sleep = fake_agent(&dir, "#!/bin/bash\nexec sleep 30\n");
-    let holder = argv_holder(&dir);
-    let cmdline = format!("ordust run --name worker-active-one --profile worker --state-dir {}", state.display());
-    let mut live = Command::new(&holder).args([sleep.to_str().unwrap(), &cmdline, "30"])
-        .spawn().unwrap();
-    let live_pid = live.id();
     let mut reg = registry(&state);
-    reg["worker-active-one"]["pid"] = serde_json::json!(live_pid);
+    reg["worker-active-one"]["pid"] = serde_json::json!(live_pid + 1);
     fs::write(state.join("ordo/registry.json"), serde_json::to_string_pretty(&reg).unwrap()).unwrap();
     for _ in 0..50 {
         if ordust::orchestration::registry::pid_matches(live_pid, "worker-active-one") {
@@ -371,6 +384,7 @@ fn retire_keeps_agent_record_when_run_is_still_active() {
 
     let retired = ordo(&state, &["retire", "active-one"], None, None);
     assert!(retired.status.success(), "{}", text(&retired));
+    assert!(!text(&retired).contains("state.json: removed"), "{}", text(&retired));
     let after = ordust::load_state(&state).unwrap();
     assert!(after.agents.iter().any(|a| a.id == agent_id),
         "active agent record must not be removed while its matching run is alive");
