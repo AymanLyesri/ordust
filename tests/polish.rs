@@ -165,6 +165,8 @@ fn pricing_parse_validates_and_cost_math_omitted_when_absent() {
     assert!(defaults.config.pricing.is_empty());
 
     let mut view = GuiState::with_model(state(), &sb.0, "m", 1000);
+    view.state.agents[0].model = Some("m".into());
+    view.refresh_state(view.state.clone());
     assert!(status_bar_text(&view).contains("$—"));
     view.pricing = resolved.config.pricing;
     assert!(status_bar_text(&view).contains("$6.0000"), "{}", status_bar_text(&view));

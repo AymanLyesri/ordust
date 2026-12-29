@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 impl GuiState {
     pub fn refresh_context_cap(&mut self, config: &crate::Config) {
-        self.context_cap = crate::metadata::model_context_limit(config, self.effective_model());
+        self.context_cap = crate::metadata::model_context_limit(config, &self.effective_model());
     }
 
     pub fn sync_queued_prompts(&mut self, prompts: HashMap<String, Vec<String>>) {

@@ -334,10 +334,11 @@ impl GuiState {
         self.focus == Focus::Input
     }
 
-    pub fn effective_model(&self) -> &str {
-        self.selected_agent()
-            .and_then(|a| a.model.as_deref())
-            .unwrap_or(&self.model)
+    pub fn effective_model(&self) -> String {
+        match self.selected_agent() {
+            Some(agent) => crate::profiles::agent_model(agent, &self.model),
+            None => self.model.clone(),
+        }
     }
 
     pub fn effective_provider(&self) -> &str {
@@ -352,8 +353,8 @@ impl GuiState {
         if agent.reported_cost > 0.0 {
             return agent.reported_cost;
         }
-        let model = agent.model.as_deref().unwrap_or(&self.model);
-        crate::pricing::estimate_cost(self.pricing.get(model), agent.prompt_tokens, agent.completion_tokens)
+        let model = crate::profiles::agent_model(agent, &self.model);
+        crate::pricing::estimate_cost(self.pricing.get(&model), agent.prompt_tokens, agent.completion_tokens)
             .unwrap_or(0.0)
     }
 

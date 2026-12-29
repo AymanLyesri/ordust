@@ -306,7 +306,7 @@ fn status_bar_text_reports_model_status_context_queued_and_cwd() {
     view.apply_event("a2", &EngineEvent::TextDelta("hello world".into()));
     assert!(view.context_usage().0 > before);
     let text = status_bar_text(&view);
-    assert!(text.contains("fake-model"), "{}", text);
+    assert!(text.contains("deepseek-v4.1-flash"), "{}", text);
     assert!(text.contains("working"), "{}", text);
     assert!(text.contains("ctx "), "{}", text);
     assert!(text.contains("/400"), "{}", text);
@@ -480,7 +480,7 @@ fn status_bar_reports_usage_and_badges_stay_error_only() {
     let mut view = GuiState::with_model(state, &state_dir, "real-model", 400);
     view.sync_queued([("a1".into(), 2)].into_iter().collect());
     let text = status_bar_text(&view);
-    assert!(text.contains("real-model"), "{}", text);
+    assert!(text.contains("deepseek-v4.1-flash"), "{}", text);
     assert!(text.contains("idle"), "{}", text);
     assert!(text.contains("↑120 ↓34"), "{}", text);
     assert!(text.contains("ctx ") && text.contains("/400"), "{}", text);

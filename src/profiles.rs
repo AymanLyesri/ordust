@@ -28,6 +28,7 @@ const SKILL_BUNDLES: &[(&str, &str)] = &[
 #[derive(Clone, Debug, Default)]
 pub struct ProfileInfo {
     pub description: String,
+    pub model: Option<String>,
     pub subagents: Vec<String>,
     pub skills: Vec<String>,
 }
@@ -136,6 +137,14 @@ pub fn frontmatter_field(text: &str, key: &str) -> Option<String> {
     None
 }
 
+pub fn normalize_model(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    let without_provider = trimmed.split_once('/').map(|(_, model)| model).unwrap_or(trimmed);
+    let without_level = without_provider.rsplit_once(':').map(|(model, _)| model).unwrap_or(without_provider);
+    let model = without_level.trim();
+    (!model.is_empty()).then(|| model.to_string())
+}
+
 pub fn profile_info(profile: &str, cwd: &Path) -> ProfileInfo {
     let text = resolve_profile(profile, cwd).unwrap_or_default();
     profile_info_from(&text)
@@ -144,9 +153,21 @@ pub fn profile_info(profile: &str, cwd: &Path) -> ProfileInfo {
 pub fn profile_info_from(text: &str) -> ProfileInfo {
     ProfileInfo {
         description: frontmatter_field(text, "description").unwrap_or_default(),
+        model: frontmatter_field(text, "models").and_then(|v| normalize_model(&v)),
         subagents: frontmatter_field(text, "subagents").map(|v| parse_list(&v)).unwrap_or_default(),
         skills: frontmatter_field(text, "skills").map(|v| parse_list(&v)).unwrap_or_default(),
     }
+}
+
+pub fn effective_model(profile: &str, cwd: &Path, override_model: Option<&str>, fallback: &str) -> String {
+    if let Some(model) = override_model.map(str::trim).filter(|m| !m.is_empty()) {
+        return model.to_string();
+    }
+    profile_info(profile, cwd).model.unwrap_or_else(|| fallback.to_string())
+}
+
+pub fn agent_model(agent: &crate::types::Agent, fallback: &str) -> String {
+    effective_model(&agent.profile, Path::new(&agent.cwd), agent.model.as_deref(), fallback)
 }
 
 pub fn profile_summary(profile: &str, cwd: &Path) -> String {

@@ -177,7 +177,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         .map(|a| compact_path(&a.cwd, 16))
         .unwrap_or_else(|| "no workspace".into());
     let model = view.effective_model();
-    let label = format!("{}/{}", shorten(view.effective_provider(), 12), shorten(model, 24));
+    let label = format!("{}/{}", shorten(view.effective_provider(), 12), shorten(&model, 24));
     let profile = agent.map(|a| a.profile.as_str())
         .filter(|p| !p.is_empty()).unwrap_or(crate::profiles::DEFAULT_PROFILE);
     let left = format!("{} | {} | {} | {} | ctx {}/{} ({:.1}%) ", label, view.permission_mode, status_cell,
@@ -185,7 +185,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let rate = agent.map(|a| a.last_tok_s).unwrap_or(0.0);
     let cached = agent.map(|a| a.cached_tokens).unwrap_or(0);
     let reported_cost = agent.map(|a| a.reported_cost).unwrap_or(0.0);
-    let cost = format_cost(reported_cost, view.pricing.get(model), prompt, completion);
+    let cost = format_cost(reported_cost, view.pricing.get(&model), prompt, completion);
     let mut right = format!(" {:.1} tok/s | {} | ↑{} ↓{} | {} | {} queued | {}",
         rate, format_cache_hit(cached, prompt), prompt, completion, cost, queued, cwd);
     if let Some(question) = agent.and_then(|a| a.pending_question.as_deref()) {

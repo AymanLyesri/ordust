@@ -158,8 +158,8 @@ fn agent_loop(
     let cancel = rt.cancel_token(&ctx.id);
     let (ratio, model) = rt.state.lock().unwrap().agents.iter()
         .find(|a| a.id == ctx.id)
-        .map(|a| (a.token_ratio.clamp(0.5, 2.0), a.model.clone().unwrap_or_else(|| config.model.clone())))
-        .unwrap_or((1.0, config.model.clone()));
+        .map(|a| (a.token_ratio.clamp(0.5, 2.0), crate::profiles::agent_model(a, &config.model)))
+        .unwrap_or((1.0, crate::profiles::effective_model(&ctx.profile, &ctx.cwd, None, &config.model)));
     let (mut history, session_warning) = load_session_history_report(&rt.state_dir, &ctx.id);
     if let Some(warning) = session_warning {
         sink.emit(EngineEvent::Notice(warning));
@@ -392,6 +392,6 @@ fn session_cost(config: &Config, agent: &Agent) -> f64 {
     if agent.reported_cost > 0.0 {
         return agent.reported_cost;
     }
-    let model = agent.model.as_deref().unwrap_or(&config.model);
-    estimate_cost(config.pricing.get(model), agent.prompt_tokens, agent.completion_tokens).unwrap_or(0.0)
+    let model = crate::profiles::agent_model(agent, &config.model);
+    estimate_cost(config.pricing.get(&model), agent.prompt_tokens, agent.completion_tokens).unwrap_or(0.0)
 }

@@ -230,7 +230,7 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
             let state = json!({
                 "depth": depth, "selected": view.selected == idx, "status": agent.status,
                 "profile": agent.profile, "cwd": agent.cwd, "queued": queued,
-                "model": agent.model.clone().unwrap_or_else(|| view.effective_model().to_string()),
+                "model": crate::profiles::agent_model(agent, &view.model),
                 "parent_id": agent.parent_id, "session_file": agent.session_file,
                 "pending_question": agent.pending_question, "pending_approval": agent.pending_approval,
                 "waiting": waiting
