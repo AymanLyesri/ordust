@@ -231,8 +231,8 @@ fn transcript_lines_from_messages_and_events() {
     let state_dir = sandbox("gui-transcript");
     let mut view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
     let msgs = vec![
-        Message { role: "system".into(), content: Some("hidden system".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
-        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
+        Message { role: "system".into(), content: Some("hidden system".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None },
+        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None },
         Message {
             role: "assistant".into(),
             content: Some("thinking".into()),
@@ -243,9 +243,9 @@ fn transcript_lines_from_messages_and_events() {
             }]),
             tool_call_id: None,
             name: None,
-            reasoning: None,
+            reasoning: None, images: None,
         },
-        Message { role: "tool".into(), content: Some("file1".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None },
+        Message { role: "tool".into(), content: Some("file1".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None, images: None },
     ];
     assert!(context_tokens(&msgs) > 0);
     let lines = messages_to_lines(&msgs);
@@ -382,9 +382,9 @@ fn keyboard_navigation_focus_and_bounded_scroll() {
 fn startup_selects_first_agent_and_restores_session_transcript() {
     let state_dir = sandbox("gui-startup");
     fs::create_dir_all(state_dir.join("sessions")).unwrap();
-    let older = vec![Message { role: "user".into(), content: Some("old prompt".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None }];
+    let older = vec![Message { role: "user".into(), content: Some("old prompt".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }];
     let latest = vec![
-        Message { role: "user".into(), content: Some("resume me".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
+        Message { role: "user".into(), content: Some("resume me".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None },
         Message {
             role: "assistant".into(),
             content: Some("running tool".into()),
@@ -395,9 +395,9 @@ fn startup_selects_first_agent_and_restores_session_transcript() {
             }]),
             tool_call_id: None,
             name: None,
-            reasoning: None,
+            reasoning: None, images: None,
         },
-        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None },
+        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None, images: None },
     ];
     let jsonl = format!("{}\n{}\n{{broken\n", serde_json::to_string(&older).unwrap(), serde_json::to_string(&latest).unwrap());
     fs::write(state_dir.join("sessions").join("a1.jsonl"), jsonl).unwrap();

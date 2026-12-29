@@ -315,9 +315,9 @@ fn export_markdown_writes_sections_fenced_blocks_and_notice() {
             }]),
             tool_call_id: None,
             name: None,
-            reasoning: None,
+            reasoning: None, images: None,
         },
-        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None },
+        Message { role: "tool".into(), content: Some("hi".into()), tool_calls: None, tool_call_id: Some("c1".into()), name: Some("bash".into()), reasoning: None, images: None },
         msg("assistant", Some("done")),
     ];
     let line = serde_json::to_string(&history).unwrap();

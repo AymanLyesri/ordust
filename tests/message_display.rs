@@ -134,7 +134,7 @@ fn ask_user_tool_call_line_is_not_rendered_as_text() {
         }]),
         tool_call_id: None,
         name: None,
-        reasoning: None,
+        reasoning: None, images: None,
     }];
     let lines = ordust::gui::model::messages_to_lines(&msgs);
     assert!(lines.is_empty(), "{:?}", lines);
@@ -226,7 +226,7 @@ fn wrapped_user_text_copies_without_you_prefix_or_soft_breaks() {
         tool_calls: None,
         tool_call_id: None,
         name: None,
-        reasoning: None,
+        reasoning: None, images: None,
     }];
     view.transcripts.insert("a1".into(), ordust::gui::model::messages_to_lines(&messages));
     let rendered = soft_break_long_tokens(&raw, SOFT_BREAK_CAP);
@@ -241,8 +241,8 @@ fn wrapped_user_text_copies_without_you_prefix_or_soft_breaks() {
 #[test]
 fn model_transcript_lines_still_contain_user_and_assistant() {
     let msgs = vec![
-        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
-        Message { role: "assistant".into(), content: Some("answer".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None },
+        Message { role: "user".into(), content: Some("question".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None },
+        Message { role: "assistant".into(), content: Some("answer".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None },
     ];
     let lines = ordust::gui::model::messages_to_lines(&msgs);
     assert_eq!(lines, vec![

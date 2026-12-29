@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use crate::path::absolute;
 use crate::state::{new_agent, set_blocked};
 use crate::types::{AgentCtx, ChannelEventSink, EngineEvent, EventSink, IoEventSink, PermissionMode, Runtime, StderrWriter, Wait, WaitReply};
 use crate::{HARD_MAX_TOOL_OUTPUT_BYTES, MAX_CHILDREN, MAX_DEPTH, MAX_OUTPUT_LINES};
@@ -86,7 +87,22 @@ fn execute_tool_inner(name: &str, arguments: &str, rt: &Arc<Runtime>, ctx: &Agen
         "bash" => tool_bash(&args, &ctx.cwd, cancel, cap, &ctx.id, &rt.state_dir, sink),
         "read" => {
             let Some(path) = path_of("path") else { return "error: missing path".into() };
-            let content = match fs::read_to_string(&path) {
+            let bytes = match fs::read(&path) {
+                Ok(b) => b,
+                Err(e) => return format!("error: {}", e),
+            };
+            if crate::image::detect(&bytes).is_some() {
+                if bytes.len() > crate::image::MAX_IMAGE_BYTES {
+                    return format!("error: image {} is {} bytes, over the {} byte cap",
+                        path.display(), bytes.len(), crate::image::MAX_IMAGE_BYTES);
+                }
+                let mut text = crate::image::describe(&bytes, &path);
+                if !text.starts_with("error:") {
+                    text.push_str(&format!(" | image-path: {}", absolute(&args["path"].as_str().unwrap())));
+                }
+                return text;
+            }
+            let content = match String::from_utf8(bytes) {
                 Ok(c) => c,
                 Err(e) => return format!("error: {}", e),
             };

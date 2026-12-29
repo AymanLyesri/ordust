@@ -9,6 +9,8 @@ mod config;
 mod context_prompt;
 #[path = "../credential.rs"]
 mod credential;
+#[path = "../image_tool.rs"]
+mod image_tool;
 #[path = "../loop.rs"]
 mod r#loop;
 #[path = "../pillars.rs"]

@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+use crate::path::absolute;
 use crate::state::{append_session, ensure_workspace, new_agent, save_state, set_idle, set_status};
 use crate::tools::execute_tool;
 use crate::pricing::estimate_cost;
@@ -348,10 +349,15 @@ fn execute_calls(
                 return Err(crate::CANCELLED.into());
             }
         };
+        let images = (call.function.name == "read")
+            .then(|| result.split_once(" | image-path: ").map(|(_, p)| p.to_string()))
+            .flatten()
+            .map(|path| vec![absolute(&path)]);
         sink.emit(EngineEvent::ToolResult { name: call.function.name.clone(), result: result.clone() });
         history.push(Message {
             tool_call_id: Some(call.id.clone()),
             name: Some(call.function.name.clone()),
+            images,
             ..Message::new("tool", Some(result))
         });
         if cancel.load(Ordering::SeqCst) {

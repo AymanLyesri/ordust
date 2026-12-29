@@ -136,6 +136,7 @@ fn repair_orphan_session(state_dir: &Path, agent_id: &str) -> Result<(), String>
             tool_call_id: Some(id),
             name: Some(name),
             reasoning: None,
+            images: None,
         });
     }
     let mut file = OpenOptions::new().create(true).append(true).open(&path)

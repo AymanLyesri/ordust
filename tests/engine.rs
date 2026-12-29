@@ -291,9 +291,9 @@ fn continue_in_gui_loads_session_context() {
     let server = FakeServer::start(vec![sse_response(&[text_frame("FOLLOW_UP", Some("stop"))])], false);
     let prior = vec![
         Message { role: "user".into(), content: Some("earlier question".into()),
-        reasoning: None, tool_calls: None, tool_call_id: None, name: None },
+        reasoning: None, images: None, tool_calls: None, tool_call_id: None, name: None },
         Message { role: "assistant".into(), content: Some("earlier answer".into()),
-        reasoning: None, tool_calls: None, tool_call_id: None, name: None },
+        reasoning: None, images: None, tool_calls: None, tool_call_id: None, name: None },
     ];
     fs::create_dir_all(sb.state.join("sessions")).unwrap();
     fs::write(sb.state.join("sessions/a1.jsonl"), serde_json::to_string(&prior).unwrap() + "\n").unwrap();
