@@ -43,7 +43,7 @@ pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, phase_label, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG, LIVE_TOOL_OUTPUT_CAP};
 pub use tool_ux::{is_destructive_command, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
@@ -53,6 +53,7 @@ pub use prefs::{footer_target, FOOTER_BUTTON_WIDTH, FOOTER_INSPECT_LEFT, FOOTER_
 pub use input_history::PROMPT_HISTORY_LIMIT;
 pub use sessions::session_metadata;
 pub use layout::{LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, AGENT_NEST_INDENT, AGENT_PANEL_INDENT, ARROW_WIDTH, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
+pub use crate::types::Phase;
 pub use crate::{diff_stats, format_diff_entry, load_session_history, parse_unified_diff, save_state, unified_diff, Agent, DiffClass, DiffEntry, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
@@ -62,6 +63,7 @@ pub struct GuiState {
     pub state: State,
     pub transcripts: HashMap<String, Vec<TranscriptLine>>,
     pub history_tokens: HashMap<String, usize>,
+    pub phases: HashMap<String, Phase>,
     pub rows: Vec<TreeRow>,
     pub collapsed: HashSet<String>,
     pub selected: usize,
@@ -150,6 +152,7 @@ impl GuiState {
             state,
             transcripts,
             history_tokens,
+            phases: HashMap::new(),
             rows,
             collapsed,
             selected,

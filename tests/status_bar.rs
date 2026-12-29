@@ -2,7 +2,7 @@ use crate::common;
 
 use common::{sandbox, sse_frame, text_frame, FakeServer, Reply};
 use ordust::config::{parse_args, resolve, CliOverrides};
-use ordust::gui::model::{format_cache_hit, format_cost, status_bar_parts, status_bar_text, GuiState};
+use ordust::gui::model::{format_cache_hit, format_cost, status_bar_parts, status_bar_text, status_glyph, status_glyph_at, GuiState, Phase};
 use ordust::{derive_provider, load_state, parse_usage, tok_per_s, Agent, Engine, EngineEvent, State, Workspace};
 use serde_json::json;
 use std::collections::HashMap;
@@ -175,6 +175,41 @@ fn status_bar_stays_contained_with_long_fields() {
     assert!(bar.contains("$—"));
     assert!(bar.contains("0.0 tok/s"));
     assert!(bar.contains("cache —"));
+}
+
+#[test]
+fn status_bar_shows_working_phases_and_no_context_bar() {
+    let mut v = view(agent("working"), "fake-model");
+    v.history_tokens.insert("a1".into(), 250);
+    v.provider = "opencode".into();
+    let (left, bar, right, _) = status_bar_parts(&v);
+    assert!(bar.is_empty(), "ctx bar must be removed: {}", bar);
+    assert!(left.contains("ctx 250/1000 (25.0%) "), "{}", left);
+    assert!(left.contains("opencode/fake-model | yolo |") && left.contains("| angel |"), "{}", left);
+    assert!(right.contains("0.0 tok/s") && right.contains("↑200 ↓50") && right.contains("0 queued") && right.contains("/work/proj"), "{}", right);
+    assert!(!status_bar_text(&v).contains('█') && !status_bar_text(&v).contains('░'));
+
+    for (phase, label) in [
+        (Phase::Sending, "sending"),
+        (Phase::Sent, "sent"),
+        (Phase::Thinking, "thinking"),
+        (Phase::Replying, "replying"),
+        (Phase::Executing, "executing"),
+        (Phase::Done, "done"),
+    ] {
+        v.apply_event("a1", &EngineEvent::Phase(phase));
+        let (left, bar, _, _) = status_bar_parts(&v);
+        let glyph = if phase == Phase::Done { status_glyph("done") } else { status_glyph_at("working", v.spinner_tick) };
+        assert!(bar.is_empty());
+        assert!(left.contains(&format!("{} {}", glyph, label)), "{}", left);
+        assert!(left.contains("ctx 250/1000 (25.0%) "), "{}", left);
+    }
+
+    v.state.agents[0].status = "blocked".into();
+    v.refresh_state(v.state.clone());
+    let text = status_bar_text(&v);
+    assert!(text.contains("| blocked | "), "{}", text);
+    assert!(!text.contains("sending") && !text.contains("done "), "{}", text);
 }
 
 #[test]

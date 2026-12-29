@@ -1,7 +1,8 @@
-use super::{diff_view::push_tool_result, status_glyph_at, GuiState};
+use super::{diff_view::push_tool_result, status_glyph, status_glyph_at, GuiState, Phase};
 use crate::{estimate_cost, estimate_tokens, DiffClass, Message, Pricing};
 
 pub const BASH_TOOL_BG: u32 = 0x1E1E1E;
+pub const LIVE_TOOL_OUTPUT_CAP: usize = 4000;
 
 pub fn tool_call_display(name: &str, arguments: &str) -> String {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
@@ -45,7 +46,9 @@ pub fn context_percent(tokens: usize, cap: usize) -> f64 {
 pub enum TranscriptKind {
     User,
     Assistant,
+    Thinking,
     ToolCall,
+    ToolOutput,
     ToolResult,
     Notice,
     Error,
@@ -158,13 +161,26 @@ pub fn format_cost(reported_cost: f64, pricing: Option<&Pricing>, prompt_tokens:
     }
 }
 
+pub fn phase_label(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Sending => "sending",
+        Phase::Sent => "sent",
+        Phase::Thinking => "thinking",
+        Phase::Replying => "replying",
+        Phase::Executing => "executing",
+        Phase::Done => "done",
+    }
+}
+
 pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
     let (tokens, cap) = view.context_usage();
-    let (bar, level) = context_bar(tokens, cap);
     let agent = view.selected_agent();
     let status = agent.map(|a| a.status.as_str()).unwrap_or("idle");
     let status_cell = if status == "working" {
-        format!("{} {}", status_glyph_at(status, view.spinner_tick), status)
+        let label = agent.and_then(|a| view.phases.get(&a.id).copied())
+            .map(phase_label).unwrap_or("working");
+        let glyph = if label == "done" { status_glyph("done") } else { status_glyph_at("working", view.spinner_tick) };
+        format!("{} {}", glyph, label)
     } else {
         status.to_string()
     };
@@ -199,7 +215,7 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
         let ratio = view.session_cost(agent) / limit;
         if ratio >= 0.9 { 2 } else if ratio >= 0.75 { 1 } else { 0 }
     }).unwrap_or(0);
-    (left, bar, right, level.max(cost_level))
+    (left, String::new(), right, cost_level)
 }
 
 pub fn status_bar_hint(view: &GuiState) -> String {
@@ -215,11 +231,11 @@ pub fn status_bar_hint(view: &GuiState) -> String {
 }
 
 pub fn status_bar_text(view: &GuiState) -> String {
-    let (left, bar, right, _) = status_bar_parts(view);
+    let (left, _, right, _) = status_bar_parts(view);
     let hint = status_bar_hint(view);
     if hint.is_empty() {
-        format!("{}{}{}", left, bar, right)
+        format!("{}{}", left, right)
     } else {
-        format!("{}{}{}  |  {}", left, bar, right, hint)
+        format!("{}{}  |  {}", left, right, hint)
     }
 }
