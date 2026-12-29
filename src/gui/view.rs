@@ -125,10 +125,10 @@ impl GuiView {
         let (picker_tx, picker_rx) = mpsc::channel();
         let picker_rx = Arc::new(Mutex::new(picker_rx));
         let mut model = GuiState::with_model(state.clone(), state_dir, &config.model, config.context_cap);
-        model.refresh_context_cap(&config);
         let primary_provider = crate::derive_provider(&config.base_url, config.provider.as_deref());
         model.provider = primary_provider.clone();
         model.pricing = config.pricing.clone();
+        model.refresh_context_cap(&config);
         let mut choices = vec![ModelChoice { provider: primary_provider, model: config.model.clone(), primary: true }];
         for fallback in &config.fallback_models {
             choices.push(ModelChoice {
