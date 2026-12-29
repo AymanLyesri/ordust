@@ -1,5 +1,5 @@
 use super::{
-    context_percent, empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, prefs, shorten,
+    context_percent, empty_state_rows, format_tree_row_at, hit_test, hit_test_slash, matching_lines, prefs, shorten,
     status_bar_parts,
     tree_row_top, GuiState, LayoutGeometry, TreeRow, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH,
     AGENT_ROW_HEIGHT, CARD_MARGIN, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD,
@@ -363,7 +363,7 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
                 "answer", json!({ "question": question, "options": options, "input": view.input }));
         }
     }
-    let lines = view.transcript_lines();
+    let lines = view.active_lines().unwrap_or(&[]);
     if lines.is_empty() {
         let (agent, agent_name, cwd, skills, rows) = empty_state_info(view);
         return build(screen, "src/gui/view/render/transcript.rs", "empty-state-panel", "panel",
@@ -382,7 +382,7 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
     let (top, bottom) = bounds[idx];
     let line = &lines[idx];
     let selected = view.selection_range().is_some_and(|(a, b)| idx >= a && idx <= b);
-    let matched = if view.search_open { view.search_matches().contains(&idx) } else { false };
+    let matched = if view.search_open { matching_lines(lines, &view.search_query).contains(&idx) } else { false };
     let expanded = view.is_tool_expanded(idx);
     let agent = view.selected_agent();
     let workspace = agent.and_then(|a| view.state.workspaces.iter().find(|w| w.id == a.workspace));

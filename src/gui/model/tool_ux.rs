@@ -46,18 +46,23 @@ pub fn tool_needs_toggle(text: &str) -> bool {
     tool_preview(text, false).1
 }
 
+pub fn line_needs_toggle(lines: &[super::TranscriptLine], index: usize) -> bool {
+    lines.get(index)
+        .filter(|line| matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult | TranscriptKind::Diff(_)))
+        .is_some_and(|line| tool_needs_toggle(&line.text))
+}
+
 impl GuiState {
     pub fn is_tool_expanded(&self, index: usize) -> bool {
         self.expanded_lines.contains(&index)
     }
 
     pub fn line_needs_toggle(&self, index: usize) -> bool {
-        self.tool_line_text(index)
-            .is_some_and(|text| tool_needs_toggle(&text))
+        self.active_lines().is_some_and(|lines| line_needs_toggle(lines, index))
     }
 
     pub fn toggle_line_expand(&mut self, index: usize) -> bool {
-        if !self.line_needs_toggle(index) {
+        if !self.active_lines().is_some_and(|lines| line_needs_toggle(lines, index)) {
             return false;
         }
         if !self.expanded_lines.remove(&index) {
@@ -121,8 +126,7 @@ impl GuiState {
     }
 
     pub fn tool_line_text(&self, index: usize) -> Option<String> {
-        let lines = self.transcript_lines();
-        lines.get(index)
+        self.active_lines()?.get(index)
             .filter(|line| matches!(line.kind, TranscriptKind::ToolCall | TranscriptKind::ToolResult | TranscriptKind::Diff(_)))
             .map(|line| line.text.clone())
     }

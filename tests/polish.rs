@@ -1,7 +1,8 @@
 use ordust::config::{resolve, CliOverrides};
 use ordust::gui::model::{
-    format_tree_row_at, matching_lines, status_bar_text, status_glyph_at, visible_window,
-    GuiState, TranscriptLine, TranscriptKind, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN,
+    format_tree_row_at, line_needs_toggle, matching_lines, status_bar_text, status_glyph_at,
+    transcript_band, transcript_line_bounds, visible_window, GuiState, TranscriptLine, TranscriptKind,
+    TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN, TRANSCRIPT_ROW_ESTIMATE, TRANSCRIPT_ROW_GAP,
 };
 use ordust::pricing::{estimate_cost, parse_pricing, Pricing};
 use std::collections::HashMap;
@@ -124,6 +125,102 @@ fn virtualization_window_bounds_scroll_and_visible_selection_search() {
     let local = matching_lines(&visible, "line 4999");
     assert_eq!(local.len(), 1);
     assert_eq!(start + local[0], 4999);
+}
+
+#[test]
+fn per_line_toggle_check_borrows_slice_without_cloning_transcript() {
+    let sb = sandbox("toggle-borrow");
+    let mut view = GuiState::with_model(state(), &sb.0, "fake-model", 1000);
+    let big = "x".repeat(600);
+    let lines: Vec<TranscriptLine> = (0..1000).map(|i| TranscriptLine {
+        kind: if i % 2 == 0 { TranscriptKind::ToolResult } else { TranscriptKind::Assistant },
+        text: if i % 2 == 0 { format!("bash {}: {}", i, big) } else { format!("answer {}", i) },
+    }).collect();
+    view.transcripts.insert("a1".into(), lines.clone());
+
+    let start = std::time::Instant::now();
+    let mut hits = 0;
+    for i in 0..lines.len() {
+        if line_needs_toggle(&lines, i) { hits += 1; }
+    }
+    let elapsed = start.elapsed();
+    assert_eq!(hits, 500);
+    assert!(elapsed < std::time::Duration::from_millis(200), "per-line borrow check too slow: {:?}", elapsed);
+    assert_eq!(view.line_needs_toggle(0), true);
+    assert_eq!(view.line_needs_toggle(1), false);
+    assert!(view.toggle_line_expand(0));
+    assert!(!view.toggle_line_expand(1));
+}
+
+#[test]
+fn visible_window_keeps_scroll_follow_and_search_with_large_transcript() {
+    let sb = sandbox("window-large");
+    let mut view = GuiState::with_model(state(), &sb.0, "fake-model", 1000);
+    let big = "payload ".repeat(80);
+    let lines: Vec<TranscriptLine> = (0..600).map(|i| TranscriptLine {
+        kind: TranscriptKind::Assistant,
+        text: format!("line {} {}", i, if i == 450 { "NEEDLE" } else { &big }),
+    }).collect();
+    view.transcripts.insert("a1".into(), lines.clone());
+
+    view.follow_output();
+    assert_eq!(view.scroll, 600);
+    assert!(view.auto_follow);
+    let (start, visible) = view.transcript_window(30);
+    assert_eq!((start, visible.len()), (562, 38));
+    assert!(visible.len() < lines.len() / 10);
+
+    view.set_search_query("NEEDLE".into());
+    assert_eq!(view.current_match(), Some(450));
+    assert_eq!(view.scroll, 451);
+    assert!(!view.auto_follow);
+    assert_eq!(view.search_matches(), vec![450]);
+
+    view.close_search();
+    assert!(view.auto_follow);
+    assert_eq!(view.scroll, 600);
+    view.scroll_transcript(-5);
+    assert_eq!(view.scroll, 595);
+    assert!(!view.auto_follow);
+    let (start, visible) = view.transcript_window(30);
+    assert!(start <= 595 && start + visible.len() >= 595);
+}
+
+#[test]
+fn transcript_band_pads_preserve_full_scroll_extent_and_cover_visible_band() {
+    let lines: Vec<TranscriptLine> = (0..500).map(|i| TranscriptLine {
+        kind: match i % 4 {
+            0 => TranscriptKind::User,
+            1 => TranscriptKind::Assistant,
+            2 => TranscriptKind::ToolCall,
+            _ => TranscriptKind::ToolOutput,
+        },
+        text: format!("row {}: {}", i, "payload ".repeat(6)),
+    }).collect();
+    let width = 1600.0;
+    let viewport = 600.0;
+    let bounds = transcript_line_bounds(&lines, width, 0.0, TRANSCRIPT_ROW_ESTIMATE, |_| false);
+    let full_height = bounds.last().unwrap().1;
+    assert!(full_height > viewport * 10.0);
+
+    for offset in [0.0, -(full_height * 0.5), -(full_height - viewport), -(full_height * 2.0)] {
+        let (start, end, top_pad, bottom_pad) =
+            transcript_band(&lines, width, viewport, offset, TRANSCRIPT_OVERSCAN, |_| false);
+        assert!(start < end);
+        let rendered_height = top_pad
+            + (start..end).map(|i| bounds[i].1 - bounds[i].0 + TRANSCRIPT_ROW_GAP).sum::<f32>()
+            + bottom_pad;
+        assert!((rendered_height - full_height).abs() <= TRANSCRIPT_ROW_ESTIMATE + TRANSCRIPT_ROW_GAP,
+            "offset {}: rendered {} vs full {}", offset, rendered_height, full_height);
+        let top = (-offset).clamp(0.0, (full_height - viewport).max(0.0));
+        let bottom = top + viewport;
+        assert!(bounds[start].0 <= top && bounds[end - 1].1 >= bottom.min(full_height),
+            "offset {}: band {}..{} missing visible {}..{}", offset, start, end, top, bottom);
+    }
+
+    let (start, end, _, _) = transcript_band(&lines, width, viewport, -(full_height * 0.5), TRANSCRIPT_OVERSCAN, |_| false);
+    assert!(end - start < lines.len() / 4, "window should stay bounded");
+    assert_eq!(transcript_band(&[], width, viewport, 0.0, TRANSCRIPT_OVERSCAN, |_| false), (0, 0, 0.0, 0.0));
 }
 
 #[test]

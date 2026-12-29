@@ -107,7 +107,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/gui/model/tool_ux.rs` | tool previews, approval cards |
 | `src/gui/model/transcript.rs` | transcript rows, status bar |
 | `src/gui/model/tree.rs` | sidebar tree rows, hit-test |
-| `src/gui/model/virtual_window.rs` | visible line windowing |
+| `src/gui/model/virtual_window.rs` | visible line window |
 | `src/gui/model/workspaces.rs` | workspace prompts, confirm |
 | `src/gui/view.rs` | GPUI view shell, timers |
 | `src/gui/view/actions.rs` | action side effects |
@@ -123,6 +123,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/gui/view/render/overlays.rs` | palette and help overlays |
 | `src/gui/view/render/sidebar.rs` | sidebar rendering |
 | `src/gui/view/render/transcript.rs` | transcript rendering |
+| `src/gui/view/render/transcript/transcript_rows.rs` | visible transcript rows |
 
 ### Tests (`tests/`)
 
@@ -216,15 +217,15 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 
 ## Invariants
 
-- Prompt order: base, Tool use policy, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap per section, missing files skipped.
-- Config precedence everywhere: CLI flag > env > JSON config > default; config errors exit before any window is created.
+- Prompt order: base, Tool use policy, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap, missing files skipped.
+- Config precedence: CLI flag > env > JSON config > default; config errors exit before any window is created.
 - Shared Cargo target with `jobs = 4`; only `master` rebuilds the release binary, worktrees run targeted tests only.
 - Tests: `autotests = false`; harnesses `core`, `engine`, `gui`, `features` include test files as modules, so names are module-qualified.
-- Ordo state: `<state_dir>/ordo/` holds registry and lock files, briefs, out, logs, pending, verify cache.
-- `ordust rebuild` replaces the binary and `ordust reload` re-execs the GUI; Rust cannot hot-patch process memory, so state survives by re-exec.
+- Ordo state: `<state_dir>/ordo/` holds registry, lock files, briefs, out, logs, pending, verify cache.
+- `ordust rebuild` replaces the binary and `ordust reload` re-execs the GUI; Rust cannot hot-patch memory, state survives re-exec.
 - Scratch only: `/tmp/ordust-scratch` or `/tmp/ordust-*`; never touch real `~/.config/ordust`, `~/.local/state/ordust` or `~/.local/share`.
 - Bundled `assets/ordo/` markdown is canonical and preloaded; `~/.agents` Ordo core and skill overrides are ignored, local profiles override via `.ordust/agents`.
 - Model: `Agent.model` > profile frontmatter `models:` (strip `provider/` and `:level`) > `config.model` via `profiles::agent_model`.
-- Every tool result is bounded by `tool_output_cap` (default and hard max 51200 bytes) plus 2000 lines, with omitted-byte markers.
+- Tool results bounded by `tool_output_cap` (default/hard max 51200 bytes) plus 2000 lines, with omitted-byte markers.
 - Streaming UX: `ThinkingDelta`/`ToolOutput`/`Phase` ephemeral; thinking/output rows replace on ToolResult/Done; status bar working -> phases, ctx bar removed (`ctx N/M (P%)` stays).
 - Harness: null stdin shells; submit refuses external working; fake-agent watchdog 120s.

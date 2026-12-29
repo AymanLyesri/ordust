@@ -26,7 +26,7 @@ impl GuiState {
     }
 
     pub fn copied_text(&self) -> String {
-        let lines = self.transcript_lines();
+        let lines = self.active_lines().unwrap_or(&[]);
         match self.selection_range() {
             Some((start, end)) if !lines.is_empty() => {
                 let start = start.min(lines.len() - 1);
@@ -39,7 +39,7 @@ impl GuiState {
     }
 
     pub fn line_at_y(&self, y: f32, line_height: f32) -> Option<usize> {
-        let len = self.transcript_lines().len();
+        let len = self.transcript_len();
         if len == 0 || line_height <= 0.0 {
             return None;
         }
