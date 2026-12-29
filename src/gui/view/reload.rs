@@ -13,13 +13,19 @@ impl GuiView {
 
     pub(super) fn handle_reload_control(&mut self, args: &Value) -> Result<Value, String> {
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+        Ok(self.schedule_reload(force))
+    }
+
+    pub(super) fn schedule_reload(&mut self, force: bool) -> Value {
         let active = self.any_agent_active();
         let queued = self.engine.queued_counts().values().any(|&n| n > 0);
         self.reload_pending.store(true, Ordering::SeqCst);
         if force {
             self.reload_forced = true;
         }
-        Ok(rebuild::reload_decision(force, active, queued))
+        let decision = rebuild::reload_decision(force, active, queued);
+        self.model.status_line = decision["status"].as_str().unwrap_or("reload scheduled").to_string();
+        decision
     }
 
     pub(super) fn check_reload(&mut self) {

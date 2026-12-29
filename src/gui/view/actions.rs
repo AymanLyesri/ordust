@@ -416,6 +416,9 @@ impl super::GuiView {
                 };
                 self.apply_theme(window, cx);
             }
+            Action::Reload { force } => {
+                self.schedule_reload(force);
+            }
             Action::SaveUi => self.persist_ui(),
             Action::CopyText(text) => {
                 if text.trim().is_empty() {

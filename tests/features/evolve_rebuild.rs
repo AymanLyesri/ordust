@@ -283,3 +283,74 @@ fn evolve_rebuild_control_dispatch_help_and_docs() {
     }
     assert!((root.join("src/rebuild.rs").metadata().unwrap().len() as usize) > 0);
 }
+
+#[test]
+fn evolve_rebuild_slash_reload_defers_for_busy_agents_and_immediate_when_idle() {
+    use ordust::gui::model::{Action, Focus, GuiState, InputAction, SLASH_COMMANDS};
+    use ordust::{Agent, State, Workspace};
+
+    let root = scratch("slash-reload");
+    fs::create_dir_all(root.join("sessions")).unwrap();
+    let make_agent = |id: &str, status: &str| Agent {
+        id: id.into(),
+        name: id.into(),
+        parent_id: None,
+        workspace: "w1".into(),
+        cwd: "/work/proj".into(),
+        status: status.into(),
+        session_file: root.join("sessions").join(format!("{}.jsonl", id)).to_string_lossy().into_owned(),
+        created: 1,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        pending_question: None,
+        pending_options: Vec::new(),
+        pending_approval: None,
+        token_ratio: 1.0,
+        model: None,
+        last_tok_s: 0.0,
+        cached_tokens: 0,
+        reported_cost: 0.0,
+        profile: "angel".into(),
+        parent_notified: false,
+    };
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![Workspace {
+            id: "w1".into(),
+            name: "proj".into(),
+            path: "/work/proj".into(),
+            system_prompt: None,
+            acceptance_cmd: None,
+            verify: None,
+        }],
+        agents: vec![make_agent("a1", "working")],
+    };
+    let mut view = GuiState::with_model(state, &root, "fake-model", 60_000);
+    view.select_agent("a1");
+    view.focus = Focus::Input;
+
+    assert!(SLASH_COMMANDS.iter().any(|c| c.name == "/reload" && c.takes_arg));
+    let decision = rebuild::reload_decision(false, true, false);
+    assert_eq!(decision["status"], "reload scheduled when idle");
+    assert!(!rebuild::should_reexec(false, true, true, false));
+    assert_eq!(decision["immediate"], false);
+
+    view.set_input("/reload".into());
+    assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: false })));
+    assert!(!rebuild::should_reexec(false, true, true, false));
+
+    view.state.agents[0].status = "blocked".into();
+    let blocked = rebuild::reload_decision(false, true, false);
+    assert_eq!(blocked["status"], "reload scheduled when idle");
+    assert!(!rebuild::should_reexec(false, true, true, false));
+
+    view.state.agents[0].status = "idle".into();
+    let idle = rebuild::reload_decision(false, false, false);
+    assert_eq!(idle["status"], "reload scheduled immediately");
+    assert!(rebuild::should_reexec(false, true, false, false));
+    assert_eq!(idle["immediate"], true);
+
+    view.set_input("/reload now".into());
+    assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::Reload { force: true })));
+    assert!(rebuild::should_reexec(true, true, true, true));
+}

@@ -24,6 +24,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/land", description: "/land [message] verifies and commits workspace", takes_arg: true },
     SlashCommand { name: "/theme", description: "/theme [dark|light] switches theme, empty toggles", takes_arg: true },
     SlashCommand { name: "/font", description: "/font [size|+|-|reset] sets root font size", takes_arg: true },
+    SlashCommand { name: "/reload", description: "/reload [now|force] schedules GUI re-exec when idle, now forces", takes_arg: true },
     SlashCommand { name: "/help", description: "list slash commands and key help", takes_arg: false },
 ];
 

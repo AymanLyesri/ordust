@@ -151,8 +151,16 @@ impl GuiState {
             }
             "/theme" => Action::SetTheme { raw: arg.to_string() },
             "/font" => Action::SetFont { raw: arg.to_string() },
+            "/reload" => match arg.to_ascii_lowercase().as_str() {
+                "" => Action::Reload { force: false },
+                "now" | "force" => Action::Reload { force: true },
+                _ => {
+                    self.status_line = format!("reload: unknown argument {} (try /reload [now|force])", arg);
+                    Action::Redraw
+                }
+            },
             "/help" => {
-                self.status_line = "commands: /new /clear /compact /model <name> /profile [name] /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /help".into();
+                self.status_line = "commands: /new /clear /compact /model <name> /profile [name] /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /reload [now|force] /help".into();
                 Action::Redraw
             }
             other => {
