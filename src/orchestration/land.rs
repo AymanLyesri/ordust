@@ -44,8 +44,6 @@ pub fn cmd_land(paths: &super::paths::OrdoPaths, slug: &str, commit_msg: Option<
         if outcome.timed_out || outcome.exit != Some(0) {
             return Err(OrdoError::new(1, format!("refusing: {} acceptance failed; final untouched", key)));
         }
-        let message = commit_msg.filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| report::commit_from_report(&paths.out().join(format!("{}.md", key)), &key));
         lock::with_lock(paths, || {
             let (reg, dirty) = lock::load_refreshed(paths)?;
             if dirty {
@@ -59,19 +57,26 @@ pub fn cmd_land(paths: &super::paths::OrdoPaths, slug: &str, commit_msg: Option<
             }
             Ok(())
         })?;
-        let (ok, err) = git(&worktree, &["add", "-A"]);
-        if !ok {
-            return Err(OrdoError::new(1, format!("git add failed: {}", err.trim())));
-        }
-        let (ok, out) = git(&worktree, &["commit", "-m", &message]);
-        if !ok {
-            let text = if out.contains("nothing to commit") {
-                "nothing to commit".to_string()
-            } else {
-                format!("git commit failed: {}", out.trim())
-            };
-            return Err(OrdoError::new(1, text));
-        }
+        let message = if registry::git_dirty(&worktree) {
+            let message = commit_msg.filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| report::commit_from_report(&paths.out().join(format!("{}.md", key)), &key));
+            let (ok, err) = git(&worktree, &["add", "-A"]);
+            if !ok {
+                return Err(OrdoError::new(1, format!("git add failed: {}", err.trim())));
+            }
+            let (ok, out) = git(&worktree, &["commit", "-m", &message]);
+            if !ok {
+                let text = if out.contains("nothing to commit") {
+                    "nothing to commit".to_string()
+                } else {
+                    format!("git commit failed: {}", out.trim())
+                };
+                return Err(OrdoError::new(1, text));
+            }
+            message
+        } else {
+            registry::git_output(&worktree, &["log", "-1", "--pretty=%s"]).unwrap_or_default()
+        };
         lock::with_registry(paths, |reg| {
             if let Some(rec) = reg.get_mut(&key) {
                 rec.stage = "shipped".into();
