@@ -15,19 +15,19 @@ fn fixture() -> State {
         cwd: "/work/proj".into(), status: status.into(), session_file: format!("/tmp/ordust-scratch/{}.jsonl", id),
         created, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(),
         pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0,
-        reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     };
     State {
         ui: Default::default(),
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None },
         ],
         agents: vec![
             mk("a1", "root-name", None, "w1", "working", 1),
             mk("a2", "child-name", Some("a1"), "w1", "working", 2),
             mk("b1", "other-root", None, "w2", "error", 3),
-        ],
+        ], ..Default::default()
     }
 }
 
@@ -51,9 +51,9 @@ fn status_bar_reports_usage_and_badges_stay_error_only() {
     assert!(text.contains("/work/proj"), "{}", text);
     assert!(!text.contains('\n'));
 
-    assert_eq!(format_tree_row(&view.rows[1], 2), format!("{} root-name  2 queued", WAITING_GLYPH));
+    assert_eq!(format_tree_row(&view.rows[1], 2), format!("{} root-name:01  2 queued", WAITING_GLYPH));
     assert_eq!(needs_attention("idle"), None);
-    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
+    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root:01  error");
     view.toggle_collapse("w1");
     assert!(matches!(&view.rows[0], TreeRow::Workspace { agent_count: 2, .. }));
     view.toggle_collapse("w1");

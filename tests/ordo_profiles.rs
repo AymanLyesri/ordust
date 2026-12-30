@@ -336,9 +336,9 @@ fn status_bar_shows_profile_and_tree_ranks_researcher() {
         ui: Default::default(),
         workspaces: vec![ordust::Workspace {
             id: "w1".into(), name: "proj".into(), path: sb2.root.display().to_string(),
-            system_prompt: None, acceptance_cmd: None, verify: None,
+            system_prompt: None
         }],
-        agents: Vec::new(),
+        agents: Vec::new(), ..Default::default()
     };
     for (i, role) in ["scout", "reviewer", "worker", "researcher", "planner", "foreman"].iter().enumerate() {
         let mut a = common::agent(&format!("a{}", i), &format!("{}-job", role), &sb2.root, &sb2.state);

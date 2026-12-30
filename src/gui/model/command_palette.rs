@@ -29,9 +29,6 @@ pub const PALETTE_COMMANDS: &[PaletteCommand] = &[
     PaletteCommand { id: "worktree-workspace", label: "Create git worktree workspace", hint: "g", keywords: "workspace git worktree branch" },
     PaletteCommand { id: "open-editor", label: "Open workspace in editor", hint: "o", keywords: "workspace editor open" },
     PaletteCommand { id: "workspace-prompt", label: "Set workspace system prompt", hint: "s", keywords: "workspace system prompt" },
-    PaletteCommand { id: "acceptance-cmd", label: "Set acceptance command", hint: "A", keywords: "workspace acceptance verify command" },
-    PaletteCommand { id: "verify-workspace", label: "Verify workspace (cached)", hint: "v", keywords: "workspace verify acceptance" },
-    PaletteCommand { id: "land-workspace", label: "Land workspace (verify + commit)", hint: "l", keywords: "workspace land commit git" },
     PaletteCommand { id: "new-session", label: "New session", hint: "/new · Ctrl+N", keywords: "session clear archive fresh" },
     PaletteCommand { id: "open-history", label: "Open session history", hint: "h", keywords: "session history load overlay" },
     PaletteCommand { id: "rename-agent", label: "Rename agent", hint: "r", keywords: "agent rename" },
@@ -175,11 +172,6 @@ impl GuiState {
                 .map(|workspace_id| Action::OpenEditor { workspace_id })
                 .unwrap_or_else(|| { self.status_line = "no workspace selected".into(); Action::Redraw }),
             "workspace-prompt" => self.start_workspace_prompt(),
-            "acceptance-cmd" => self.start_acceptance_cmd(),
-            "verify-workspace" => self.selected_workspace()
-                .map(|workspace_id| Action::VerifyWorkspace { workspace_id })
-                .unwrap_or_else(|| { self.status_line = "no workspace selected".into(); Action::Redraw }),
-            "land-workspace" => self.start_land(),
             "new-session" => self.selected_agent()
                 .map(|a| Action::NewSession { agent_id: a.id.clone() })
                 .unwrap_or_else(|| { self.status_line = "no agent selected".into(); Action::Redraw }),

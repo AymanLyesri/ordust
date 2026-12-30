@@ -7,11 +7,10 @@ pub(crate) mod http;
 mod prompt;
 mod sessions;
 mod targets;
-mod verify;
 mod workspaces;
 
 pub use api::Engine;
-pub use root::{run_loop, run_root, run_root_json, run_root_json_with, run_root_with_parent};
+pub use root::{run_loop, run_root, run_root_json, run_root_json_with, run_root_with_identity, run_root_with_parent};
 pub use compact::{calibrate_ratio, compact_history, estimate_tokens, message_tokens_with_ratio};
 pub use workspaces::{create_worktree_workspace, open_workspace_editor, remove_workspace, rename_workspace};
 use approval::{check_approval, Approval};
@@ -136,6 +135,11 @@ fn run_agent_queued(
     sink.emit(EngineEvent::Status("working".into()));
     sink.emit(EngineEvent::UserPrompt(brief.into()));
     let result = agent_loop(rt, ctx, brief, sink, || next_queued());
+    if matches!(&result, Err(e) if e == crate::orchestration::runtime::PAUSED) {
+        set_status(rt, &ctx.id, "paused");
+        sink.emit(EngineEvent::Status("paused".into()));
+        return result;
+    }
     if matches!(&result, Err(e) if e == crate::CANCELLED) {
         set_idle(rt, &ctx.id);
         sink.emit(EngineEvent::Status("idle".into()));
@@ -182,6 +186,9 @@ fn agent_loop(
 
     for _ in 0..config.max_turns {
         check_cancelled(&cancel)?;
+        if crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) {
+            return Err(crate::orchestration::runtime::PAUSED.into());
+        }
         let (used, limit) = {
             let state = rt.state.lock().unwrap();
             let used = state.agents.iter().find(|a| a.id == ctx.id)
@@ -260,6 +267,9 @@ fn agent_loop(
             });
             append_session(rt, &ctx.id, &history);
             check_cancelled(&cancel)?;
+            if crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) {
+                return Err(crate::orchestration::runtime::PAUSED.into());
+            }
             if let Some(next) = next_queued() {
                 sink.emit(EngineEvent::UserPrompt(next.clone()));
                 history.push(Message::new("user", Some(next)));
@@ -304,6 +314,9 @@ fn agent_loop(
         }
         append_session(rt, &ctx.id, &history);
         check_cancelled(&cancel)?;
+        if crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) {
+            return Err(crate::orchestration::runtime::PAUSED.into());
+        }
         if let Some(next) = next_queued() {
             sink.emit(EngineEvent::UserPrompt(next.clone()));
             history.push(Message::new("user", Some(next)));

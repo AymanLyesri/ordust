@@ -13,8 +13,6 @@ mod session_features;
 mod slash_popover;
 #[path = "../tool_ux.rs"]
 mod tool_ux;
-#[path = "../verify_land.rs"]
-mod verify_land;
 #[path = "../workspace_management.rs"]
 mod workspace_management;
 #[path = "../ws_session_polish.rs"]
@@ -31,8 +29,8 @@ mod ordo_ui;
 mod diffview;
 #[path = "../toolpolicy.rs"]
 mod toolpolicy;
-#[path = "evolve_ordo.rs"]
-mod evolve_ordo;
+#[path = "evolve_agent_cli.rs"]
+mod evolve_agent_cli;
 #[path = "evolve_clipboard.rs"]
 mod evolve_clipboard;
 #[path = "evolve_inspect.rs"]

@@ -311,7 +311,7 @@ fn evolve_rebuild_slash_reload_defers_for_busy_agents_and_immediate_when_idle() 
         cached_tokens: 0,
         reported_cost: 0.0,
         profile: "angel".into(),
-        parent_notified: false,
+        parent_notified: false, ..Default::default()
     };
     let state = State {
         ui: Default::default(),
@@ -320,10 +320,8 @@ fn evolve_rebuild_slash_reload_defers_for_busy_agents_and_immediate_when_idle() 
             name: "proj".into(),
             path: "/work/proj".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
         }],
-        agents: vec![make_agent("a1", "working")],
+        agents: vec![make_agent("a1", "working")], ..Default::default()
     };
     let mut view = GuiState::with_model(state, &root, "fake-model", 60_000);
     view.select_agent("a1");

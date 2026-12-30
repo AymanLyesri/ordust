@@ -325,38 +325,6 @@ impl super::GuiView {
                     Err(e) => e,
                 };
             }
-            Action::SetAcceptanceCmd { workspace_id, cmd } => {
-                self.model.status_line = match self.engine.set_acceptance_cmd(&workspace_id, &cmd) {
-                    Ok(()) => if cmd.is_empty() { "cleared acceptance command".into() } else { "updated acceptance command".into() },
-                    Err(e) => e,
-                };
-                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-            }
-            Action::VerifyWorkspace { workspace_id } => {
-                self.model.status_line = match self.engine.verify_workspace(&workspace_id, false) {
-                    Ok(r) => {
-                        let name = self.model.state.workspaces.iter().find(|w| w.id == workspace_id)
-                            .map(|w| w.name.as_str()).unwrap_or(&workspace_id);
-                        if r.cached {
-                            format!("verify passed (cached) for {}", name)
-                        } else if r.status == "passed" {
-                            format!("verify passed for {}", name)
-                        } else {
-                            format!("verify failed for {}: {}", name,
-                                crate::gui::model::shorten(&r.output_tail.replace(['\r', '\n'], " "), 120))
-                        }
-                    }
-                    Err(e) => e,
-                };
-                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-            }
-            Action::LandWorkspace { workspace_id, message } => {
-                self.model.status_line = match self.engine.land_workspace(&workspace_id, &message) {
-                    Ok(summary) => summary,
-                    Err(e) => format!("land failed: {}", e),
-                };
-                self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
-            }
             Action::Cancel { agent_id } => {
                 self.model.status_line = match self.engine.cancel(&agent_id) {
                     Ok(true) => "cancelled turn".into(),

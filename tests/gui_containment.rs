@@ -24,16 +24,14 @@ fn state_with_long_fields() -> State {
             pending_question: Some("q".repeat(300)), pending_options: Vec::new(),
             pending_approval: None,
             token_ratio: 1.0,
-            model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+            model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
         }],
         workspaces: vec![Workspace {
             id: "w1".into(),
             name: "w".into(),
             path: "/work".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
-        }],
+        }], ..Default::default()
     }
 }
 

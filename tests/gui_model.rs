@@ -30,7 +30,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         completion_tokens: 0,
         pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
@@ -38,14 +38,14 @@ fn fixture() -> State {
     State {
         ui: Default::default(),
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None },
         ],
         agents: vec![
             agent("a1", "root-name", None, "w1", "done", 1, "/work/proj"),
             agent("a2", "kid-name", Some("a1"), "w1", "working", 2, "/work/proj"),
             agent("b1", "other-root", None, "w2", "error", 3, "/work/other"),
-        ],
+        ], ..Default::default()
     }
 }
 
@@ -100,10 +100,10 @@ fn sidebar_rows_show_workspaces_indented_agents_status_and_queued() {
     assert_eq!(needs_attention("working"), None);
     assert_eq!(needs_attention("done"), None);
     assert_eq!(format_tree_row(&view.rows[0], 0), "▾ proj (2)");
-    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name", WAITING_GLYPH));
+    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name:01", WAITING_GLYPH));
     assert_eq!(tree_waiting_text(&view.rows[1]), Some("waiting on 1 child"));
-    assert_eq!(format_tree_row(&view.rows[2], 3), "● kid-name  3 queued");
-    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root  error");
+    assert_eq!(format_tree_row(&view.rows[2], 3), "● kid-name:01  3 queued");
+    assert_eq!(format_tree_row(&view.rows[5], 0), "✗ other-root:01  error");
     assert_eq!(tree_detail_line(&view.rows[1]).unwrap(), "proj");
     assert_eq!(tree_detail_line(&view.rows[2]).unwrap(), "proj");
     assert_eq!(tree_detail_line(&view.rows[0]), None);
@@ -421,24 +421,24 @@ fn waiting_parent_uses_nerd_sleep_glyph_and_waits_for_active_descendants() {
     let mut state = fixture();
     let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
     assert_eq!(waiting_descendants(&state, &state.agents[0]), 1);
-    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name", WAITING_GLYPH));
+    assert_eq!(format_tree_row(&view.rows[1], 0), format!("{} root-name:01", WAITING_GLYPH));
     assert_eq!(tree_waiting_text(&view.rows[1]), Some("waiting on 1 child"));
-    assert_eq!(format_tree_row(&view.rows[2], 0), "● kid-name");
+    assert_eq!(format_tree_row(&view.rows[2], 0), "● kid-name:01");
 
     state.agents[1].status = "done".into();
     view.refresh_state(state.clone());
     assert_eq!(waiting_descendants(&state, &state.agents[0]), 0);
-    assert_eq!(format_tree_row(&view.rows[1], 0), "✓ root-name");
+    assert_eq!(format_tree_row(&view.rows[1], 0), "✓ root-name:01");
     assert_eq!(tree_waiting_text(&view.rows[1]), Some("1 child"));
 
     state.agents[0].status = "error".into();
     state.agents[1].status = "working".into();
     view.refresh_state(state.clone());
-    assert_eq!(format_tree_row(&view.rows[1], 0), "✗ root-name  error");
+    assert_eq!(format_tree_row(&view.rows[1], 0), "✗ root-name:01  error");
 
     state.agents[0].status = "blocked".into();
     view.refresh_state(state);
-    assert_eq!(format_tree_row(&view.rows[1], 0), "? root-name  needs you");
+    assert_eq!(format_tree_row(&view.rows[1], 0), "? root-name:01  needs you");
 }
 
 #[test]

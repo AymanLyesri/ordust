@@ -129,7 +129,7 @@ fn window_title_reports_live_workspace_agent_and_status_counts() {
     state.agents.extend([c, b, e]);
     state.workspaces.push(ordust::Workspace {
         id: "w2".into(), name: "other".into(), path: sb.root.display().to_string(),
-        system_prompt: None, acceptance_cmd: None, verify: None,
+        system_prompt: None, ..Default::default()
     });
     assert_eq!(window_title(&state), "ordust · 2 workspaces · 4 agents · 1 working · 1 blocked · 1 error");
 }
@@ -213,7 +213,7 @@ fn merge_external_state_adds_external_workers_and_protects_active_agents() {
     disk.agents.push(worker);
     disk.workspaces.push(ordust::Workspace {
         id: "w2".into(), name: "other".into(), path: sb.root.display().to_string(),
-        system_prompt: None, acceptance_cmd: None, verify: None,
+        system_prompt: None, ..Default::default()
     });
     let active = HashSet::from(["a1".to_string()]);
     assert!(ordust::state::merge_external_state(&mut local, &disk, &active));
@@ -334,7 +334,7 @@ fn headless_run_preserves_fresher_disk_state_for_non_owned_agents() {
             disk.ui.theme = "dark".into();
             disk.workspaces.push(ordust::Workspace {
                 id: "w2".into(), name: "other".into(), path: root.display().to_string(),
-                system_prompt: None, acceptance_cmd: None, verify: None,
+                system_prompt: None, ..Default::default()
             });
             ordust::save_state(&dir, &disk).unwrap();
         }

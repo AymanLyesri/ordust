@@ -82,7 +82,6 @@ pub struct Config {
     pub max_retries: usize,
     pub retry_base_ms: u64,
     pub request_timeout_s: u64,
-    pub acceptance_timeout_s: u64,
     pub headers: HashMap<String, String>,
     pub credential: Arc<Mutex<Option<Credential>>>,
     pub worktree_root: PathBuf,
@@ -187,6 +186,25 @@ pub struct Agent {
     pub profile: String,
     #[serde(default)]
     pub parent_notified: bool,
+    #[serde(default)]
+    pub generation: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<String>,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Self {
+            id: String::new(), name: String::new(), parent_id: None, workspace: String::new(),
+            cwd: String::new(), status: "idle".into(), session_file: String::new(), created: 0,
+            prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(),
+            pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0,
+            cached_tokens: 0, reported_cost: 0.0, profile: default_profile(),
+            parent_notified: false, generation: 0, pid: None, queue: Vec::new(),
+        }
+    }
 }
 
 pub fn default_profile() -> String {
@@ -201,26 +219,6 @@ pub struct SessionInfo {
     pub preview: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct VerifyResult {
-    pub cmd: String,
-    pub exit: Option<i32>,
-    pub status: String,
-    pub head: String,
-    pub ts: u64,
-    pub output_tail: String,
-    #[serde(default)]
-    pub cached: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct VerifyCacheEntry {
-    pub path: String,
-    pub head: String,
-    pub cmd: String,
-    pub passed: bool,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Workspace {
     pub id: String,
@@ -228,10 +226,12 @@ pub struct Workspace {
     pub path: String,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    #[serde(default)]
-    pub acceptance_cmd: Option<String>,
-    #[serde(default)]
-    pub verify: Option<VerifyResult>,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self { id: String::new(), name: String::new(), path: String::new(), system_prompt: None }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -271,6 +271,8 @@ pub struct State {
     pub workspaces: Vec<Workspace>,
     #[serde(default)]
     pub ui: UiPrefs,
+    #[serde(default)]
+    pub generations: std::collections::BTreeMap<String, u64>,
 }
 
 pub struct StderrWriter;

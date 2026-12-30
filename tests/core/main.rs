@@ -1,6 +1,9 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[path = "../agent_cli.rs"]
+mod agent_cli;
+
 #[path = "../compression.rs"]
 mod compression;
 #[path = "../config.rs"]

@@ -265,7 +265,7 @@ impl Theme {
             "working" => self.colors.accent,
             "done" => self.colors.done,
             "error" => self.colors.error,
-            "blocked" => self.colors.warn,
+            "blocked" | "paused" => self.colors.warn,
             _ => self.colors.muted,
         }
     }

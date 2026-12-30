@@ -330,7 +330,7 @@ fn tree_prints_parent_then_children() {
     let lines: Vec<&str> = tree.stdout.lines().collect();
     assert_eq!(lines.len(), 4, "tree: {:?}", lines);
     let names: Vec<&str> = lines.iter().map(|l| l.trim().split_whitespace().next().unwrap()).collect();
-    assert_eq!(names, vec!["root-name", "c1", "g1", "c2"]);
+    assert_eq!(names, vec!["root-name:01", "c1:01", "g1:01", "c2:01"]);
     for line in &lines {
         assert!(line.contains("done"), "missing status: {}", line);
         assert!(line.contains(sb.cwd.to_str().unwrap()), "missing cwd: {}", line);

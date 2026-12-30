@@ -40,7 +40,7 @@ fn view_with_files(name: &str) -> GuiState {
         model: None,
         last_tok_s: 0.0,
         cached_tokens: 0,
-        reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     });
     let state_dir = sb.state.clone();
     std::mem::forget(sb);
@@ -228,9 +228,7 @@ fn new_workspace_and_workspaces_list_are_supported() {
         id: "w2".into(),
         name: "other".into(),
         path: sb.root.join("other").display().to_string(),
-        system_prompt: None,
-        acceptance_cmd: None,
-        verify: None,
+        system_prompt: None, ..Default::default()
     });
     assert_eq!(state.workspaces.len(), 2);
     let dir = Path::new("/tmp");

@@ -42,7 +42,7 @@ pub use message_layout::{at_bottom, clamp_scroll_px, follow_after_scroll, is_rig
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
-pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
+pub use tree::{agent_label_parts, format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
 pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, phase_label, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG, LIVE_TOOL_OUTPUT_CAP};
 pub use tool_ux::{is_destructive_command, line_needs_toggle, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
@@ -54,7 +54,7 @@ pub use input_history::PROMPT_HISTORY_LIMIT;
 pub use sessions::session_metadata;
 pub use layout::{LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, AGENT_ROW_HEIGHT, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, AGENT_NEST_INDENT, AGENT_PANEL_INDENT, ARROW_WIDTH, CARD_MARGIN, INPUT_HEIGHT, STATUS_HEIGHT};
 pub use crate::types::Phase;
-pub use crate::{diff_stats, format_diff_entry, load_session_history, parse_unified_diff, save_state, unified_diff, Agent, DiffClass, DiffEntry, EngineEvent, Message, Pricing, SessionInfo, State, VerifyResult, Workspace};
+pub use crate::{diff_stats, format_diff_entry, load_session_history, parse_unified_diff, save_state, unified_diff, Agent, DiffClass, DiffEntry, EngineEvent, Message, Pricing, SessionInfo, State, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
@@ -97,8 +97,6 @@ pub struct GuiState {
     pub prompt_ws_rename: Option<String>,
     pub confirm_workspace_remove: Option<String>,
     pub prompt_worktree: bool,
-    pub prompt_acceptance_cmd: Option<String>,
-    pub prompt_land: Option<String>,
     pub spinner_tick: usize,
     pub pricing: HashMap<String, Pricing>,
     pub theme_mode: ThemeMode,
@@ -187,8 +185,6 @@ impl GuiState {
             prompt_ws_rename: None,
             confirm_workspace_remove: None,
             prompt_worktree: false,
-            prompt_acceptance_cmd: None,
-            prompt_land: None,
             spinner_tick: 0,
             pricing: HashMap::new(),
             theme_mode,
@@ -427,8 +423,6 @@ impl GuiState {
         self.prompt_ws_rename = None;
         self.confirm_workspace_remove = None;
         self.prompt_worktree = false;
-        self.prompt_acceptance_cmd = None;
-        self.prompt_land = None;
         self.input.clear();
         self.status_line.clear();
         self.focus = Focus::Sidebar;

@@ -27,6 +27,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | Path | Role |
 | --- | --- |
 | `src/main.rs` | subcommand dispatch |
+| `src/bin/ordo.rs` | canonical `ordo` binary entry |
 | `src/lib.rs` | crate constants, re-exports |
 | `src/types.rs` | shared data types (`Message` has `reasoning`/`images`, `for_provider` strips them) |
 | `src/state.rs` | state persistence, merge, `reusable_agent`, `agent_run_alive` |
@@ -54,22 +55,13 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/engine/approval.rs` | permission gate, approvals |
 | `src/engine/targets.rs` | provider fallback targets |
 | `src/engine/sessions.rs` | session files, export, archive |
-| `src/engine/verify.rs` | workspace verify and land |
 | `src/engine/workspaces.rs` | worktree, editor, removal |
 | `src/tools.rs` | tool execution, truncation |
 | `src/tools/policy.rs` | bash edit policy parser |
 | `src/tools/search.rs` | grep and glob |
 | `src/orchestration/mod.rs` | Ordo re-exports |
-| `src/orchestration/cli.rs` | Ordo CLI parsing |
-| `src/orchestration/paths.rs` | Ordo state layout |
-| `src/orchestration/lock.rs` | advisory locks |
-| `src/orchestration/registry.rs` | records, validation, pid/cmdline liveness |
-| `src/orchestration/state_link.rs` | removes agent records on retire |
-| `src/orchestration/brief.rs` | brief validation and writes |
-| `src/orchestration/spawn.rs` | spawn and queue promotion |
-| `src/orchestration/report.rs` | report header validation |
-| `src/orchestration/verify.rs` | acceptance run, cache |
-| `src/orchestration/land.rs` | locked land commit |
+| `src/orchestration/cli.rs` | `ordo agent` CLI parsing and output |
+| `src/orchestration/runtime.rs` | spawn, message, queue, pause, resume, retire, pid identity |
 | `src/backtest/mod.rs` | backtest re-exports |
 | `src/backtest/task.rs` | benchmark task objective |
 | `src/backtest/runner.rs` | two-arm run driver |
@@ -177,7 +169,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/session_features.rs` | session overlay, export |
 | `tests/slash_popover.rs` | slash popover, /reload |
 | `tests/tool_ux.rs` | previews, cards, permission display |
-| `tests/verify_land.rs` | verify cache, land flow |
+| `tests/agent_cli.rs` | `ordo agent` CLI and state tree |
 | `tests/workspace_management.rs` | rename, remove, worktree, editor |
 | `tests/ws_session_polish.rs` | prefs, removal confirmation |
 | `tests/ordo_profiles.rs` | profile resolution, bundled assets |
@@ -186,10 +178,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/ordo_ui.rs` | empty-state rows |
 | `tests/diffview.rs` | diff parsing, rendering |
 | `tests/toolpolicy.rs` | bash policy, tool routing |
-| `tests/features/evolve_ordo.rs` | Ordo CLI behaviors |
-| `tests/features/evolve_ordo_hardening.rs` | Ordo concurrency, recovery |
-| `tests/features/evolve_ordo_verify.rs` | Ordo verify, land |
-| `tests/features/evolve_ordo_retire.rs` | Ordo retire, state link |
+| `tests/features/evolve_agent_cli.rs` | `ordo` binary, agent lifecycle tests |
 | `tests/features/evolve_clipboard.rs` | copy, clipboard |
 | `tests/features/evolve_inspect.rs` | inspect payload, toggle |
 | `tests/features/evolve_profiles.rs` | bundled markdown provenance |
@@ -231,8 +220,9 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 - Config precedence: CLI flag > env > JSON config > default; unknown JSON keys ignored; errors exit before any window. `max_session_tokens` (default 1M, `0` unlimited) rolls the session file over before a request; compaction and `tool_output_cap` also bound context.
 - Shared target `jobs = 4`; only `master` rebuilds release; worktrees run targeted tests.
 - Tests: `autotests = false`; harnesses `core`, `engine`, `gui`, `features` include files as modules (names are module-qualified); `packaging::agents_module_map_and_test_list_reference_existing_files` requires every `.rs` basename to appear here.
-- Ordo state: `<state_dir>/ordo/` holds registry, locks, briefs, out, logs, pending, verify cache. `retire` also removes the family's agent records from `state.json` (keeps a live run's record), leaving registry and session files.
-- Agent identity: one record per family; a resumed `ordust run` reuses the existing non-active record (same id/session) instead of creating a new one; liveness is cmdline-verified (`registry::pid_matches`), not bare pid.
+- Ordo state: `state.json` agents are canonical; `<state_dir>/ordo/logs/` holds run logs and `<state_dir>/ordo/paused/` holds cooperative pause flags. No registry, briefs, reports, verify cache or land tree.
+- Agent identity: public refs are `<name>:<NN>` (`state.generations` never reuses a generation after retire); internal `Agent.id`/`session_file` persist. `ordo agent` manipulates agents with actor-first grammar (`spawn`, `message`, `pause`, `resume`, `retire`, `list`); `message` launches detached `ordust run --agent-id <id>`, queues when busy/paused, and drains FIFO.
+- Agent reuse: `ordust run` reuses its exact `--agent-id` or a non-active matching record (same id/session); liveness is cmdline-verified (`runtime::pid_matches`), not bare pid.
 - Events: external runs forward `EngineEvent`s to the live GUI over `control.sock` (op `event`, non-blocking, coalesced, dropped when no GUI); reasoning persists on `Message.reasoning` and never goes back to the provider (`Message::for_provider` strips `reasoning`/`images`, re-expands `images` to vision parts).
 - `ordust rebuild` replaces the binary; `ordust reload` (or `/reload` slash command) re-execs the GUI when idle (`--force` interrupts); Rust cannot hot-patch process memory, so state survives by re-exec.
 - Scratch only: `/tmp/ordust-scratch` or `/tmp/ordust-*`; never touch real `~/.config/ordust`, `~/.local/state/ordust`, `~/.local/share`.

@@ -22,7 +22,6 @@ pub const DEFAULT_MAX_TURNS: usize = 1000;
 pub const DEFAULT_MAX_RETRIES: usize = 3;
 pub const DEFAULT_RETRY_BASE_MS: u64 = 250;
 pub const DEFAULT_REQUEST_TIMEOUT_S: u64 = 120;
-pub const DEFAULT_ACCEPTANCE_TIMEOUT_S: u64 = 600;
 pub const HARD_MAX_TOOL_OUTPUT_BYTES: usize = 50 * 1024;
 pub const MAX_OUTPUT_LINES: usize = 2000;
 pub const DEFAULT_TOOL_OUTPUT_CAP: usize = HARD_MAX_TOOL_OUTPUT_BYTES;
@@ -42,7 +41,7 @@ pub use gui::model::{is_markdown_line, send_notification, soft_break_long_tokens
 pub use gui::theme::{Theme, ThemeMode};
 pub use gui::{gui_main, GuiState};
 pub use metadata::{model_context_limit, model_context_limit_cancel, model_metadata_cancel, model_pricing, parse_context_length, parse_pricing_from_models};
-pub use orchestration::{OrdoError, OrdoPaths, Record, Registry};
+pub use orchestration::OrdoError;
 pub use pricing::{estimate_cost, parse_pricing, Pricing};
-pub use state::{default_state_dir, ensure_workspace, format_tree, load_state, reconcile_stale_status, save_state};
-pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Phase, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, VerifyCacheEntry, VerifyResult, Wait, WaitReply, Workspace};
+pub use state::{agent_ref, default_state_dir, ensure_workspace, format_tree, load_state, parse_ref, reconcile_stale_status, resolve_ref, save_state};
+pub use types::{Agent, ChannelEventSink, Config, EngineEvent, EventSink, FallbackModel, FunctionCall, IoEventSink, Message, PendingApproval, PermissionMode, Phase, Runtime, SessionInfo, State, StderrWriter, ToolCall, UiPrefs, Usage, Wait, WaitReply, Workspace};

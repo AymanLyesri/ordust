@@ -315,10 +315,6 @@ impl GuiView {
             "Child agent name…".into()
         } else if self.model.prompt_worktree {
             "<repo-path> <branch>…".into()
-        } else if self.model.prompt_acceptance_cmd.is_some() {
-            "acceptance command (empty clears)…".into()
-        } else if self.model.prompt_land.is_some() {
-            "land commit message…".into()
         } else if self.model.prompt_workspace.is_some() {
             "workspace system prompt (empty clears)…".into()
         } else if self.model.prompt_dir.is_some() {
@@ -405,7 +401,6 @@ impl GuiView {
             || self.model.palette_open || self.model.help_open
             || self.model.prompt_rename.is_some() || self.model.prompt_ws_rename.is_some()
             || self.model.prompt_worktree || self.model.confirm_workspace_remove.is_some()
-            || self.model.prompt_acceptance_cmd.is_some() || self.model.prompt_land.is_some()
             || self.model.prompt_spawn_child.is_some();
         let slash = self.model.slash_popover_visible();
         let mention = self.model.mention_popover_visible();
@@ -445,7 +440,6 @@ impl GuiView {
             | Action::SetWorkspacePrompt { .. } | Action::Compact { .. }
             | Action::PickFolder | Action::RenameWorkspace { .. } | Action::RemoveWorkspace { .. }
             | Action::WorktreeWorkspace { .. } | Action::OpenEditor { .. }
-            | Action::SetAcceptanceCmd { .. } | Action::VerifyWorkspace { .. } | Action::LandWorkspace { .. }
             | Action::DeleteSession { .. } | Action::RenameSession { .. } | Action::ExportSession { .. }
             | Action::SetTheme { .. } | Action::SetFont { .. })
             || action == Action::Quit {

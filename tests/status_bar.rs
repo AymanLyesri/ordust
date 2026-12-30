@@ -26,7 +26,7 @@ fn agent(status: &str) -> Agent {
         model: None,
         last_tok_s: 0.0,
         cached_tokens: 0,
-        reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
@@ -41,9 +41,7 @@ fn view(a: Agent, model: &str) -> GuiState {
             name: "proj".into(),
             path: "/work/proj".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
-        }],
+        }], ..Default::default()
     };
     GuiState::with_model(state, &dir, model, 1000)
 }
@@ -238,9 +236,7 @@ fn fake_server_turn_records_rate_cache_and_reported_cost() {
             name: "proj".into(),
             path: sb.root.display().to_string(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
-        }],
+        }], ..Default::default()
     };
     let (engine, rx) = Engine::new(cfg, state, sb.state.clone());
     assert!(engine.submit("a1", "hi").unwrap());

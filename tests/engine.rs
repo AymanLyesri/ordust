@@ -157,7 +157,6 @@ pub(crate) fn config(url: &str) -> Config {
         max_retries: 3,
         retry_base_ms: 10,
         request_timeout_s: 30,
-        acceptance_timeout_s: 600,
         headers: std::collections::HashMap::new(),
         credential: std::sync::Arc::new(std::sync::Mutex::new(None)),
         worktree_root: std::path::PathBuf::from("/tmp/ordust-scratch/worktrees"),
@@ -182,7 +181,7 @@ pub(crate) fn agent(id: &str, name: &str, parent_id: Option<&str>, ws: &str, cwd
         completion_tokens: 0,
         pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 fn wait_until<F: Fn() -> bool>(cond: F) {
@@ -205,8 +204,8 @@ impl EventSink for VecSink {
 pub(crate) fn state_for(sb: &Sandbox) -> State {
     State {
         ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
+        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "idle")], ..Default::default()
     }
 }
 pub(crate) fn runtime(url: &str, state: State, state_dir: &Path) -> Arc<Runtime> {
@@ -299,8 +298,8 @@ fn continue_in_gui_loads_session_context() {
     fs::write(sb.state.join("sessions/a1.jsonl"), serde_json::to_string(&prior).unwrap() + "\n").unwrap();
     let state = State {
         ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "done")],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
+        agents: vec![agent("a1", "root", None, "w1", &sb.root, &sb.state, "done")], ..Default::default()
     };
     let rt = runtime(&server.url, state, &sb.state);
     let a = rt.state.lock().unwrap().agents[0].clone();
@@ -350,8 +349,8 @@ fn run_root_reconciles_stale_working_agents() {
     let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![stale],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
+        agents: vec![stale], ..Default::default()
     };
     ordust::save_state(&sb.state, &state).unwrap();
     let mut out = Vec::new();
@@ -441,8 +440,8 @@ fn run_root_json_skips_stale_reconcile_when_live_gui_exists() {
     let stale = agent("stale", "stale-agent", None, "w1", &sb.root, &sb.state, "working");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![stale],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: sb.root.display().to_string(), system_prompt: None }],
+        agents: vec![stale], ..Default::default()
     };
     ordust::save_state(&sb.state, &state).unwrap();
     let info = serde_json::json!({
@@ -473,12 +472,11 @@ fn submit_refuses_external_working_agent() {
     assert!(server.requests().is_empty());
 }
 #[test]
-fn bash_and_verify_shells_have_null_stdin() {
+fn bash_shell_has_null_stdin() {
     let sb = sandbox("null-stdin");
     let args = json!({"command": "readlink /proc/self/fd/0"}).to_string();
     let server = FakeServer::start(vec![sse_response(&[tool_frame(0, "c1", "bash", &args, Some("tool_calls"))]), sse_response(&[text_frame("OK", Some("stop"))])], false);
-    let mut st = state_for(&sb);
-    st.workspaces[0].acceptance_cmd = Some("readlink /proc/self/fd/0".into());
+    let st = state_for(&sb);
     let (engine, rx) = Engine::new(config(&server.url), st, sb.state.clone());
     engine.submit("a1", "check stdin").unwrap();
     wait_until(|| !engine.is_active("a1"));
@@ -486,7 +484,4 @@ fn bash_and_verify_shells_have_null_stdin() {
         EngineEvent::ToolResult { name, result } if name == "bash" => Some(result), _ => None,
     }).unwrap();
     assert!(bash.contains("/dev/null"), "{}", bash);
-    let verified = engine.verify_workspace("w1", true).unwrap();
-    assert_eq!(verified.status, "passed", "{}", verified.output_tail);
-    assert!(verified.output_tail.contains("/dev/null"), "{}", verified.output_tail);
 }

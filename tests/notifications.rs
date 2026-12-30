@@ -35,7 +35,7 @@ fn agent(status: &str, question: Option<&str>, approval: Option<(&str, &str)>) -
             tool: tool.into(),
             summary: summary.into(),
         }),
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
@@ -48,9 +48,7 @@ fn state(a: ordust::Agent) -> ordust::State {
             name: "proj".into(),
             path: "/work/proj".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
-        }],
+        }], ..Default::default()
     }
 }
 

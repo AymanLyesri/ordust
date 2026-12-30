@@ -38,10 +38,10 @@ fn bundled_ordo_assets_use_rust_cli_without_legacy_paths() {
     }
     let skill = fs::read_to_string(root().join("assets/ordo/SKILL.md")).unwrap();
     for token in [
-        "ordust ordo status", "ordust ordo start", "ordust ordo dispatch",
-        "ordust ordo report", "ordust ordo verify", "ordust ordo land",
-        "ordust ordo retire", "ORDUST_ORDO_AGENT_BIN", "assets/ordo/",
-        "ordust run --name", "<state_dir>/ordo/",
+        "ordo agent <actor-ref> spawn", "ordo agent <actor-ref> message",
+        "ordo agent <actor-ref> pause|resume", "ordo agent <actor-ref> retire",
+        "ordo agent list", "ORDUST_ORDO_AGENT_BIN", "assets/ordo/",
+        "ordust run --name", "<state_dir>/state.json",
     ] {
         assert!(skill.contains(token), "SKILL.md missing {}", token);
     }
@@ -50,7 +50,7 @@ fn bundled_ordo_assets_use_rust_cli_without_legacy_paths() {
     assert!(agents.contains("ORDUST_ORDO_AGENT_BIN"), "AGENTS.md missing spawn override");
     assert!(agents.contains("assets/ordo/"), "AGENTS.md missing bundled path");
     let worker = fs::read_to_string(root().join("assets/ordo/agents/worker.md")).unwrap();
-    assert!(worker.contains("ordust ordo verify") && worker.contains("ordust ordo report"));
+    assert!(worker.contains("ordo agent <parent-ref> message") && !worker.contains("ordust ordo verify"));
 }
 
 #[test]

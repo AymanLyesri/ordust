@@ -30,7 +30,7 @@ fn agent(id: &str, name: &str, status: &str) -> Agent {
         model: None,
         last_tok_s: 0.0,
         cached_tokens: 0,
-        reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
@@ -42,10 +42,8 @@ fn state() -> State {
             name: "proj".into(),
             path: "/work/proj".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
         }],
-        agents: vec![agent("a1", "root", "idle")],
+        agents: vec![agent("a1", "root", "idle")], ..Default::default()
     }
 }
 
@@ -227,25 +225,15 @@ fn escape_closes_popover_first_and_keeps_input_then_clears() {
 }
 
 #[test]
-fn slash_commands_export_verify_land_help_map_without_sending() {
+fn slash_commands_export_help_map_without_sending() {
     let mut v = view("slash-more");
     v.set_input("/export".into());
     assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Export { agent_id: "a1".into() })));
     v.set_input("/verify".into());
-    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::VerifyWorkspace { workspace_id: "w1".into() })));
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
+    assert!(v.status_line.contains("unknown command"));
     v.set_input("/land".into());
-    match v.handle_input_enter() {
-        Some(InputAction::Slash(Action::LandWorkspace { workspace_id, message })) => {
-            assert_eq!(workspace_id, "w1");
-            assert!(message.starts_with("ordust: land "), "{}", message);
-        }
-        other => panic!("unexpected {:?}", other),
-    }
-    v.set_input("/land fix all".into());
-    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::LandWorkspace {
-        workspace_id: "w1".into(),
-        message: "fix all".into(),
-    })));
+    assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
     v.set_input("/help".into());
     assert_eq!(v.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
     assert!(v.status_line.contains("/new") && v.status_line.contains("/help"), "{}", v.status_line);

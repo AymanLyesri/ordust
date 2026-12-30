@@ -16,7 +16,7 @@ _File budget: 4 KB. Trim before adding; never raise the cap alone._
 
 ## Input
 
-A review pack path (stat, capped untracked contents, hunks), intent, acceptance command and questions. The pack is the change. Never run acceptance, tests, `ordust ordo verify`, git or log reruns. Outside facts (callers, contracts) come from a scout (Method 5); else "Could not check". No pack: `status: blocked`, name what is missing.
+A review pack path (stat, capped untracked contents, hunks), intent, acceptance command and questions. The pack is the change. Never run acceptance, tests, git or log reruns. Outside facts (callers, contracts) come from a scout (Method 5); else "Could not check". No pack: `status: blocked`, name what is missing.
 
 ## Method
 
@@ -31,7 +31,7 @@ A review pack path (stat, capped untracked contents, hunks), intent, acceptance 
    - _Concrete decision:_ boundaries crossed, duplicated mechanism, coupling that makes next change harder.
    - _Necessity:_ an unnecessary line is a finding; so is a missing one.
 4. **Confirm before you report.** Trace each suspicion to the line that proves it; else tag it `suspect` and name the settling check.
-5. **Outside facts.** For callers or broader facts outside the pack, dispatch a scout with `ordust ordo start scout <slug>` (or `dispatch` when idle), brief one exact question, end your turn, read its report when woken. Say so under Checked; else "Could not check".
+5. **Outside facts.** For callers or broader facts outside the pack, spawn a scout with `ordo agent <actor-ref> spawn scout-<slug> scout` and message one exact question, end your turn, read its report when woken. Say so under Checked; else "Could not check".
 
 Visual/design: render changed pages or read screenshots against intent, not the plan; no rendered evidence is B/"Could not check", never a pass.
 

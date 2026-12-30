@@ -41,15 +41,15 @@ fn two_ws_state() -> ordust::State {
         cwd: format!("/work/{}", name), status: "idle".into(),
         session_file: format!("/tmp/ordust-scratch/{}.jsonl", id), created: 1,
         prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(),
-        pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     };
     ordust::State {
         ui: Default::default(),
         workspaces: vec![
-            ordust::Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None },
-            ordust::Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            ordust::Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None },
+            ordust::Workspace { id: "w2".into(), name: "other".into(), path: "/work/other".into(), system_prompt: None },
         ],
-        agents: vec![mk("a1", "root", "w1"), mk("a2", "kid", "w1"), mk("b1", "other-root", "w2")],
+        agents: vec![mk("a1", "root", "w1"), mk("a2", "kid", "w1"), mk("b1", "other-root", "w2")], ..Default::default()
     }
 }
 

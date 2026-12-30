@@ -1,15 +1,6 @@
 use super::{Action, Focus, GuiState, InputAction, TreeRow};
 use crate::Workspace;
 use std::path::PathBuf;
-use std::process::Command;
-
-pub(super) fn today() -> String {
-    Command::new("date").args(["+%Y-%m-%d"]).output().ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".into())
-}
 
 impl GuiState {
     pub fn selected_workspace_row(&self) -> Option<Workspace> {
@@ -116,48 +107,6 @@ impl GuiState {
                 self.status_line = "worktree: enter <repo-path> <branch>".into();
                 None
             }
-        }
-    }
-
-    pub fn start_acceptance_cmd(&mut self) -> Action {
-        let Some(ws_id) = self.selected_workspace() else { return Action::Redraw };
-        let current = self.state.workspaces.iter().find(|w| w.id == ws_id)
-            .and_then(|w| w.acceptance_cmd.clone()).unwrap_or_default();
-        self.prompt_acceptance_cmd = Some(ws_id);
-        self.input = current;
-        self.focus = Focus::Input;
-        self.status_line = "acceptance command: enter command (empty clears)".into();
-        Action::Redraw
-    }
-
-    pub fn handle_acceptance_cmd_enter(&mut self) -> Option<Action> {
-        let id = self.prompt_acceptance_cmd.take()?;
-        let cmd = self.input.trim().to_string();
-        self.input.clear();
-        self.focus = Focus::Sidebar;
-        self.status_line.clear();
-        Some(Action::SetAcceptanceCmd { workspace_id: id, cmd })
-    }
-
-    pub fn start_land(&mut self) -> Action {
-        let Some(ws_id) = self.selected_workspace() else { return Action::Redraw };
-        self.prompt_land = Some(ws_id);
-        self.input = format!("ordust: land {}", today());
-        self.focus = Focus::Input;
-        self.status_line = "land: enter commit message (runs fresh verify + commit)".into();
-        Action::Redraw
-    }
-
-    pub fn handle_land_enter(&mut self) -> Option<Action> {
-        let id = self.prompt_land.take()?;
-        let message = self.input.trim().to_string();
-        self.input.clear();
-        self.focus = Focus::Sidebar;
-        self.status_line.clear();
-        if message.is_empty() {
-            None
-        } else {
-            Some(Action::LandWorkspace { workspace_id: id, message })
         }
     }
 

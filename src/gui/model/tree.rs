@@ -1,5 +1,6 @@
 use super::{AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, ClickTarget, LayoutGeometry};
-use crate::{Agent, State, VerifyResult, Workspace};
+use crate::state::{agent_generation, agent_ref};
+use crate::{Agent, State, Workspace};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::Path;
@@ -33,6 +34,7 @@ pub fn status_glyph(status: &str) -> &'static str {
         "done" => "✓",
         "error" => "✗",
         "blocked" => "?",
+        "paused" => "‖",
         _ => "◌",
     }
 }
@@ -45,16 +47,10 @@ pub fn needs_attention(status: &str) -> Option<&'static str> {
     }
 }
 
-pub fn verify_badge(verify: Option<&VerifyResult>) -> (&'static str, &'static str) {
-    match verify {
-        None => ("—", "muted"),
-        Some(v) => match v.status.as_str() {
-            "running" => ("⟳", "working"),
-            "passed" => if v.cached { ("✓ cached", "done") } else { ("✓", "done") },
-            "failed" => ("✗", "error"),
-            _ => ("—", "muted"),
-        },
-    }
+pub fn agent_label_parts(agent: &Agent) -> (String, String) {
+    let id = format!("{:02}", agent_generation(agent).max(1));
+    let budget = MAX_TREE_TEXT.saturating_sub(id.len() + 1).max(1);
+    (cap_chars(&agent.name, budget), id)
 }
 
 fn cap_chars(s: &str, max: usize) -> String {
@@ -102,9 +98,10 @@ fn sort_key(a: &Agent, index: usize, has_children: bool, waiting: bool) -> (usiz
     let status_rank = match a.status.as_str() {
         "error" | "blocked" => 0,
         "working" => 1,
-        "done" => 2,
-        "idle" => 3,
-        _ => 4,
+        "paused" => 2,
+        "done" => 3,
+        "idle" => 4,
+        _ => 5,
     };
     let role_rank = a.name.split_once('-')
         .map(|(p, _)| match p.to_ascii_lowercase().as_str() {
@@ -191,7 +188,7 @@ pub fn format_tree_row(row: &TreeRow, queued: usize) -> String {
             format!("{} {} ({})", if *collapsed { "▸" } else { "▾" }, workspace.name, agent_count)
         }
         TreeRow::Agent { agent, glyph, .. } => {
-            let mut text = format!("{} {}", glyph, cap_chars(&agent.name, MAX_TREE_TEXT));
+            let mut text = format!("{} {}", glyph, cap_chars(&agent_ref(agent), MAX_TREE_TEXT));
             if queued > 0 {
                 text.push_str(&format!("  {} queued", queued));
             }

@@ -70,9 +70,6 @@ keymap!(
     ("g", ["g"], "git worktree workspace", "Workspace", "sidebar"),
     ("o", ["o"], "open workspace in editor", "Workspace", "sidebar"),
     ("s", ["s"], "workspace system prompt", "Workspace", "sidebar"),
-    ("A", ["A"], "acceptance command", "Workspace", "sidebar"),
-    ("v", ["v"], "verify workspace (cached)", "Workspace", "sidebar"),
-    ("l", ["l"], "land workspace (verify + commit)", "Workspace", "sidebar"),
     ("c", ["c"], "compact idle/done agent history", "Agent", "sidebar"),
     ("x", ["x"], "remove agent and descendants", "Agent", "sidebar"),
     ("n", ["n"], "spawn child agent", "Agent", "sidebar"),
@@ -83,7 +80,7 @@ keymap!(
     ("t", ["t"], "toggle dark/light theme", "Appearance & Slash", "sidebar"),
     ("Ctrl+=/-/0", [], "increase/decrease/reset font", "Appearance & Slash", "global"),
     ("/theme /font", [], "theme and font slash commands", "Appearance & Slash", "input"),
-    ("/new /clear /compact /model /export /verify /land /help", [], "slash commands", "Appearance & Slash", "input"),
+    ("/new /clear /compact /model /export /help", [], "slash commands", "Appearance & Slash", "input"),
 );
 
 pub fn help_text() -> String {

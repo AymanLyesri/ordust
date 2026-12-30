@@ -16,8 +16,6 @@ fn fixture_view() -> GuiState {
             name: "proj".into(),
             path: sb.root.display().to_string(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
         }],
         agents: vec![ordust::Agent {
             id: "a1".into(),
@@ -36,9 +34,9 @@ fn fixture_view() -> GuiState {
             last_tok_s: 0.0,
             reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
             pending_question: None, pending_options: Vec::new(),
-            pending_approval: None,
+            pending_approval: None, ..Default::default()
         }],
-        ui: Default::default(),
+        ui: Default::default(), ..Default::default()
     };
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", 400);
     view.select_agent("a1");

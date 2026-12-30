@@ -1,9 +1,9 @@
 use super::super::GuiView;
 use crate::gui::components::{button, small_button, ButtonKind};
 use crate::gui::model::{
-    compact_path, needs_attention, tree_detail_line, tree_glyph_at, tree_waiting_text, verify_badge,
+    agent_label_parts, compact_path, needs_attention, tree_detail_line, tree_glyph_at, tree_waiting_text,
     Agent, TreeRow, AGENT_MENU_RIGHT, AGENT_MENU_WIDTH, AGENT_NEST_INDENT, AGENT_PANEL_INDENT,
-    AGENT_ROW_HEIGHT, ARROW_WIDTH, FOOTER_INSPECT_WIDTH, HEADER_HEIGHT, MAX_TREE_TEXT,
+    AGENT_ROW_HEIGHT, ARROW_WIDTH, FOOTER_INSPECT_WIDTH, HEADER_HEIGHT,
     NERD_MONO_FONT, ROW_HEIGHT, STATUS_HEIGHT, WAITING_GLYPH, WORKSPACE_ADD_WIDTH,
 };
 use crate::gui::theme::{RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS};
@@ -17,22 +17,12 @@ impl GuiView {
             .filter(|a| a.workspace == ws_id).map(|a| a.status.as_str()).collect();
         if statuses.contains(&"error") {
             c.error
-        } else if statuses.contains(&"working") || statuses.contains(&"blocked") {
+        } else if statuses.contains(&"working") || statuses.contains(&"blocked") || statuses.contains(&"paused") {
             c.warn
         } else if statuses.contains(&"idle") {
             c.muted
         } else {
             c.done
-        }
-    }
-
-    fn badge_color(&self, level: &str) -> gpui::Hsla {
-        let c = self.theme.colors;
-        match level {
-            "done" => c.done,
-            "error" => c.error,
-            "working" => c.accent,
-            _ => c.muted,
         }
     }
 
@@ -114,9 +104,14 @@ impl GuiView {
             .overflow_hidden()
             .child(div().w(px(16.0)).flex_shrink_0().font_family(NERD_MONO_FONT)
                 .text_base().text_color(color).child(glyph))
-            .child(div().flex_1().min_w(px(0.0)).truncate().font_family(mono)
-                .text_xs().font_semibold().text_color(c.fg)
-                .child(agent.name.chars().take(MAX_TREE_TEXT).collect::<String>()));
+            .child({
+                let (name, id) = agent_label_parts(agent);
+                div().flex_1().min_w(px(0.0)).truncate().font_family(mono)
+                    .flex().items_center().gap_1()
+                    .text_xs().font_semibold().text_color(c.fg)
+                    .child(name)
+                    .child(div().flex_shrink_0().text_color(c.muted).child(id))
+            });
         if let Some(wait) = tree_waiting_text(row) {
             el = el.child(div().flex_shrink_0().text_xs().text_color(c.muted).child(wait.to_string()));
         }
@@ -149,9 +144,13 @@ impl GuiView {
                 .child(div().flex().items_center().gap_1().min_w(px(0.0))
                     .child(div().w(px(14.0)).flex_shrink_0().font_family(NERD_MONO_FONT)
                         .text_sm().text_color(color).child(glyph))
-                    .child(div().flex_1().min_w(px(0.0)).truncate().font_family(mono.clone())
-                        .text_xs().text_color(c.fg)
-                        .child(agent.name.chars().take(MAX_TREE_TEXT).collect::<String>()))
+                    .child({
+                        let (name, id) = agent_label_parts(agent);
+                        div().flex_1().min_w(px(0.0)).truncate().font_family(mono.clone())
+                            .text_xs().text_color(c.fg)
+                            .child(name)
+                            .child(div().flex_shrink_0().text_color(c.muted).child(id))
+                    })
                     .child(self.render_badge_row(agent, queued)))
                 .child(div().font_family(mono).text_xs().text_color(c.muted)
                     .overflow_hidden().text_ellipsis().whitespace_nowrap().pl(px(20.0))
@@ -227,12 +226,6 @@ impl GuiView {
                             .text_sm().text_color(c.fg)
                             .child(format!("{}  {}", workspace.name, compact_path(&workspace.path, 22))))
                         .child(div().text_xs().text_color(c.muted).child(format!("{}", agent_count)));
-                    if let Some(verify) = workspace.verify.as_ref() {
-                        let (verify_text, verify_level) = verify_badge(Some(verify));
-                        el = el.child(div().px(px(SPACE_XS)).rounded(px(RADIUS_SM)).bg(c.tool_bg)
-                            .text_color(self.badge_color(verify_level))
-                            .text_xs().child(verify_text));
-                    }
                     if let Some(text) = badge {
                         el = el.child(div().px(px(SPACE_XS)).rounded(px(RADIUS_SM))
                             .bg(c.error).text_color(c.on_color).text_xs().child(text));

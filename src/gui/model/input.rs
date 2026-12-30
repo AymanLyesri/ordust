@@ -125,30 +125,6 @@ impl GuiState {
                     Action::Redraw
                 }
             },
-            "/verify" => match self.selected_workspace() {
-                Some(workspace_id) => Action::VerifyWorkspace { workspace_id },
-                None => {
-                    self.status_line = "no workspace selected".into();
-                    Action::Redraw
-                }
-            },
-            "/land" => {
-                let workspace = self.selected_workspace();
-                match workspace {
-                    Some(workspace_id) => {
-                        let message = if arg.is_empty() {
-                            format!("ordust: land {}", super::workspaces::today())
-                        } else {
-                            arg.to_string()
-                        };
-                        Action::LandWorkspace { workspace_id, message }
-                    }
-                    None => {
-                        self.status_line = "no workspace selected".into();
-                        Action::Redraw
-                    }
-                }
-            }
             "/theme" => Action::SetTheme { raw: arg.to_string() },
             "/font" => Action::SetFont { raw: arg.to_string() },
             "/reload" => match arg.to_ascii_lowercase().as_str() {
@@ -160,7 +136,7 @@ impl GuiState {
                 }
             },
             "/help" => {
-                self.status_line = "commands: /new /clear /compact /model <name> /profile [name] /export /verify /land [message] /theme [dark|light] /font [size|+|-|reset] /reload [now|force] /help".into();
+                self.status_line = "commands: /new /clear /compact /model <name> /profile [name] /export /theme [dark|light] /font [size|+|-|reset] /reload [now|force] /help".into();
                 Action::Redraw
             }
             other => {

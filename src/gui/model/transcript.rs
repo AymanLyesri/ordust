@@ -191,6 +191,8 @@ pub fn status_bar_parts(view: &GuiState) -> (String, String, String, u8) {
             .map(phase_label).unwrap_or("working");
         let glyph = if label == "done" { status_glyph("done") } else { status_glyph_at("working", view.spinner_tick) };
         format!("{} {}", glyph, label)
+    } else if status == "paused" {
+        format!("{} paused", status_glyph("paused"))
     } else {
         status.to_string()
     };

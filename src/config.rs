@@ -1,6 +1,6 @@
 pub mod credential;
 
-use crate::{parse_pricing, Config, PermissionMode, DEFAULT_ACCEPTANCE_TIMEOUT_S, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS, DEFAULT_TOOL_OUTPUT_CAP, HARD_MAX_TOOL_OUTPUT_BYTES};
+use crate::{parse_pricing, Config, PermissionMode, DEFAULT_BASE_URL, DEFAULT_CONTEXT_CAP, DEFAULT_MAX_RETRIES, DEFAULT_MAX_SESSION_TOKENS, DEFAULT_MAX_TURNS, DEFAULT_REQUEST_TIMEOUT_S, DEFAULT_RETRY_BASE_MS, DEFAULT_TOOL_OUTPUT_CAP, HARD_MAX_TOOL_OUTPUT_BYTES};
 use credential::{expand_tilde, Credential};
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const USAGE: &str = concat!(
-    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--acceptance-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--max-cost-usd X] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--profile PROFILE] [--json] [same flags] | ordust tree [--state-dir DIR] | ordust ordo [--state-dir DIR] <status|start|dispatch|report|verify|land|retire>\n",
-    "ordo: ordust ordo status [--json] | start <role> <slug> [flags] < brief.md | dispatch <role> <slug> < brief.md | report <role> <slug> < report.md | verify <slug> [--timeout N] | land <slug> [--commit MSG] | retire <slug>; roles: angel, foreman, planner, researcher, reviewer, scout, worker; state: <state_dir>/ordo/; ORDUST_ORDO_AGENT_BIN overrides spawned agent\n",
+    "usage: ordust [--state-dir DIR] [--system-prompt-file PATH] [--model M] [--provider P] [--context-cap N] [--max-turns N] [--max-retries N] [--retry-base-ms N] [--request-timeout-s N] [--tool-output-cap N] [--max-session-tokens N] [--max-cost-usd X] [--permission-mode MODE] (default: GUI) | ordust gui [same flags] | ordust run [--name NAME] [--profile PROFILE] [--agent-id ID] [--json] [same flags] | ordust tree [--state-dir DIR] | ordust ordo [--state-dir DIR] agent ...\n",
+    "ordo: ordust ordo [--state-dir DIR] agent <actor-ref> spawn <name> <profile> [--cwd PATH] | message <target-ref> [text] | pause|resume|retire <target-ref> [--recursive] | agent list [--json]; refs are <name>:<NN>; ORDUST_ORDO_AGENT_BIN overrides spawned agent\n",
     "read: ordust sessions [--state-dir DIR] [--agent ID] [--json] | ordust messages <agent> [--limit N] [--json] | ordust workspaces [--json] | ordust agents [--json] | ordust info [--json] | ordust profiles [--json]\n",
     "write: ordust send <agent> <prompt> | ordust profile <agent> [name] | ordust model <agent> <model|default> | ordust workspace add|rename|remove | ordust session new|use|rename|delete (all accept --state-dir DIR before or after subcommand)\n",
     "self: ordust rebuild [--debug] [--reload] [--state-dir DIR] | ordust reload [--force] [--state-dir DIR]; Rust cannot hot-patch process memory: rebuild replaces the binary, reload re-execs the GUI with same args/env preserving state/session/UI prefs; non-force waits for idle, --force interrupts active turns; ORDUST_CARGO_BIN, ORDUST_SOURCE_DIR, ORDUST_RELOAD_BIN\n",
     "backtest: ordust backtest [TASK_FILE] [--timeout SECONDS] [--dry-run] [--json] [--pi-bin PATH] [--ordust-bin PATH] [--model provider/model[:level]] [--thinking LEVEL] [--scratch DIR]; compares one plain pi arm vs one ordust angel arm on the bundled page.md task (assets/benchmark/page.md) with objective polling, usage/cost metrics and JSON/human report; env ORDUST_BACKTEST_PI_BIN, ORDUST_BACKTEST_ORDUST_BIN, ORDUST_BACKTEST_PRICE_DIR\n",
-    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, max_cost_usd, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing, fallback_models)\n",
-    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_MAX_COST_USD, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_ACCEPTANCE_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
+    "config: ${ORDUST_CONFIG:-~/.config/ordust/config.json} (JSON keys: base_url, api_key, model, provider, tool_output_cap, max_session_tokens, max_cost_usd, system_prompt_file, context_cap, max_turns, max_retries, retry_base_ms, request_timeout_s, state_dir, headers, credential_file, permission_mode, worktree_root, editor_cmd, notifications, pricing, fallback_models)\n",
+    "precedence: CLI flag > environment (OPENAI_BASE_URL, OPENAI_API_KEY, ORDUST_MODEL, ORDUST_PROVIDER, ORDUST_TOOL_OUTPUT_CAP, ORDUST_MAX_SESSION_TOKENS, ORDUST_MAX_COST_USD, ORDUST_STATE_DIR, ORDUST_MAX_RETRIES, ORDUST_RETRY_BASE_MS, ORDUST_REQUEST_TIMEOUT_S, ORDUST_PERMISSION_MODE) > config file > default"
 );
 
 #[derive(Clone, Debug, Default)]
@@ -32,7 +32,7 @@ pub struct CliOverrides {
     pub max_retries: Option<usize>,
     pub retry_base_ms: Option<u64>,
     pub request_timeout_s: Option<u64>,
-    pub acceptance_timeout_s: Option<u64>,
+    pub agent_id: Option<String>,
     pub tool_output_cap: Option<usize>,
     pub max_session_tokens: Option<u64>,
     pub max_cost_usd: Option<f64>,
@@ -62,7 +62,6 @@ struct ConfigFile {
     max_retries: Option<usize>,
     retry_base_ms: Option<u64>,
     request_timeout_s: Option<u64>,
-    acceptance_timeout_s: Option<u64>,
     state_dir: Option<String>,
     headers: Option<Value>,
     credential_file: Option<String>,
@@ -123,7 +122,7 @@ pub fn parse_args(
             "--max-retries" => overrides.max_retries = Some(parse_usize(inline, &mut args, &flag)?),
             "--retry-base-ms" => overrides.retry_base_ms = Some(parse_usize(inline, &mut args, &flag)? as u64),
             "--request-timeout-s" => overrides.request_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
-            "--acceptance-timeout-s" => overrides.acceptance_timeout_s = Some(parse_usize(inline, &mut args, &flag)? as u64),
+            "--agent-id" if allow_name => overrides.agent_id = Some(take_value(inline, &mut args, &flag)?),
             "--tool-output-cap" => overrides.tool_output_cap = Some(parse_usize(inline, &mut args, &flag)?),
             "--max-session-tokens" => overrides.max_session_tokens = Some(parse_nonneg_usize(inline, &mut args, &flag)? as u64),
             "--max-cost-usd" => {
@@ -212,9 +211,6 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     let request_timeout_s = overrides.request_timeout_s
         .or(positive_u64("ORDUST_REQUEST_TIMEOUT_S", "request_timeout_s", file.request_timeout_s)?)
         .unwrap_or(DEFAULT_REQUEST_TIMEOUT_S);
-    let acceptance_timeout_s = overrides.acceptance_timeout_s
-        .or(positive_u64("ORDUST_ACCEPTANCE_TIMEOUT_S", "acceptance_timeout_s", file.acceptance_timeout_s)?)
-        .unwrap_or(DEFAULT_ACCEPTANCE_TIMEOUT_S);
     let tool_output_cap = overrides.tool_output_cap
         .map(|n| n as u64)
         .or(positive_u64("ORDUST_TOOL_OUTPUT_CAP", "tool_output_cap", file.tool_output_cap.map(|n| n as u64))?)
@@ -295,7 +291,7 @@ pub fn resolve(overrides: CliOverrides, env: &HashMap<String, String>) -> Result
     };
     let fallback_models = parse_fallbacks(file.fallback_models, &home, &path.to_string())?;
     Ok(Resolved {
-        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, context_cap_explicit, max_turns, max_retries, retry_base_ms, request_timeout_s, acceptance_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing, fallback_models, max_cost_usd },
+        config: Config { permission_mode, base_url, api_key, model, provider, tool_output_cap, max_session_tokens, system_prompt, context_cap, context_cap_explicit, max_turns, max_retries, retry_base_ms, request_timeout_s, headers, credential: Arc::new(Mutex::new(credential)), worktree_root, editor_cmd, notifications, pricing, fallback_models, max_cost_usd },
         state_dir,
     })
 }

@@ -41,16 +41,14 @@ fn state() -> ordust::State {
             completion_tokens: 500_000,
             pending_question: None, pending_options: Vec::new(),
             pending_approval: None,
-            token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+            token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
         }],
         workspaces: vec![ordust::Workspace {
             id: "w1".into(),
             name: "proj".into(),
             path: "/work/proj".into(),
             system_prompt: None,
-            acceptance_cmd: None,
-            verify: None,
-        }],
+        }], ..Default::default()
     }
 }
 
@@ -310,7 +308,7 @@ fn help_output_lists_every_subcommand_and_config_key() {
     let text = String::from_utf8_lossy(&out.stdout);
     for token in [
         "ordust gui", "ordust run", "ordust tree", "--state-dir", "--permission-mode",
-        "--provider", "ORDUST_PROVIDER", "--acceptance-timeout-s", "notifications", "pricing",
+        "--provider", "ORDUST_PROVIDER", "--agent-id", "ordust ordo", "notifications", "pricing",
         "credential_file", "worktree_root", "editor_cmd", "headers", "ORDUST_CONFIG",
     ] {
         assert!(text.contains(token), "missing {} in help: {}", token, text);

@@ -27,19 +27,19 @@ fn agent(id: &str, name: &str, parent: Option<&str>, status: &str, created: u64)
         completion_tokens: 0,
         pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
 fn fixture() -> State {
     State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None }],
         agents: vec![
             agent("a1", "root", None, "working", 1),
             agent("a2", "sibling", None, "idle", 2),
             agent("a3", "child", Some("a1"), "blocked", 3),
-        ],
+        ], ..Default::default()
     }
 }
 

@@ -1,5 +1,5 @@
 use ordust::config::{parse_args, resolve, USAGE};
-use ordust::engine::{run_root_json_with, run_root_with_parent};
+use ordust::engine::{run_root_json_with, run_root_with_identity};
 use ordust::{format_tree, gui_main, load_state, StderrWriter};
 use std::env;
 use std::io::{self, Read, Write};
@@ -90,6 +90,7 @@ fn try_reload(tail: &[String], state_dir: Option<std::path::PathBuf>) -> Result<
 fn try_run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let (overrides, name) = parse_args(args, true)?;
     let json = overrides.json;
+    let agent_id = overrides.agent_id.clone();
     let profile = overrides.profile.clone();
     let resolved = resolve(overrides, &env::vars().collect())?;
     let parent_id = env::var("ORDUST_PARENT_ID").ok().filter(|s| !s.trim().is_empty());
@@ -113,8 +114,8 @@ fn try_run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let mut err = StderrWriter;
-    run_root_with_parent(&resolved.config, &brief, agent_name, &resolved.state_dir,
-        parent_id.as_deref(), profile.as_deref(), &mut out, &mut err)?;
+    run_root_with_identity(&resolved.config, &brief, agent_name, &resolved.state_dir,
+        parent_id.as_deref(), profile.as_deref(), agent_id.as_deref(), &mut out, &mut err)?;
     let _ = out.flush();
     Ok(())
 }

@@ -48,8 +48,6 @@ impl GuiState {
             && self.prompt_rename.is_none()
             && self.prompt_ws_rename.is_none()
             && !self.prompt_worktree
-            && self.prompt_acceptance_cmd.is_none()
-            && self.prompt_land.is_none()
             && !self.search_open
             && !self.history_open
             && !self.model_picker_open

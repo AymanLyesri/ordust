@@ -28,7 +28,7 @@ fn two_agent_state(root: &PathBuf, state_dir: &PathBuf) -> State {
     let mut state = state_with(root, state_dir);
     state.workspaces.push(ordust::Workspace {
         id: "w2".into(), name: "other".into(), path: root.join("other").display().to_string(),
-        system_prompt: None, acceptance_cmd: None, verify: None,
+        system_prompt: None, ..Default::default()
     });
     let mut b = state.agents[0].clone();
     b.id = "b1".into();

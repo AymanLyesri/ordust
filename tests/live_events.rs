@@ -22,15 +22,15 @@ fn two_agent_state(root: &std::path::Path, state_dir: &std::path::Path) -> ordus
         created: 1, prompt_tokens: 0, completion_tokens: 0,
         pending_question: None, pending_options: Vec::new(), pending_approval: None,
         token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0,
-        profile: "angel".into(), parent_notified: false,
+        profile: "angel".into(), parent_notified: false, ..Default::default()
     };
     ordust::State {
         ui: Default::default(),
         workspaces: vec![ordust::Workspace {
             id: "w1".into(), name: "proj".into(), path: root.display().to_string(),
-            system_prompt: None, acceptance_cmd: None, verify: None,
+            system_prompt: None
         }],
-        agents: vec![mk("a1"), mk("ext")],
+        agents: vec![mk("a1"), mk("ext")], ..Default::default()
     }
 }
 

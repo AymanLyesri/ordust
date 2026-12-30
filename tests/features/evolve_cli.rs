@@ -36,7 +36,7 @@ fn fixture(dir: &Path) {
         ui: Default::default(),
         workspaces: vec![ordust::Workspace {
             id: "w1".into(), name: "proj".into(), path: dir.display().to_string(),
-            system_prompt: None, acceptance_cmd: None, verify: None,
+            system_prompt: None
         }],
         agents: vec![ordust::Agent {
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
@@ -44,8 +44,8 @@ fn fixture(dir: &Path) {
             session_file: dir.join("sessions/a1.jsonl").display().to_string(),
             created: 10, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(),
             pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0,
-            cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
-        }],
+            cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
+        }], ..Default::default()
     };
     ordust::save_state(dir, &state).unwrap();
     let history = vec![
@@ -230,15 +230,15 @@ fn session_file_operations_reject_path_traversal() {
 fn state_dir_before_ordo_dispatches_to_ordo_cli() {
     let dir = scratch("ordo-prefix");
     let state_arg = dir.to_str().unwrap();
-    let (ok, out, err) = cli(&dir, &["--state-dir", state_arg, "ordo", "status", "--json"]);
+    let (ok, out, err) = cli(&dir, &["--state-dir", state_arg, "ordo", "agent", "list", "--json"]);
     assert!(ok, "{} {}", out, err);
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({}));
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!([]));
     let (ok, out, err) = cli(&dir, &["--state-dir", state_arg, "ordo", "--help"]);
     assert!(ok, "{} {}", out, err);
-    assert!(out.contains("usage: ordust ordo") && out.contains("status [--json]"), "{}", out);
+    assert!(out.contains("usage: ordo") && out.contains("agent list [--json]"), "{}", out);
     let inline = format!("--state-dir={}", state_arg);
-    let (ok, out, err) = cli(&dir, &[inline.as_str(), "ordo", "status", "--json"]);
-    assert!(ok && out.trim() == "{}", "{} {}", out, err);
+    let (ok, out, err) = cli(&dir, &[inline.as_str(), "ordo", "agent", "list", "--json"]);
+    assert!(ok && out.trim() == "[]", "{} {}", out, err);
     let _ = fs::remove_dir_all(&dir);
 }
 

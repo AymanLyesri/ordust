@@ -1,9 +1,11 @@
 use super::metrics::{self, Agg, SessionMetrics};
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 const POLL_S: f64 = 3.0;
@@ -32,7 +34,43 @@ pub struct ArmOutcome {
 }
 
 pub fn run_objective(cmd: &str, cwd: &str, timeout_s: u64) -> (Option<i32>, String, bool) {
-    crate::orchestration::verify::run_acceptance(cmd, cwd, timeout_s)
+    let mut command = Command::new("bash");
+    command.arg("-lc").arg(cmd).current_dir(cwd)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child: Child = match command.spawn() {
+        Ok(c) => c,
+        Err(e) => return (None, format!("error: {}", e), false),
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx_o, rx_o) = mpsc::channel();
+    let (tx_e, rx_e) = mpsc::channel();
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); let _ = tx_o.send(b); });
+    thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); let _ = tx_e.send(b); });
+    let deadline = Instant::now() + Duration::from_secs(timeout_s.max(1));
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap_or(None) { break Some(st); }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            crate::tools::terminate_child(&mut child);
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let out = String::from_utf8_lossy(&rx_o.recv().unwrap_or_default()).into_owned();
+    let err = String::from_utf8_lossy(&rx_e.recv().unwrap_or_default()).into_owned();
+    let mut combined = out;
+    if !combined.is_empty() && !err.is_empty() { combined.push('\n'); }
+    combined.push_str(&err);
+    let text: String = combined.chars().rev().take(4096).collect::<Vec<_>>().into_iter().rev().collect();
+    let text = if timed_out { format!("timed out after {}s\n{}", timeout_s, text) } else { text };
+    (status.and_then(|s| s.code()), text, timed_out)
 }
 
 pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordust: bool) -> Result<ArmOutcome, String> {

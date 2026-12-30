@@ -41,7 +41,7 @@ fn palette_catalog_covers_existing_actions_and_filters() {
         "new-session", "open-history", "rename-agent", "export-markdown",
         "compact-history", "remove-agent", "cancel-turn", "model-picker",
         "search-transcript", "copy-selection", "toggle-theme", "font-larger", "font-smaller",
-        "verify-workspace", "land-workspace", "help", "quit",
+        "help", "quit",
     ] {
         assert!(PALETTE_COMMANDS.iter().any(|c| c.id == id), "missing {}", id);
     }
@@ -73,7 +73,10 @@ fn palette_selection_wrap_execute_and_close() {
 
     v.open_palette();
     v.palette_push("verify");
+    assert!(v.palette_items().is_empty());
     assert_eq!(v.palette_execute(0), Action::Redraw);
+    assert!(v.palette_open);
+    assert_eq!(v.handle_key(key("escape", false)), Action::Redraw);
     assert!(!v.palette_open);
 
     v.open_palette();

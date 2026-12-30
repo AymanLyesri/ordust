@@ -28,7 +28,7 @@ fn agent(id: &str, name: &str, parent: Option<&str>, ws: &str, status: &str, cre
         completion_tokens: 0,
         pending_question: None, pending_options: Vec::new(),
         pending_approval: None,
-        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
+        token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
     }
 }
 
@@ -69,7 +69,7 @@ fn tree_geometry_emits_parents_before_descendants_to_depth_three() {
     let state_dir = sandbox("gui-geometry");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
             agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
@@ -77,18 +77,18 @@ fn tree_geometry_emits_parents_before_descendants_to_depth_three() {
             agent("c", "worker-c", Some("b"), "w1", "idle", 4, "/work/wt"),
             agent("y", "worker-y", Some("b"), "w1", "idle", 5, "/work/wt"),
             agent("d", "worker-d", Some("c"), "w1", "idle", 6, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let titles: Vec<String> = view.rows.iter().map(|r| format_tree_row(r, 0)).collect();
     assert_eq!(titles, vec![
         "▾ proj (6)",
-        "○ worker-a",
-        "○ worker-b",
-        "○ worker-c",
-        "○ worker-d",
-        "○ worker-y",
-        "○ worker-z",
+        "○ worker-a:01",
+        "○ worker-b:01",
+        "○ worker-c:01",
+        "○ worker-d:01",
+        "○ worker-y:01",
+        "○ worker-z:01",
     ]);
     let depths: Vec<usize> = view.rows.iter().filter_map(|r| match r {
         TreeRow::Agent { depth, .. } => Some(*depth),
@@ -105,7 +105,7 @@ fn sibling_order_uses_status_role_label_then_created() {
     let state_dir = sandbox("gui-order");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("o-x", "other-x", None, "w1", "pending", 7, "/work/wt"),
             agent("w-z", "worker-z", None, "w1", "idle", 1, "/work/wt"),
@@ -117,7 +117,7 @@ fn sibling_order_uses_status_role_label_then_created() {
             agent("f-a", "foreman-a", None, "w1", "blocked", 6, "/work/wt"),
             agent("p-a", "planner-a", None, "w1", "working", 8, "/work/wt"),
             agent("w-b", "worker-b", None, "w1", "working", 3, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let ids: Vec<&str> = view.rows.iter().filter_map(|r| match r {
@@ -150,12 +150,12 @@ fn worktree_detail_shows_home_basename_and_cached_git_branch() {
     let home = std::env::var("HOME").unwrap();
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: repo_str.into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: repo_str.into(), system_prompt: None }],
         agents: vec![
             agent("h", "home-root", None, "w1", "idle", 1, &home),
             agent("g", "git-root", None, "w1", "idle", 2, repo_str),
             agent("p", "plain-root", None, "w1", "idle", 3, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let details: Vec<String> = view.rows.iter().filter_map(tree_detail_line).collect();
@@ -177,8 +177,8 @@ fn tree_labels_and_worktree_text_truncate_at_80_codepoints() {
     let dir = format!("/work/{}", "c".repeat(100));
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: dir.clone(), system_prompt: None, acceptance_cmd: None, verify: None }],
-        agents: vec![agent("a", &name, None, "w1", "idle", 1, &dir)],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: dir.clone(), system_prompt: None }],
+        agents: vec![agent("a", &name, None, "w1", "idle", 1, &dir)], ..Default::default()
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     assert_eq!(format_tree_row(&view.rows[1], 0), format!("○ {}", "n".repeat(80)));
@@ -191,15 +191,15 @@ fn collapse_hides_descendants_and_hit_test_ignores_hidden_and_gap_rows() {
     let state = State {
         ui: Default::default(),
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None },
         ],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
             agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
             agent("c", "worker-c", Some("b"), "w1", "idle", 3, "/work/wt"),
             agent("x", "worker-x", None, "w2", "idle", 4, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let mut view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let expanded = view.rows.len();
@@ -230,15 +230,15 @@ fn linked_tree_places_child_below_parent_even_when_status_and_workspace_disagree
     let state = State {
         ui: Default::default(),
         workspaces: vec![
-            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
-            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None },
+            Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None },
+            Workspace { id: "w2".into(), name: "other".into(), path: "/work/wt".into(), system_prompt: None },
         ],
         agents: vec![
             agent("smoke", "worker-smoke", Some("angel"), "w2", "working", 3, "/work/wt"),
             agent("angel", "angel", None, "w1", "done", 1, "/work/wt"),
             agent("fix", "worker-fix", Some("angel"), "w1", "idle", 4, "/work/wt"),
             agent("orphan", "scout-orphan", Some("missing"), "w1", "working", 2, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let entries: Vec<(usize, &str)> = view.rows.iter().filter_map(|r| match r {
@@ -259,12 +259,12 @@ fn click_on_agent_title_or_detail_line_selects_that_agent() {
     let state_dir = sandbox("gui-click-lines");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("a", "worker-a", None, "w1", "idle", 1, "/work/wt"),
             agent("b", "worker-b", Some("a"), "w1", "idle", 2, "/work/wt"),
             agent("c", "worker-c", Some("b"), "w1", "idle", 3, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let mut view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
     let g = geom(view.rows.len());
@@ -286,10 +286,10 @@ fn resumed_agent_updates_row_in_place_without_adding_a_row() {
     let state_dir = sandbox("gui-resume-in-place");
     let mut state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("a", "worker-one", None, "w1", "error", 1, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let active = HashSet::new();
     let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
@@ -317,11 +317,11 @@ fn tree_reflects_backend_additions_updates_and_deletions() {
     use std::collections::HashSet;
 
     let state_dir = sandbox("gui-backend-roundtrip");
-    let ws = Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None };
+    let ws = Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, ..Default::default() };
     let mut local = State {
         ui: Default::default(),
         workspaces: vec![ws],
-        agents: vec![agent("keep", "worker-keep", None, "w1", "idle", 1, "/work/wt")],
+        agents: vec![agent("keep", "worker-keep", None, "w1", "idle", 1, "/work/wt")], ..Default::default()
     };
     let active = HashSet::new();
     let mut view = GuiState::with_model(local.clone(), &state_dir, "fake-model", CAP);
@@ -373,12 +373,12 @@ fn retire_removal_drops_selected_row_and_keeps_locally_active_agent() {
     let state_dir = sandbox("gui-retire-selected");
     let state = State {
         ui: Default::default(),
-        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/wt".into(), system_prompt: None }],
         agents: vec![
             agent("retired", "worker-slice", None, "w1", "idle", 1, "/work/wt"),
             agent("live", "worker-live", None, "w1", "working", 2, "/work/wt"),
             agent("other", "worker-other", None, "w1", "idle", 3, "/work/wt"),
-        ],
+        ], ..Default::default()
     };
     let active = HashSet::from(["live".to_string()]);
     let mut view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
@@ -399,4 +399,57 @@ fn retire_removal_drops_selected_row_and_keeps_locally_active_agent() {
     assert_eq!(view.selected, 0, "selection falls back to workspace row");
     assert!(view.selected_workspace().is_some());
     assert!(view.selected < view.rows.len());
+}
+
+#[test]
+fn paused_status_uses_distinct_glyph_and_holds_no_active_descendants() {
+    use ordust::gui::model::{status_glyph, tree_rows, waiting_descendants};
+    assert_eq!(status_glyph("paused"), "\u{2016}");
+    let state_dir = sandbox("gui-paused-status");
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None }],
+        agents: vec![
+            agent("a1", "angel", None, "w1", "paused", 1, "/work/proj"),
+            agent("a2", "worker", Some("a1"), "w1", "paused", 2, "/work/proj"),
+        ], ..Default::default()
+    };
+    assert_eq!(waiting_descendants(&state, &state.agents[0]), 0);
+    let view = GuiState::with_model(state.clone(), &state_dir, "fake-model", CAP);
+    assert_eq!(format_tree_row(&view.rows[1], 0), "\u{2016} angel:01");
+    assert_eq!(format_tree_row(&view.rows[2], 0), "\u{2016} worker:01");
+    assert!(tree_rows(&state, &Default::default()).iter().any(|r| matches!(r,
+        TreeRow::Agent { agent, .. } if agent.status == "paused")));
+    let (left, _, _, _) = ordust::gui::model::status_bar_parts(&view);
+    assert!(left.contains("paused"), "{}", left);
+}
+
+#[test]
+fn sidebar_ref_label_keeps_name_and_greyed_generation_within_cap() {
+    use ordust::gui::model::{agent_label_parts, format_tree_row};
+    use ordust::state::{agent_ref, parse_ref, resolve_ref};
+    let state_dir = sandbox("gui-ref-label");
+    let mut a = agent("a1", "worker-compact-pi", None, "w1", "idle", 1, "/work/proj");
+    a.generation = 12;
+    let (name, id) = agent_label_parts(&a);
+    assert_eq!(name, "worker-compact-pi");
+    assert_eq!(id, "12");
+    assert_eq!(agent_ref(&a), "worker-compact-pi:12");
+    assert_eq!(parse_ref("worker-compact-pi:12").unwrap(), ("worker-compact-pi", 12));
+    assert_eq!(parse_ref("angel:01").unwrap(), ("angel", 1));
+    assert!(parse_ref("angel").is_err());
+    let state = State {
+        ui: Default::default(),
+        workspaces: vec![Workspace { id: "w1".into(), name: "proj".into(), path: "/work/proj".into(), system_prompt: None }],
+        agents: vec![a], ..Default::default()
+    };
+    assert_eq!(resolve_ref(&state, "worker-compact-pi:12").unwrap().id, "a1");
+    assert!(resolve_ref(&state, "worker-compact-pi:01").is_err());
+    let view = GuiState::with_model(state, &state_dir, "fake-model", CAP);
+    assert_eq!(format_tree_row(&view.rows[1], 0), "\u{25cb} worker-compact-pi:12");
+    let mut long = agent("a2", &"n".repeat(90), None, "w1", "idle", 2, "/work/proj");
+    long.generation = 3;
+    let (name, id) = agent_label_parts(&long);
+    assert_eq!(name.chars().count() + id.chars().count() + 1, ordust::gui::model::MAX_TREE_TEXT);
+    assert_eq!(id, "03");
 }

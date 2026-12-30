@@ -107,12 +107,14 @@ fn run_root_with_parent_does_not_reuse_active_working_agent() {
     let mut perms = fs::metadata(&script).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&script, perms).unwrap();
+    let active_id = format!("a{}-1", std::process::id());
     let mut child = std::process::Command::new(&script)
-        .args(["run", "--name=worker-one", "--profile=worker"])
+        .args(["run", "--name=worker-one", &format!("--agent-id={}", active_id),
+            "--state-dir", &sb.state.display().to_string()])
         .spawn().unwrap();
-    let active_id = format!("a{}-1", child.id());
     let mut state = crate::engine::state_for(&sb);
     let mut active = agent(&active_id, "worker-one", Some("a1"), "w1", &sb.root, &sb.state, "working");
+    active.pid = Some(child.id());
     active.created = 2;
     active.prompt_tokens = 7;
     state.agents.push(active);
@@ -148,7 +150,7 @@ fn reconciled_stale_working_cleared_for_live_pid_wrong_cmdline() {
 
 #[test]
 fn agent_run_alive_checks_pid_and_cmdline_and_id_format() {
-    use ordust::orchestration::registry::{pid_alive, pid_matches};
+    use ordust::orchestration::runtime::{pid_alive, pid_matches};
     let sb = sandbox("reuse-liveness-helper");
     let script = sb.root.join("fake-agent.sh");
     fs::write(&script, "#!/bin/bash\nexec sleep 60\n").unwrap();
@@ -156,26 +158,24 @@ fn agent_run_alive_checks_pid_and_cmdline_and_id_format() {
     perms.set_mode(0o755);
     fs::set_permissions(&script, perms).unwrap();
     let mut active = std::process::Command::new(&script)
-        .args(["run", "--name=worker-one", "--profile=worker"])
+        .args(["run", "--name=worker-one", "--agent-id=ACTIVE_ID", "--state-dir", &sb.state.display().to_string()])
         .spawn().unwrap();
     let active_pid = active.id();
     let mut wrong = std::process::Command::new(&script)
-        .args(["run", "--name=worker-two", "--profile=worker"])
+        .args(["run", "--name=worker-two", "--agent-id=ACTIVE_ID", "--state-dir", &sb.state.display().to_string()])
         .spawn().unwrap();
     let wrong_pid = wrong.id();
-    let name = "worker-one";
+    let mut a = agent("ACTIVE_ID", "worker-one", None, "w1", &sb.root, &sb.state, "working");
+    a.pid = Some(active_pid);
     assert!(pid_alive(active_pid));
-    assert!(pid_matches(active_pid, name));
-    assert!(!pid_matches(wrong_pid, name));
-    assert!(!pid_matches(999_999_999, name));
-    let mut a = agent(&format!("a{}-1", active_pid), name, None, "w1", &sb.root, &sb.state, "working");
-    assert!(ordust::state::agent_run_alive(&a));
-    a.id = format!("a{}-1", wrong_pid);
-    assert!(!ordust::state::agent_run_alive(&a));
-    a.id = format!("a999999999-1");
-    assert!(!ordust::state::agent_run_alive(&a));
+    assert!(pid_matches(active_pid, &a, &sb.state));
+    assert!(!pid_matches(wrong_pid, &a, &sb.state));
+    assert!(!pid_matches(999_999_999, &a, &sb.state));
+    assert!(ordust::state::agent_run_alive_in(&a, &sb.state));
+    a.id = "OTHER_ID".into();
+    assert!(!ordust::state::agent_run_alive_in(&a, &sb.state));
     a.id = "no-pid".into();
-    assert!(!ordust::state::agent_run_alive(&a));
+    assert!(!ordust::state::agent_run_alive_in(&a, &sb.state));
     let _ = active.kill();
     let _ = active.wait();
     let _ = wrong.kill();

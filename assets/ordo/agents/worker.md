@@ -20,7 +20,7 @@ _File budget: 4 KB. Trim before adding; never raise the cap alone._
 3. **Baseline.** Run the brief's `Verifiable check` before changing anything: must be red (red-before-fix reproduction); paste command and output verbatim.
 4. **Batch in one turn.** No dependency: write/edit ALL owned files in parallel calls or one bash `heredoc`. Run Verifiable check once in one shell call; fix only on failure. Visual: render/read screenshot once, adjust if broken; report once. Proof: `rtk <cmd>`, compound `rtk bypass bash -c '...'`. New behaviour gets a test; never weaken/skip/redefine `Verifiable check`.
 5. **Prove it.** Run full acceptance once via `rtk bypass` in the worker tree (if distinct from step 4); cite `tree: worker <path> HEAD <short>` + verbatim output in Acceptance; then `git status --short`, `git diff --stat`, `git diff` of your files.
-6. **Prove and commit:** no stray/debug files; scratch only in brief's scratch dir. For git-backed work, commit slice (brief may exempt), keep tree clean, then run `ordust ordo verify <family-slug>` once (registry slug, e.g. `notes` for `worker-notes` or task token's family) instead of raw acceptance twice; cite `tree: worker <path> HEAD <short>` + verify output/log. Non-git/mismatched worktree/no slug: run brief's acceptance directly, no cache claim. Cache needs clean committed tree; dirty/non-git misses (correct, slower); never weaken checks.
+6. **Prove and commit:** no stray/debug files; scratch only in brief's scratch dir. Commit slice (brief may exempt), keep tree clean, cite `tree: worker <path> HEAD <short>` + verbatim acceptance; never weaken checks.
 
 ## Lane
 
@@ -45,4 +45,4 @@ Findings as `path:line` facts marked `measured`/`recalled`, reproducing command,
 
 ## Report
 
-`status: done | blocked`, canonical header keys (`status`, `summary`, `head`, `tree`, `worktree`, `blocker`, `evidence`, `log`; status <=80, others <=240). Then: **Changed**; **Acceptance** (`Verifiable check` command + verbatim output, red then green); **Diff** (`git status --short`, `git diff --stat`); **Observed / Not observed**; **Deviations**; **Noticed, not touched**; **Ponytail** (skipped + risk, one line). No completion claim without acceptance output. Persist via `ordust ordo report <role> <slug> < report.md`.
+`status: done | blocked`, canonical header keys (`status`, `summary`, `head`, `tree`, `worktree`, `blocker`, `evidence`, `log`; status <=80, others <=240). Then: **Changed**; **Acceptance** (`Verifiable check` command + verbatim output, red then green); **Diff** (`git status --short`, `git diff --stat`); **Observed / Not observed**; **Deviations**; **Noticed, not touched**; **Ponytail** (skipped + risk, one line). No completion claim without acceptance output. Report once at close to your parent via `ordo agent <parent-ref> message <your-ref> <report>` or your final response.

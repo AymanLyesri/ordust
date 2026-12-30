@@ -15,52 +15,41 @@ Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/or
 **Loaded.** Skills/profiles ship with the role; trust them.
 
 1. **Shell reads.** Prefix reads with `rtk` (inside ssh too); `rtk bypass <cmd>` for proof; `read` ranges only; `git status` before settle.
-2. **Report once** at close via `ordust ordo report <role> <slug>`; validate/persist there.
+2. **State.** `state.json` agents are canonical; report once at close to your parent via `ordo agent <actor-ref> message <child-ref>` (or your final response if you are the root).
 3. **Reads.** Brief first; code beats brief; range-first; no edits from compressed views; skip deps/lockfiles.
 4. **Facts** `measured@<hash>`/`recalled`; measure recalled facts; summaries never proof.
 5. **Guards.** `tools:`/`writes:` are guardrails, not sandbox; no `writes:` = unrestricted (worker: owned + report); shell write outside report path = finding.
-6. **Spawn** only roles on your `subagents:` line in your family (`<role>-<slug>[-<task>]`); Angel any role. Detached `ordust run` spawns carry the brief on stdin.
+6. **Spawn** only roles on your `subagents:` line. Public refs are `<name>:<NN>` (`angel:01`, `worker-compact-pi:01`); generation increments per name and is never reused after retire.
 7. **Verbatim.** Pass user words verbatim down every hop to the smallest child; trim only if large, never rewrite.
 8. **Scouts.** Planner/foreman/reviewer use read-only scouts; brief covering rest allows 1-2 `file:line` reads; workers read only `AGENTS.md`, brief hooks, owned files; never re-verify `measured@` facts.
-9. **Status.** `idle` without report is a turn boundary, not completion; `ordust ordo status` shows registry state and promotes queued briefs.
+9. **Status.** `idle` without a report is a turn boundary, not completion; `ordo agent list` shows refs, status, profile, parent and cwd.
 
-**Wait rule.** No `sleep`+poll, timers, `--wait`; dispatch, end turn, then read `status` / `out/<family>.md` / `logs/<family>.log`. Workers block long jobs in-turn.
+**Wait rule.** No `sleep`+poll, timers, `--wait`; dispatch, end turn, then read `ordo agent list` or the child's transcript/log. Workers block long jobs in-turn.
 
 **Progress notes.** `.progress.md`: short milestones; no re-read after wake. Reports written once, never rebuilt; missing report on done wake: gap.
 
-`ordust ordo --help` lists the CLI. Detached agents run `ordust run --name <role>-<slug> --profile <role> --state-dir <dir>` with the brief on stdin; `ORDUST_ORDO_AGENT_BIN` overrides the spawned binary.
+`ordo --help` lists the CLI (`ordust ordo ...` is equivalent). Detached one-shot agents run `ordust run --name <name> --profile <profile> --agent-id <id> --state-dir <dir>` with the message on stdin; `ORDUST_ORDO_AGENT_BIN` overrides the spawned binary.
 
 ## Commands
 
-- `ordust ordo status [--json]`: promote queued briefs for idle records; print registry (`family/name/status/-/stage/worktree`) or JSON.
-- `ordust ordo start <role> <slug> [--task TEXT] [--scope JSON] [--acceptance-cmd CMD] [--acceptance-timeout N] [--worktree PATH] < brief`: validate role, slug (`^[a-z0-9][a-z0-9-]*$`) and brief, record and spawn detached agent in its worktree; refuses when family is busy.
-- `ordust ordo dispatch <role> <slug> < brief`: spawn when idle; when busy, queue the brief under `pending/` for promotion on idle.
-- `ordust ordo report <role> <slug> < report.md` (stdin): validate canonical header (status/summary/head/tree/worktree/blocker/evidence/log; status <=80, others <=240), rotate `.prev.md` only on content change, update status/stage, promote pending briefs.
-- `ordust ordo verify <slug> [--timeout N]`: run acceptance (`bash -lc` in the worktree, own process group, output/log under `logs/verify-<slug>.log`); safe cache hits iff same worktree path, clean git tree, same HEAD and exact command.
-- `ordust ordo land <slug> [--commit MSG]`: refuse busy/dirty/non-git, fresh verify bypassing cache, then `git add -A` + `git commit -m <message>`; default message from `head:` in `out/foreman-<slug>.md`, else `out/worker-<slug>.md`.
-- `ordust ordo retire <slug>`: SIGTERM only for the recorded pid whose `/proc/<pid>/cmdline` exactly matches `run --name <family> --profile <role>`, mark `retired`.
+- `ordo agent <actor-ref> spawn <name> <profile> [--cwd PATH]`: creates an idle child attached to actor in the tree; validates profile and parent `subagents:` allowlist.
+- `ordo agent <actor-ref> message <target-ref> [text]` (stdin if omitted or `-`): starts/reuses the target's existing session when idle/done/error; queues FIFO when busy/paused; actor must be target or ancestor.
+- `ordo agent <actor-ref> pause|resume <target-ref>`: `pause` sets a persistent cooperative stop before queued or new work; `resume` clears it and drains the queue.
+- `ordo agent <actor-ref> retire <target-ref> [--recursive]`: verified stop (SIGTERM only when cmdline matches this agent's `--agent-id` and state dir), removes from active tree/state, keeps session JSONL and logs; refuses descendants without `--recursive`.
+- `ordo agent list [--json]`: lists refs/status/profile/parent/cwd.
 
-`--state-dir DIR` works before or after the subcommand; default `ORDUST_STATE_DIR`. State: `<state_dir>/ordo/` (`registry.json`, `briefs/`, `out/`, `logs/`, `pending/`, `verify-cache.json`). Git-backed workers commit and keep the tree clean for the verify cache; `land` always reruns acceptance.
+`--state-dir DIR` works before or after the command; default `ORDUST_STATE_DIR`. Canonical state: `<state_dir>/state.json`; minimal runtime metadata: `<state_dir>/ordo/logs/` and `<state_dir>/ordo/paused/`. No registry, brief files, reports, verify cache or land commands.
 
-## Briefs
+## Working with subagents
 
-stdin `lands:`, `seam-owner:` in first 10 lines, then:
-1. **Decisions:** build/not, trade-off, green; planning: question, output shape.
-2. **Dossier:** `file:line` hooks, measured/recalled facts.
-3. **Boundaries:** owned/shared/off-limits; no restarts; scratch dir; live data read-only.
-4. **Verifiable check** (worker, required fenced `## Verifiable check` block): one copy-paste single-line acceptance plus red-before-fix; Visual: Design; else self-contained. Proof: `rtk <cmd>`, compound `rtk bypass bash -c '...'`.
+Give each child a concrete slice and acceptance in the `message` (verbatim user words + `file:line` hooks + boundaries + one check). Spawn first to attach it to the tree, then message it; busy messages queue in order. Pause holds a child before its next step; resume drains queued messages. Retire stale or finished children when their work is no longer needed. Actors may only command themselves and descendants.
 
 ## Roles and ownership
 
-`agents/<role>.md` (<4 KB) holds role mechanics. `ordust ordo start|dispatch` builds `ordust run --name <family> --profile <role> --state-dir <dir>`.
-- Family `<role>-<slug>[-<task>]`: new scope = new slug; `<task>` lowercase, no numbers; reuse live record only when idle/done; `shipped`/`retired` -> fresh slug; failed/abandoned -> `<slug>v<N>`.
-- **Direct-worker / thin foreman:** single-slice with acceptance -> own slug; dispatch ONE worker in your FIRST turn (no recon); report via `ordust ordo report` after `verify`. Crew handles missing facts, unsettled decisions, multiple slices, shared files/merge, review. Cap 10 children.
-- Shared files: both briefs name them; parent merges, child returns branch/diff/evidence.
+`agents/<role>.md` (<4 KB) holds role mechanics. Enforce the parent profile's `subagents:` allowlist; Angel may command any role. Cap 10 children.
+- **Direct-worker / thin foreman:** single slice with explicit acceptance -> own child ref; spawn and message ONE worker in your FIRST turn (no recon); report once at close. Crew handles missing facts, unsettled decisions, multiple slices, shared files/merge, review.
+- Shared files: name them in both messages; parent merges, child returns branch/diff/evidence.
 - Triggers: planner on unsettled decision/scope/order; reviewer on substantive trigger/planned work.
-
-## One-turn dispatch and batching
-
-Compose ALL child briefs and dispatch them in ONE turn via stdin `heredoc` inside `ordust ordo start`/`dispatch` (no temp brief file): `ordust ordo start worker notes ... <<'EOF' ... EOF`. No pre-dispatch recon; batch parallel writes/edits + one acceptance check per turn; end turn after dispatch.
 
 ## Visual work
 

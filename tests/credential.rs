@@ -195,13 +195,13 @@ fn run_turn(config: &ordust::Config, state_dir: &Path) -> Result<String, String>
     let root = state_dir.parent().unwrap();
     let state = ordust::State {
         ui: Default::default(),
-        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None, acceptance_cmd: None, verify: None }],
+        workspaces: vec![ordust::Workspace { id: "w1".into(), name: "proj".into(), path: root.display().to_string(), system_prompt: None }],
         agents: vec![ordust::Agent {
             id: "a1".into(), name: "root".into(), parent_id: None, workspace: "w1".into(),
             cwd: root.display().to_string(), status: "idle".into(),
             session_file: state_dir.join("sessions/a1.jsonl").display().to_string(),
-            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(), pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false,
-        }],
+            created: 1, prompt_tokens: 0, completion_tokens: 0, pending_question: None, pending_options: Vec::new(), pending_approval: None, token_ratio: 1.0, model: None, last_tok_s: 0.0, cached_tokens: 0, reported_cost: 0.0, profile: "angel".into(), parent_notified: false, ..Default::default()
+        }], ..Default::default()
     };
     let rt = Arc::new(ordust::Runtime {
         state: Mutex::new(state),

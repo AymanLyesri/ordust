@@ -1,4 +1,4 @@
-use super::{agent_depth, events_push::EventPushSink, run_agent};
+use super::{agent_depth, events_push::EventPushSink, run_agent_queued};
 use crate::state::{ensure_workspace, new_agent, reconcile_stale_status, reusable_agent, save_merged_state};
 use crate::default_state_dir;
 use crate::types::{AgentCtx, Config, EngineEvent, EventSink, IoEventSink, Runtime};
@@ -38,8 +38,22 @@ pub fn run_root_with_parent<W: Write, E: Write>(
     out: &mut W,
     err: &mut E,
 ) -> Result<(), String> {
+    run_root_with_identity(config, brief, name, state_dir, parent_id, profile, None, out, err)
+}
+
+pub fn run_root_with_identity<W: Write, E: Write>(
+    config: &Config,
+    brief: &str,
+    name: &str,
+    state_dir: &Path,
+    parent_id: Option<&str>,
+    profile: Option<&str>,
+    agent_id: Option<&str>,
+    out: &mut W,
+    err: &mut E,
+) -> Result<(), String> {
     let mut sink = IoEventSink { out, err };
-    run_root_inner(config, brief, name, state_dir, parent_id, profile, &mut sink).map(|_| ())
+    run_root_inner(config, brief, name, state_dir, parent_id, profile, agent_id, &mut sink).map(|_| ())
 }
 
 fn run_root_inner(
@@ -49,6 +63,7 @@ fn run_root_inner(
     state_dir: &Path,
     parent_id: Option<&str>,
     profile: Option<&str>,
+    agent_id: Option<&str>,
     sink: &mut dyn EventSink,
 ) -> Result<(String, String), String> {
     fs::create_dir_all(state_dir.join("sessions"))
@@ -66,17 +81,29 @@ fn run_root_inner(
         None => ensure_workspace(&mut state, &cwd),
     };
     let parent_id = parent.as_ref().map(|p| p.id.clone());
-    let mut agent = match reusable_agent(&state, parent_id.as_deref(), name, &ws.id, state_dir) {
+    let mut agent = match agent_id.and_then(|id| state.agents.iter().find(|a| a.id == id)) {
         Some(existing) => existing.clone(),
-        None => {
-            let mut created = new_agent(&mut state, parent_id, name, &ws.id, &cwd, state_dir);
-            created.profile = profile.filter(|p| crate::profiles::is_known_profile(p))
-                .unwrap_or(crate::profiles::DEFAULT_PROFILE).to_string();
-            state.agents.push(created.clone());
-            created
+        None => match reusable_agent(&state, parent_id.as_deref(), name, &ws.id, state_dir) {
+            Some(existing) => existing.clone(),
+            None => {
+                let mut created = new_agent(&mut state, parent_id, name, &ws.id, &cwd, state_dir);
+                created.profile = profile.filter(|p| crate::profiles::is_known_profile(p))
+                    .unwrap_or(crate::profiles::DEFAULT_PROFILE).to_string();
+                state.agents.push(created.clone());
+                created
+            }
         }
     };
+    if crate::orchestration::runtime::is_paused(state_dir, &agent.id) {
+        if let Some(existing) = state.agents.iter_mut().find(|a| a.id == agent.id) {
+            existing.status = "paused".into();
+        }
+        let _ = crate::state::save_state(state_dir, &state);
+        sink.emit(EngineEvent::Status("paused".into()));
+        return Err(crate::orchestration::runtime::PAUSED.into());
+    }
     agent.status = "working".into();
+    agent.pid = Some(std::process::id());
     agent.pending_question = None;
     agent.pending_options.clear();
     agent.pending_approval = None;
@@ -97,7 +124,11 @@ fn run_root_inner(
         id: agent.id.clone(), name: agent.name, profile: agent.profile, workspace: agent.workspace, cwd, depth,
     };
     let mut pushed = EventPushSink::new(&mut *sink, state_dir, &agent.id);
-    run_agent(&runtime, &ctx, brief, &mut pushed).map(|text| (text, agent.id))
+    let dir = state_dir.to_path_buf();
+    let id = agent.id.clone();
+    run_agent_queued(&runtime, &ctx, brief, &mut pushed, move || {
+        crate::orchestration::runtime::take_queued(&dir, &id)
+    }).map(|text| (text, agent.id))
 }
 
 struct JsonSink {
@@ -124,7 +155,7 @@ pub fn run_root_json_with(
     parent_id: Option<&str>, profile: Option<&str>,
 ) -> serde_json::Value {
     let mut sink = JsonSink { tool_calls: 0, notices: Vec::new() };
-    let outcome = run_root_inner(config, brief, name, state_dir, parent_id, profile, &mut sink);
+    let outcome = run_root_inner(config, brief, name, state_dir, parent_id, profile, None, &mut sink);
     let (result, agent_id) = match outcome {
         Ok((text, id)) => (Ok(text), Some(id)),
         Err(e) => (Err(e), None),

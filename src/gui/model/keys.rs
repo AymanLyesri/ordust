@@ -164,8 +164,7 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
     }
     let any_prompt = view.prompt_dir.is_some() || view.prompt_workspace.is_some()
         || view.prompt_spawn_child.is_some()
-        || view.prompt_rename.is_some() || view.prompt_ws_rename.is_some() || view.prompt_worktree
-        || view.prompt_acceptance_cmd.is_some() || view.prompt_land.is_some();
+        || view.prompt_rename.is_some() || view.prompt_ws_rename.is_some() || view.prompt_worktree;
     if !control && !alt && !any_prompt {
         if let Some(a) = view.selected_agent().filter(|a| a.pending_approval.is_some()) {
             match key.as_str() {
@@ -266,12 +265,6 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             if view.prompt_worktree {
                 return view.handle_worktree_enter().unwrap_or(Action::Redraw);
             }
-            if view.prompt_acceptance_cmd.is_some() {
-                return view.handle_acceptance_cmd_enter().unwrap_or(Action::Redraw);
-            }
-            if view.prompt_land.is_some() {
-                return view.handle_land_enter().unwrap_or(Action::Redraw);
-            }
             if let Some(ws_id) = view.prompt_workspace.take() {
                 let prompt = view.input.trim().to_string();
                 view.input.clear();
@@ -347,11 +340,6 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             "o" => view.selected_workspace_row()
                 .map(|w| Action::OpenEditor { workspace_id: w.id })
                 .unwrap_or(Action::Redraw),
-            "A" => view.start_acceptance_cmd(),
-            "v" => view.selected_workspace()
-                .map(|id| Action::VerifyWorkspace { workspace_id: id })
-                .unwrap_or(Action::Redraw),
-            "l" => view.start_land(),
             _ => Action::None,
         }
     } else if view.focus == Focus::Input && control && !alt && matches!(key.as_str(), "up" | "down") {

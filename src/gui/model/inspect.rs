@@ -220,7 +220,7 @@ fn sidebar_info(req: &InspectRequest, target: super::ClickTarget) -> Option<Insp
             let y = tree_row_top(&view.rows, idx, g.header_height);
             Some(build("main", "src/gui/view/render/sidebar.rs", &id, "workspace-row", &label,
                 &workspace.path, (0.0, y, g.sidebar_width, h), action,
-                json!({ "collapsed": collapsed, "agent_count": agent_count, "verify": workspace.verify, "path": workspace.path })))
+                json!({ "collapsed": collapsed, "agent_count": agent_count, "path": workspace.path })))
         }
         TreeRow::Agent { agent, depth, waiting, .. } => {
             let queued = view.queued.get(&agent.id).copied().unwrap_or(0);

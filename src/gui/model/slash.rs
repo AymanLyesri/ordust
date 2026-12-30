@@ -20,8 +20,6 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/model", description: "/model opens model picker, /model <name> overrides, default clears", takes_arg: true },
     SlashCommand { name: "/profile", description: "/profile shows profile + source paths, /profile <name> sets it", takes_arg: true },
     SlashCommand { name: "/export", description: "export transcript to markdown", takes_arg: false },
-    SlashCommand { name: "/verify", description: "verify selected workspace (cached)", takes_arg: false },
-    SlashCommand { name: "/land", description: "/land [message] verifies and commits workspace", takes_arg: true },
     SlashCommand { name: "/theme", description: "/theme [dark|light] switches theme, empty toggles", takes_arg: true },
     SlashCommand { name: "/font", description: "/font [size|+|-|reset] sets root font size", takes_arg: true },
     SlashCommand { name: "/reload", description: "/reload [now|force] schedules GUI re-exec when idle, now forces", takes_arg: true },
@@ -54,8 +52,6 @@ impl GuiState {
             && self.prompt_rename.is_none()
             && self.prompt_ws_rename.is_none()
             && !self.prompt_worktree
-            && self.prompt_acceptance_cmd.is_none()
-            && self.prompt_land.is_none()
             && !self.search_open
             && !self.history_open
             && self.confirm_workspace_remove.is_none()
