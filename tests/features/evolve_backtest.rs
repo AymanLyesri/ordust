@@ -62,14 +62,13 @@ fn bundled_task_and_objective() {
 
 #[test]
 fn multitask_bundled_task_and_objective() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = root.join("assets/benchmark/multitask-pages.md");
-    let (name, text, objective) = ordust::backtest::load_task(Some(path.to_str().unwrap())).unwrap();
-    assert!(name.ends_with("assets/benchmark/multitask-pages.md"));
+    let text = include_str!("../../assets/benchmark/multitask-pages.md");
     assert!(text.contains("four independent, self-contained websites"));
-    let objective = objective.expect("multitask objective");
+    let objective = ordust::backtest::task::objective_block(text).unwrap().expect("multitask objective");
     assert!(objective.contains("node --check notes/notes.js"));
     assert!(objective.contains("pulse/status.js"));
+    let cmd = ordust::backtest::objective_cmd("/tmp/plain", Some(&objective));
+    assert!(cmd.contains("ORQ_BENCH_OBJECTIVE_EOF"));
 }
 
 #[test]
@@ -134,9 +133,19 @@ fn price_fixture(dir: &Path) -> PathBuf {
     let prices = dir.join("prices");
     fs::create_dir_all(&prices).unwrap();
     fs::write(prices.join("opencode-go.json"), json!({
-        "chat": {"deepseek-v4.1-flash": {"id": "deepseek-v4.1-flash", "provider": "opencode-go",
-            "cost": {"input": 1.0, "output": 2.0, "cacheRead": 0.5, "cacheWrite": 0.0}}}
+        "chat": {
+            "deepseek-v4.1-flash": {"id": "deepseek-v4.1-flash", "provider": "opencode-go",
+                "cost": {"input": 1.0, "output": 2.0, "cacheRead": 0.5, "cacheWrite": 0.0}},
+            "hy4-flash": {"id": "hy4-flash", "provider": "opencode-go",
+                "cost": {"input": 0.07, "output": 0.281, "cacheRead": 0.003, "cacheWrite": 0.0}}
+        }
     }).to_string()).unwrap();
+    prices
+}
+
+fn empty_price_fixture(dir: &Path) -> PathBuf {
+    let prices = dir.join("empty-prices");
+    fs::create_dir_all(&prices).unwrap();
     prices
 }
 
@@ -190,7 +199,8 @@ fn metrics_ordust_fixture() {
         {"role":"assistant","content":"b"}
     ]);
     fs::write(state.join("sessions/a1.jsonl"), format!("{partial}\n{final_snap}\n")).unwrap();
-    let rows = ordust::backtest::collect_ordust_sessions(&state, None, None);
+    let prices = empty_price_fixture(&dir);
+    let rows = ordust::backtest::collect_ordust_sessions(&state, Some(&prices), None);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "angel-bench");
     assert_eq!(rows[0].role, "angel");
@@ -205,6 +215,56 @@ fn metrics_ordust_fixture() {
     assert!(!agg.reasoning_available);
     assert_eq!(agg.turns, 2);
     assert!((agg.hit_rate - 80.0 / 240.0).abs() < 1e-6);
+}
+
+#[test]
+fn metrics_ordust_resolves_profile_models_and_prefers_price() {
+    let dir = scratch("ordust-profile-models");
+    let state = dir.join("state");
+    fs::create_dir_all(state.join("sessions")).unwrap();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let created = now_ms - 2000;
+    fs::write(state.join("state.json"), json!({
+        "agents": [
+            {"id":"a1","name":"angel-bench","parent_id":null,"workspace":"w1","cwd":"/tmp/x",
+             "status":"done","session_file":"a1.jsonl","created":created,
+             "prompt_tokens":240,"completion_tokens":35,"cached_tokens":80,"reported_cost":0.0015,
+             "profile":"angel","model":null},
+            {"id":"a2","name":"worker-landing","parent_id":null,"workspace":"w1","cwd":"/tmp/x",
+             "status":"done","session_file":"a2.jsonl","created":created,
+             "prompt_tokens":240,"completion_tokens":35,"cached_tokens":80,"reported_cost":0.0015,
+             "profile":"worker","model":null}
+        ]
+    }).to_string()).unwrap();
+    fs::write(state.join("sessions/a1.jsonl"), "[[\"hi\"]]\n").unwrap();
+    fs::write(state.join("sessions/a2.jsonl"), "[[\"hi\"]]\n").unwrap();
+    let prices = price_fixture(&dir);
+    let rows = ordust::backtest::collect_ordust_sessions(&state, Some(&prices),
+        Some("opencode-go/deepseek-v4.1-flash"));
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].models.contains_key("opencode-go/deepseek-v4.1-flash"));
+    assert!(rows[1].models.contains_key("opencode-go/hy4-flash"));
+    let angel_expected = (160.0 * 1.0 + 35.0 * 2.0 + 80.0 * 0.5) / 1e6;
+    let worker_expected = (160.0 * 0.07 + 35.0 * 0.281 + 80.0 * 0.003) / 1e6;
+    assert!((rows[0].cost.total - angel_expected).abs() < 1e-9);
+    assert!((rows[1].cost.total - worker_expected).abs() < 1e-9);
+    assert_ne!(rows[0].cost.total, rows[1].cost.total);
+}
+
+#[test]
+fn metrics_plain_prefers_price_over_reported_cost() {
+    let dir = scratch("plain-price-precedence");
+    let sessions = dir.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let line = json!({"type":"message","timestamp":"2025-01-01T00:00:02Z","message":{
+        "role":"assistant","provider":"opencode-go","model":"hy4-flash",
+        "cost":{"total":0.5},
+        "usage":{"input":100,"cacheRead":40,"cacheWrite":10,"output":20,"totalTokens":170}}});
+    fs::write(sessions.join("bench-plain.jsonl"), format!("{line}\n")).unwrap();
+    let prices = price_fixture(&dir);
+    let rows = ordust::backtest::collect_plain_sessions(&sessions, Some(&prices));
+    let expected = (100.0 * 0.07 + 20.0 * 0.281 + 40.0 * 0.003) / 1e6;
+    assert!((rows[0].cost.total - expected).abs() < 1e-9);
 }
 
 #[test]
@@ -227,7 +287,7 @@ fn metrics_ordust_price_fallback() {
     assert!(rows[0].models["opencode-go/deepseek-v4.1-flash"].price.is_some());
     let expected = (160.0 * 1.0 + 35.0 * 2.0 + 80.0 * 0.5) / 1e6;
     assert!((rows[0].cost.total - expected).abs() < 1e-9);
-    let no_prices = ordust::backtest::collect_ordust_sessions(&state, None, None);
+    let no_prices = ordust::backtest::collect_ordust_sessions(&state, Some(&empty_price_fixture(&dir)), None);
     assert_eq!(no_prices[0].cost.total, 0.0);
 }
 
@@ -332,6 +392,40 @@ fn full_two_arms_with_fake_bins() {
     assert!(human.contains("plain arm usage:") && human.contains("ordust arm usage:"));
     assert!(human.contains("cost ratio:") && human.contains("per-model summary:"));
     assert!(human.contains("reasoning") && human.contains("scratch root kept:"));
+}
+
+fn fake_ordust_delegating_script(path: &Path) {
+    let body = r#"#!/bin/bash
+state=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--state-dir" ]; then state="$a"; fi
+  prev="$a"
+done
+cat > /dev/null
+setsid bash -c 'sleep 0.3; setsid env ORDUST_STATE_DIR="$0" bash -c "sleep 1; echo pass > ok.txt" --state-dir "$0" < /dev/null > /dev/null 2>&1 &' "$state" < /dev/null > /dev/null 2>&1 &
+"#;
+    write_exec(path, body);
+}
+
+#[test]
+fn ordust_arm_waits_for_delegated_child_after_root_exits() {
+    let dir = scratch("delegated-child");
+    let task = write_task(&dir, "task.md", Some("test -s ok.txt"));
+    let pi = dir.join("fake-pi.sh");
+    let ordust = dir.join("fake-ordust.sh");
+    fake_pi_script(&pi, false);
+    fake_ordust_delegating_script(&ordust);
+    let scratch = dir.join("bench");
+    let (code, out, err) = cli(&["backtest", task.to_str().unwrap(), "--scratch", scratch.to_str().unwrap(),
+        "--json", "--pi-bin", pi.to_str().unwrap(), "--ordust-bin", ordust.to_str().unwrap(), "--timeout", "20"],
+        &[]);
+    assert_eq!(code, 0, "stderr={err} stdout={out}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["ordust"]["status"], "pass");
+    assert_eq!(parsed["ordust"]["objective_pass"], true);
+    assert!(scratch.join("ordust/ok.txt").exists());
+    assert!(leftover_pids(scratch.join("ordust-state").to_str().unwrap()).is_empty());
 }
 
 #[test]

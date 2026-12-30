@@ -107,22 +107,51 @@ pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordu
     let mut reason = "exited";
     let mut objective: Option<(Option<i32>, String, bool)> = None;
     let loop_result: Result<(), String> = (|| {
-        loop {
+        'poll: loop {
             let elapsed = start.elapsed().as_secs_f64();
             let remaining = (timeout_s as f64 - elapsed).max(1.0).min(60.0) as u64;
             objective = Some(run_objective(&plan.objective_cmd, &plan.cwd, remaining));
             if objective.as_ref().and_then(|o| o.0) == Some(0) {
                 reason = "objective";
-                break;
+                break 'poll;
             }
             if child.try_wait().map_err(|e| format!("wait for {}: {}", plan.argv[0], e))?.is_some() {
-                reason = "exited";
-                break;
+                let state_dir = if is_ordust { plan.state_dir.as_deref() } else { None };
+                let children_alive = state_dir
+                    .map(|dir| !ordust_child_pids(Path::new(dir)).is_empty()).unwrap_or(false);
+                if !children_alive {
+                    let mut exited = true;
+                    if let Some(dir) = state_dir {
+                        let grace = Instant::now() + Duration::from_millis(1000);
+                        while Instant::now() < grace {
+                            if start.elapsed().as_secs_f64() >= timeout_s as f64 {
+                                timed_out = true;
+                                reason = "timeout";
+                                break 'poll;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                            let remaining = (timeout_s as f64 - start.elapsed().as_secs_f64()).max(1.0).min(60.0) as u64;
+                            objective = Some(run_objective(&plan.objective_cmd, &plan.cwd, remaining));
+                            if objective.as_ref().and_then(|o| o.0) == Some(0) {
+                                reason = "objective";
+                                break 'poll;
+                            }
+                            if !ordust_child_pids(Path::new(dir)).is_empty() {
+                                exited = false;
+                                break;
+                            }
+                        }
+                    }
+                    if exited {
+                        reason = "exited";
+                        break 'poll;
+                    }
+                }
             }
             if start.elapsed().as_secs_f64() >= timeout_s as f64 {
                 timed_out = true;
                 reason = "timeout";
-                break;
+                break 'poll;
             }
             let sleep = POLL_S.min((timeout_s as f64 - start.elapsed().as_secs_f64()).max(0.0));
             std::thread::sleep(Duration::from_secs_f64(sleep));
@@ -188,13 +217,13 @@ fn signal(pid: u32, sig: i32) {
     unsafe { kill(pid as i32, sig); }
 }
 
-pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
+fn ordust_child_pids(state_dir: &Path) -> Vec<u32> {
     let target = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
     let target_s = target.to_string_lossy().into_owned();
     let env_token = format!("ORDUST_STATE_DIR={}", target_s);
     let skip = ancestors();
     let mut matched = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else { return 0; };
+    let Ok(entries) = fs::read_dir("/proc") else { return matched; };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.chars().all(|c| c.is_ascii_digit()) { continue; }
@@ -207,6 +236,11 @@ pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
             .map(|raw| String::from_utf8_lossy(&raw).contains(&env_token)).unwrap_or(false);
         if flag_match || env_match { matched.push(pid); }
     }
+    matched
+}
+
+pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
+    let matched = ordust_child_pids(state_dir);
     for pid in &matched { signal(*pid, 15); }
     let deadline = Instant::now() + Duration::from_millis(400);
     loop {
