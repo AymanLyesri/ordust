@@ -19,7 +19,6 @@ pub struct InspectRequest<'a> {
     pub width: f32,
     pub height: f32,
     pub transcript_top: f32,
-    pub transcript_scroll: f32,
 }
 
 pub struct InspectInfo {
@@ -377,9 +376,9 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
                 "skills": skills, "rows": rows
             }));
     }
-    let bounds = super::transcript_line_bounds(&lines, w, content_top, 20.0, |i| view.is_tool_expanded(i));
-    let idx = super::line_at_y(&bounds, y + req.transcript_scroll).unwrap_or(lines.len() - 1);
-    let (top, bottom) = bounds[idx];
+    let idx = super::item_at_y(y, lines.len(), &view.transcript_list);
+    let (item_left, top, item_width, item_height) = super::line_bounds(idx, &view.transcript_list)
+        .unwrap_or((left, content_top, w, 24.0));
     let line = &lines[idx];
     let selected = view.selection_range().is_some_and(|(a, b)| idx >= a && idx <= b);
     let matched = if view.search_open { matching_lines(lines, &view.search_query).contains(&idx) } else { false };
@@ -388,7 +387,7 @@ fn main_info(req: &InspectRequest) -> InspectInfo {
     let workspace = agent.and_then(|a| view.state.workspaces.iter().find(|w| w.id == a.workspace));
     build(screen, "src/gui/view/render/transcript.rs", &format!("transcript-line-{}", idx),
         "transcript-line", &format!("{:?}", line.kind), &shorten(&line.text, 160),
-        (left, top - req.transcript_scroll, w, bottom - top), "none",
+        (item_left, top, item_width, item_height), "none",
         json!({
             "kind": format!("{:?}", line.kind), "index": idx, "selected": selected,
             "search_match": matched, "expanded": expanded,

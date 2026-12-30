@@ -1,19 +1,15 @@
 #[path = "transcript/transcript_rows.rs"]
-mod transcript_rows;
+pub(crate) mod transcript_rows;
 
 use super::super::GuiView;
 use crate::gui::components::{badge, button, empty_state, key_hint, panel, pill, popover, section_label, ButtonKind};
 use crate::gui::model::{
     empty_state_hints, empty_state_rows, is_destructive_command, shorten, soft_break_long_tokens,
-    transcript_band, TRANSCRIPT_OVERSCAN, SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
+    SOFT_BREAK_CAP, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH,
 };
 use crate::gui::theme::{Colors, RADIUS_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
-use gpui::{div, prelude::*, px, Context, InteractiveElement, MouseButton, Window};
-use gpui_component::{
-    input::Textarea,
-    scroll::{ScrollableElement, Scrollbar},
-    ActiveTheme, StyledExt as _,
-};
+use gpui::{div, list, prelude::*, px, Context, InteractiveElement, MouseButton, Window};
+use gpui_component::{input::Textarea, scroll::ScrollableElement, ActiveTheme, StyledExt as _};
 
 impl GuiView {
     pub(super) fn render_transcript(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -114,18 +110,6 @@ impl GuiView {
         }
         if lines.is_empty() {
             body = body.child(self.empty_state_panel(&c, &mono));
-        } else {
-            let scroll_bounds = self.transcript_scroll.bounds();
-            let content_width = scroll_bounds.size.width.as_f32();
-            let (start, end, top_pad, bottom_pad) = transcript_band(
-                lines,
-                content_width,
-                scroll_bounds.size.height.as_f32(),
-                self.transcript_scroll.offset().y.as_f32(),
-                TRANSCRIPT_OVERSCAN,
-                |i| self.model.is_tool_expanded(i),
-            );
-            body = body.child(self.render_transcript_rows(lines, start, end, top_pad, bottom_pad, c, mono.clone(), cx));
         }
         div()
             .flex_1()
@@ -140,12 +124,32 @@ impl GuiView {
                     .min_w(px(0.0))
                     .id("transcript-scroll")
                     .overflow_x_hidden()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.transcript_scroll)
                     .on_scroll(cx.listener(GuiView::on_scroll))
                     .child(body),
             )
-            .child(Scrollbar::vertical(&self.transcript_scroll))
+            .child(if lines.is_empty() {
+                div().into_any_element()
+            } else {
+                self.transcript_scrollbar().into_any_element()
+            })
+    }
+
+    pub(super) fn render_transcript_list(&self, cx: &mut Context<Self>) -> gpui::List {
+        let c = self.theme.colors;
+        let mono = cx.theme().mono_font_family.clone();
+        let state = self.model.transcript_list.clone();
+        let view = cx.weak_entity();
+        list(state, move |ix, _window, app| {
+            let mut rendered = None;
+            let _ = view.update(app, |this, cx| {
+                rendered = Some(this.render_transcript_item(ix, c, mono.clone(), cx));
+            });
+            rendered.unwrap_or_else(|| gpui::div().into_any_element())
+        })
+        .w_full()
+        .min_w(px(0.0))
+        .px(px(SPACE_MD - SPACE_XS))
+        .py(px(SPACE_MD))
     }
 
     fn empty_state_panel(&self, c: &Colors, mono: &gpui::SharedString) -> gpui::Div {

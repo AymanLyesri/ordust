@@ -5,6 +5,8 @@ pub enum Action {
     None,
     Quit,
     Redraw,
+    PageUp,
+    PageDown,
     Submit { agent_id: String, prompt: String },
     Reply { agent_id: String, text: String },
     NewWorkspace { path: PathBuf },

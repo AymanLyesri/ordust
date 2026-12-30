@@ -173,7 +173,7 @@ impl GuiState {
 
     pub fn reload_transcript(&mut self, agent_id: &str) {
         let is_selected = self.selected_agent().is_some_and(|a| a.id == agent_id);
-        let follow = self.auto_follow;
+        let following = is_selected && self.is_following_output();
         let history = self.state.agents.iter().find(|a| a.id == agent_id)
             .map(|a| agent_history(&self.state_dir, a))
             .unwrap_or_else(|| load_session_history(&self.state_dir, agent_id));
@@ -185,8 +185,7 @@ impl GuiState {
         self.search_open = false;
         self.search_query.clear();
         self.search_index = 0;
-        self.auto_follow = follow;
-        if is_selected && follow {
+        if following {
             self.follow_output();
         }
     }

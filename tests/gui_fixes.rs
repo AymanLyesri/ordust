@@ -67,19 +67,19 @@ fn wheel_delta_sign_is_inverted_for_content_scrolling() {
     for i in 0..20 {
         view.apply_event("a1", &EngineEvent::Notice(format!("line {}", i)));
     }
-    assert!(view.auto_follow);
-    view.scroll_transcript(wheel_scroll_lines(-60.0));
-    assert_eq!(view.scroll, view.transcript_len());
-    assert!(view.auto_follow);
-    view.scroll_transcript(wheel_scroll_lines(60.0));
-    assert_eq!(view.scroll, view.transcript_len() - 3);
-    assert!(!view.auto_follow);
-    view.scroll_transcript(-5);
-    assert!(!view.auto_follow);
-    view.scroll_transcript(5);
-    assert!(!view.auto_follow);
-    view.scroll_transcript(5);
-    assert!(view.auto_follow);
+    view.sync_transcript_list();
+    assert!(view.is_following_output());
+    view.user_scroll_output(wheel_scroll_lines(-60.0) as f32 * 20.0);
+    assert!(view.is_following_output());
+    view.user_scroll_output(wheel_scroll_lines(60.0) as f32 * 20.0);
+    assert!(!view.is_following_output());
+    let pinned = view.transcript_list.logical_scroll_top();
+    view.user_scroll_output(100.0);
+    assert!(!view.is_following_output());
+    assert!(view.transcript_list.logical_scroll_top().item_ix <= pinned.item_ix);
+    view.follow_output();
+    assert!(view.is_following_output());
+    let _ = gpui::px(1.0);
 }
 
 #[test]
@@ -287,40 +287,41 @@ fn external_reload_follows_selected_new_messages_without_yanking_pinned_scroll()
     }
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", CAP);
     assert!(view.select_agent("a1"));
-    assert!(view.auto_follow);
+    assert!(view.is_following_output());
 
     let b1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("from worker".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }]).unwrap();
     fs::write(sb.state.join("sessions/b1.jsonl"), format!("{}\n", b1_line)).unwrap();
     view.reload_transcript("b1");
-    assert!(view.auto_follow, "non-selected reload must not force follow state");
-    assert_eq!(view.scroll, 0);
+    assert!(view.is_following_output(), "non-selected reload must not force follow state");
+    assert_eq!(view.transcript_list.item_count(), 0);
     assert!(view.transcript_lines().is_empty());
 
     view.apply_event("a1", &EngineEvent::TextDelta("hi".into()));
-    assert_eq!(view.scroll, view.transcript_lines().len());
-    assert!(view.auto_follow);
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_list.item_count(), 1);
+    assert!(view.is_following_output());
 
-    view.scroll_transcript(-1);
-    let pinned = view.scroll;
-    assert!(!view.auto_follow);
+    view.user_scroll_output(1000.0);
+    assert!(!view.is_following_output());
+    let pinned = view.transcript_list.logical_scroll_top();
     let a1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("later external".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }]).unwrap();
     fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n", a1_line)).unwrap();
     view.reload_transcript("a1");
-    assert!(!view.auto_follow, "external reload must not yank a pinned transcript");
-    assert_eq!(view.scroll, pinned);
+    assert!(!view.is_following_output(), "external reload must not yank a pinned transcript");
+    assert_eq!(view.transcript_list.logical_scroll_top(), pinned);
     assert_eq!(view.transcript_lines().last().unwrap().text, "later external");
 
     fs::write(sb.state.join("sessions/b1.jsonl"), format!("{}\n{}\n", b1_line, b1_line)).unwrap();
     view.reload_transcript("b1");
-    assert!(!view.auto_follow);
-    assert_eq!(view.scroll, pinned);
+    assert!(!view.is_following_output());
+    assert_eq!(view.transcript_list.logical_scroll_top(), pinned);
 
-    view.scroll_transcript(20);
-    assert!(view.auto_follow);
+    view.follow_output();
+    assert!(view.is_following_output());
     fs::write(sb.state.join("sessions/a1.jsonl"), format!("{}\n{}\n", a1_line, a1_line)).unwrap();
     view.reload_transcript("a1");
-    assert_eq!(view.scroll, view.transcript_lines().len(), "following reload must reach bottom");
-    assert!(view.auto_follow);
+    assert!(view.is_following_output(), "following reload must reach bottom");
+    assert_eq!(view.transcript_list.logical_scroll_top().item_ix, view.transcript_list.item_count());
 }
 
 #[test]

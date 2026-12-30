@@ -238,12 +238,10 @@ pub(super) fn handle_key(view: &mut GuiState, input: KeyInput) -> Action {
             return Action::Redraw;
         }
         "pageup" => {
-            view.scroll_transcript(-5);
-            return Action::Redraw;
+            return Action::PageUp;
         }
         "pagedown" => {
-            view.scroll_transcript(5);
-            return Action::Redraw;
+            return Action::PageDown;
         }
         "escape" => {
             if view.focus == Focus::Input || any_prompt {

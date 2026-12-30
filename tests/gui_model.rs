@@ -272,28 +272,34 @@ fn transcript_lines_from_messages_and_events() {
 fn auto_follow_sticks_to_newest_until_user_scrolls_up() {
     let state_dir = sandbox("gui-follow");
     let mut view = GuiState::with_model(fixture(), &state_dir, "fake-model", CAP);
-    assert!(view.auto_follow);
-    assert_eq!(view.scroll, 0);
+    assert!(view.is_following_output());
+    assert_eq!(view.transcript_list.item_count(), 0);
     for i in 0..4 {
         view.apply_event("a1", &EngineEvent::TextDelta(format!("line {}", i)));
         view.apply_event("a1", &EngineEvent::ToolCall { name: "x".into(), arguments: "{}".into() });
     }
+    view.sync_transcript_list();
     assert_eq!(view.transcript_lines().len(), 8);
-    assert_eq!(view.scroll, 8, "auto-follow must track newest line");
-    assert!(view.auto_follow);
+    assert_eq!(view.transcript_list.item_count(), 8);
+    assert_eq!(view.transcript_sync.splices, 1);
+    assert!(view.is_following_output());
 
-    view.scroll_transcript(-3);
-    assert_eq!(view.scroll, 5);
-    assert!(!view.auto_follow, "scrolling up must disengage auto-follow");
+    view.user_scroll_output(-300.0);
+    assert!(!view.is_following_output(), "scrolling up must disengage auto-follow");
+    let pinned = view.transcript_list.logical_scroll_top();
     view.apply_event("a1", &EngineEvent::TextDelta("MORE".into()));
-    assert_eq!(view.scroll, 5, "pinned scroll must not jump when auto-follow is off");
-    assert!(!view.auto_follow);
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_list.item_count(), 8);
+    assert_eq!(view.transcript_sync.remeasures, 1, "streaming text at same index must remeasure");
+    assert_eq!(view.transcript_list.logical_scroll_top(), pinned, "pinned scroll must not jump");
+    assert!(!view.is_following_output());
 
-    view.scroll_transcript(20);
-    assert_eq!(view.scroll, 9);
-    assert!(view.auto_follow, "returning to bottom re-engages auto-follow");
+    view.follow_output();
+    assert!(view.is_following_output(), "returning to bottom re-engages auto-follow");
     view.apply_event("a1", &EngineEvent::TextDelta("LATEST".into()));
-    assert_eq!(view.scroll, 9);
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_sync.remeasures, 2);
+    assert!(view.is_following_output());
     assert!(view.transcript_lines().last().unwrap().text.contains("LATEST"));
 }
 
@@ -363,19 +369,16 @@ fn keyboard_navigation_focus_and_bounded_scroll() {
         view.apply_event("a1", &EngineEvent::TextDelta(format!("a line {}", i)));
         view.apply_event("a1", &EngineEvent::ToolCall { name: "x".into(), arguments: "{}".into() });
     }
-    view.scroll_transcript(-20);
-    assert_eq!(view.scroll, 0);
-    assert_eq!(view.handle_key(key("pagedown")), ordust::gui::model::Action::Redraw);
-    assert_eq!(view.scroll, 5);
-    assert_eq!(view.handle_key(key("pageup")), ordust::gui::model::Action::Redraw);
-    assert_eq!(view.scroll, 0);
-    view.scroll_transcript(-5);
-    assert_eq!(view.scroll, 0);
+    view.sync_transcript_list();
+    view.pin_output();
+    assert!(!view.is_following_output());
+    assert_eq!(view.handle_key(key("pagedown")), ordust::gui::model::Action::PageDown);
+    assert_eq!(view.handle_key(key("pageup")), ordust::gui::model::Action::PageUp);
     for _ in 0..30 {
         view.handle_key(key("pagedown"));
     }
     let bound = view.transcript_lines().len();
-    assert_eq!(view.scroll, bound, "scroll must stay bounded by transcript length");
+    assert_eq!(view.transcript_list.item_count(), bound);
 }
 
 #[test]

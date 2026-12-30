@@ -92,7 +92,7 @@ impl GuiView {
         if let Some(id) = selected {
             self.model.reload_tokens(&id);
         }
-        self.apply_scroll_offset();
+        self.sync_transcript();
         self.notify_transitions(cx);
         cx.notify();
     }

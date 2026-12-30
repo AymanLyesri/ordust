@@ -4,6 +4,7 @@ mod sidebar;
 mod transcript;
 
 use super::GuiView;
+use transcript::transcript_rows;
 use crate::gui::model::{
     shorten, status_bar_parts, window_title, Action, LayoutGeometry, ROW_HEIGHT, ARROW_WIDTH,
     HEADER_HEIGHT, STATUS_HEIGHT,
@@ -61,6 +62,17 @@ impl Render for GuiView {
             .bg(c.bg)
             .text_color(c.fg)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this: &mut Self, action: &transcript_rows::ToggleTranscriptLine, _window, cx| {
+                this.model.toggle_line_expand(action.0);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this: &mut Self, action: &transcript_rows::OpenTranscriptMenu, _window, cx| {
+                this.open_message_context_menu(action.index, action.x, action.y, cx);
+            }))
+            .on_action(cx.listener(|this: &mut Self, action: &transcript_rows::ToggleToolExpand, _window, cx| {
+                this.model.toggle_tool_expand(action.0);
+                cx.notify();
+            }))
             .capture_key_down(cx.listener(GuiView::on_key_down))
             .id("ordust-root")
             .on_click(cx.listener(GuiView::on_click))
@@ -108,7 +120,12 @@ impl Render for GuiView {
                             } else if self.model.model_picker_open {
                                 self.render_model_picker(cx).into_any_element()
                             } else {
-                                self.render_transcript(window, cx).into_any_element()
+                                self.sync_transcript();
+                                if self.model.active_lines().unwrap_or(&[]).is_empty() {
+                                    self.render_transcript(window, cx).into_any_element()
+                                } else {
+                                    self.render_transcript_list(cx).into_any_element()
+                                }
                             })
                             .child(if self.model.search_open && !self.model.history_open {
                                 self.render_search_bar(cx).into_any_element()

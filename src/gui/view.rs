@@ -48,7 +48,6 @@ pub struct GuiView {
     input_state: Entity<TextareaState>,
     answer_state: Entity<TextareaState>,
     _answer_subscription: Subscription,
-    transcript_scroll: ScrollHandle,
     help_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
     sidebar_scroll_restored: bool,
@@ -156,7 +155,6 @@ impl GuiView {
             input_state,
             answer_state,
             _answer_subscription: answer_subscription,
-            transcript_scroll: ScrollHandle::new(),
             help_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_scroll_restored: false,
@@ -259,7 +257,7 @@ impl GuiView {
         }
         self.model.sync_queued(self.engine.queued_counts());
         self.model.sync_queued_prompts(self.engine.queued_prompts());
-        self.apply_scroll_offset();
+        self.sync_transcript();
         self.notify_transitions(cx);
         cx.notify();
     }
@@ -430,14 +428,13 @@ impl GuiView {
         window.prevent_default();
         if matches!(input.key.as_str(), "pageup" | "pagedown") && !modal && !slash && !mention {
             let delta = page_scroll_delta(
-                self.transcript_scroll.bounds().size.height.as_f32(),
+                self.model.transcript_list.viewport_bounds().size.height.as_f32(),
                 input.key == "pagedown",
             );
-            self.scroll_by_pixels(delta);
+            self.model.user_scroll_output(delta);
             cx.notify();
             return;
         }
-        let key_name = input.key.clone();
         let action = self.model.handle_key(input);
         if matches!(action, Action::Submit { .. } | Action::Reply { .. } | Action::NewWorkspace { .. }
             | Action::Cancel { .. } | Action::CancelSubtree { .. } | Action::SpawnChild { .. }
@@ -452,10 +449,13 @@ impl GuiView {
             self.perform(action, window, cx);
             return;
         }
-        if matches!(key_name.as_str(), "pageup" | "pagedown")
-            || action == Action::Redraw && self.model.auto_follow
-        {
-            self.apply_scroll_offset();
+        if action == Action::PageUp || action == Action::PageDown {
+            let down = action == Action::PageDown;
+            let delta = page_scroll_delta(
+                self.model.transcript_list.viewport_bounds().size.height.as_f32(),
+                down,
+            );
+            self.model.user_scroll_output(delta);
         }
         self.perform(action, window, cx);
     }

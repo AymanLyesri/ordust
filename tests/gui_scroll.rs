@@ -1,70 +1,51 @@
-use ordust::gui::model::{at_bottom, clamp_scroll_px, follow_after_scroll, scroll_after_delta, BOTTOM_TOLERANCE_PX};
+use ordust::gui::model::{follow_list, new_list, page_scroll_delta, reengage_follow, scroll_by_user, PAGE_SCROLL_RATIO};
+use gpui::{px, ListOffset};
 
-fn tick(offset: f32, max: f32, delta: f32) -> (bool, f32) {
-    let next = scroll_after_delta(offset, max, delta);
-    (at_bottom(next, max), next)
+fn list_with(count: usize) -> gpui::ListState {
+    let list = new_list(count);
+    follow_list(&list);
+    list
 }
 
 #[test]
-fn wheel_up_from_bottom_disengages_auto_follow() {
-    let (auto_follow, offset) = tick(-400.0, 400.0, 40.0);
-    assert_eq!(offset, -360.0);
-    assert!(!auto_follow);
-    assert!(!follow_after_scroll(true, offset, 400.0));
+fn wheel_up_from_bottom_disengages_follow() {
+    let list = list_with(100);
+    assert!(list.is_following_tail());
+    let _ = scroll_by_user(&list, 40.0);
+    assert!(list.logical_scroll_top().item_ix < 100);
+    assert!(!list.is_following_tail());
 }
 
 #[test]
-fn wheel_down_to_bottom_reengages_auto_follow() {
-    let (auto_follow, offset) = tick(-360.0, 400.0, -40.0);
-    assert_eq!(offset, -400.0);
-    assert!(auto_follow);
-    assert!(follow_after_scroll(true, offset, 400.0));
+fn scrolling_back_to_bottom_reengages_follow() {
+    let list = list_with(100);
+    let _ = scroll_by_user(&list, 4000.0);
+    assert!(!list.is_following_tail());
+    assert!(list.logical_scroll_top().item_ix < 100);
+    reengage_follow(&list);
+    assert!(list.is_following_tail());
 }
 
 #[test]
 fn partial_scroll_up_stays_disengaged() {
-    let mut offset = -400.0;
-    for delta in [40.0, 40.0, 40.0] {
-        let (following, next) = tick(offset, 400.0, delta);
-        assert!(!following);
-        offset = next;
-    }
-    assert_eq!(offset, -280.0);
-    let (following, next) = tick(offset, 400.0, -40.0);
-    assert!(!following);
-    assert_eq!(next, -320.0);
-    let (following, next) = tick(next, 400.0, -80.0);
-    assert!(following);
-    assert_eq!(next, -400.0);
+    let list = list_with(100);
+    let _ = scroll_by_user(&list, 40.0);
+    assert!(!list.is_following_tail());
+    let _ = scroll_by_user(&list, -40.0);
+    assert!(!list.is_following_tail());
+    list.scroll_to(ListOffset { item_ix: 100, offset_in_item: px(0.0) });
+    assert!(list.is_following_tail());
 }
 
 #[test]
-fn pixel_and_line_deltas_respect_tolerance() {
-    let line_height = 20.0;
-    let (auto_follow, offset) = tick(-400.0, 400.0, BOTTOM_TOLERANCE_PX - 0.5);
-    assert!(auto_follow);
-    let (auto_follow, offset) = tick(offset, 400.0, BOTTOM_TOLERANCE_PX + 1.0);
-    assert!(!auto_follow);
-    let (auto_follow, offset) = tick(offset, 400.0, -3.0 * line_height);
-    assert!(auto_follow);
-    assert_eq!(offset, -400.0);
-}
-
-#[test]
-fn scroll_after_delta_clamps_bounds() {
-    assert_eq!(scroll_after_delta(-400.0, 400.0, 1000.0), 0.0);
-    assert_eq!(scroll_after_delta(0.0, 400.0, -1000.0), -400.0);
-    assert_eq!(clamp_scroll_px(-100.0, 400.0), -100.0);
-    assert!(at_bottom(0.0, 0.0));
-    assert!(follow_after_scroll(true, 0.0, 0.0));
-    assert!(!follow_after_scroll(false, 0.0, 0.0));
-}
-
-#[test]
-fn stale_auto_follow_guard_refuses_programmatic_jump() {
-    let offset = -100.0;
-    let max = 400.0;
-    assert!(!follow_after_scroll(true, offset, max));
-    assert_eq!(clamp_scroll_px(offset, max), -100.0);
-    assert_eq!(offset, scroll_after_delta(offset, max, 0.0));
+fn page_scroll_delta_is_symmetric_and_bounded() {
+    let viewport = 600.0;
+    let down = page_scroll_delta(viewport, true);
+    let up = page_scroll_delta(viewport, false);
+    assert_eq!(down, -viewport * PAGE_SCROLL_RATIO);
+    assert_eq!(down, -up);
+    assert!(page_scroll_delta(10.0, true) <= -20.0);
+    let list = list_with(10);
+    let _ = scroll_by_user(&list, down);
+    assert!(!list.is_following_tail());
 }
