@@ -206,7 +206,8 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `assets/ordo/agents/worker.md` | worker role profile |
 | `assets/ordo/skills/ordust/SKILL.md` | universal harness skill |
 | `assets/ordo/skills/ponytail/SKILL.md` | minimal-change skill |
-| `assets/benchmark/page.md` | bundled backtest task |
+| `assets/benchmark/page.md` | bundled simple single-page backtest task |
+| `assets/benchmark/multitask-pages.md` | bundled four-site backtest task |
 | `packaging/ordust.desktop` | desktop entry |
 | `packaging/ordust.svg` | scalable icon |
 | `scripts/install-desktop.sh` | installs desktop file, icon |

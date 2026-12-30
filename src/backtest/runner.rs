@@ -73,7 +73,7 @@ pub fn run_objective(cmd: &str, cwd: &str, timeout_s: u64) -> (Option<i32>, Stri
     (status.and_then(|s| s.code()), text, timed_out)
 }
 
-pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordust: bool) -> Result<ArmOutcome, String> {
+pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordust: bool, model_hint: Option<&str>) -> Result<ArmOutcome, String> {
     let cwd = PathBuf::from(&plan.cwd);
     fs::create_dir_all(&cwd).map_err(|e| format!("create {}: {}", cwd.display(), e))?;
     if let Some(dir) = &plan.session_dir {
@@ -144,7 +144,7 @@ pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordu
     let tail: Vec<String> = output.lines().map(str::to_string).rev().take(5).collect::<Vec<_>>()
         .into_iter().rev().collect();
     let sessions = if is_ordust {
-        metrics::collect_ordust_sessions(Path::new(plan.state_dir.as_deref().unwrap_or("")))
+        metrics::collect_ordust_sessions(Path::new(plan.state_dir.as_deref().unwrap_or("")), price_dir, model_hint)
     } else {
         metrics::collect_plain_sessions(
             Path::new(plan.session_dir.as_deref().unwrap_or("")), price_dir)
