@@ -1,4 +1,4 @@
-use super::compact::compact_history;
+use super::compact::compact_history_manual;
 use super::{append_session, descendants, load_session_history, record_usage, run_agent_turn_queued, save_state};
 use crate::types::{check_cancelled, ChannelEventSink, Config, EngineEvent, Runtime, State, Wait, WaitReply};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -282,7 +282,7 @@ impl Engine {
         let history = load_session_history(&self.rt.state_dir, agent_id);
         let cancel = AtomicBool::new(false);
         let model = crate::profiles::agent_model(&agent, &self.rt.config.model);
-        let (messages, usage, compacted) = compact_history(&self.rt.config, &model, &history, &cancel, agent.token_ratio.clamp(0.5, 2.0))?;
+        let (messages, usage, compacted) = compact_history_manual(&self.rt.config, &model, &history, &cancel, agent.token_ratio.clamp(0.5, 2.0))?;
         check_cancelled(&cancel)?;
         if !compacted {
             return Ok(false);

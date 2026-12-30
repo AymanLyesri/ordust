@@ -229,6 +229,52 @@ pub(crate) fn request(config: &Config, model: &str, messages: &[Message], sink: 
     Err(format!("{} (all {} providers failed)", errors.join("; "), total))
 }
 
+const SUMMARIZATION_SYSTEM_PROMPT: &str = "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.";
+
+const SUMMARY_FORMAT: &str = "Use this EXACT format:\n\n## Goal\n[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned by user]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Current work]\n\n### Blocked\n[Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [Ordered list of what should happen next]\n\n## Critical Context\n- [Any data, examples, or references needed to continue]\n- [Or \"(none)\" if not applicable]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.";
+
+const INITIAL_SUMMARY_PROMPT: &str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.\n\n";
+
+const UPDATE_SUMMARY_PROMPT: &str = "The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\nUpdate the existing structured summary with new information. RULES:\n- PRESERVE all existing information from the previous summary\n- ADD new progress, decisions, and context from the new messages\n- UPDATE the Progress section: move items from \"In Progress\" to \"Done\" when completed\n- UPDATE \"Next Steps\" based on what was accomplished\n- PRESERVE exact file paths, function names, and error messages\n- If something is no longer relevant, you may remove it\n\n";
+
+fn truncate_for_summary(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max_chars).collect();
+    format!("{}\n... [truncated]", head)
+}
+
+fn serialize_conversation(messages: &[Message]) -> String {
+    let mut parts = Vec::new();
+    for m in messages {
+        let content = m.content.as_deref().unwrap_or("");
+        match m.role.as_str() {
+            "user" if !content.trim().is_empty() => parts.push(format!("[User]: {}", content)),
+            "assistant" => {
+                if !content.trim().is_empty() {
+                    parts.push(format!("[Assistant]: {}", content));
+                }
+                if let Some(calls) = &m.tool_calls {
+                    if !calls.is_empty() {
+                        let rendered: Vec<String> = calls.iter().map(|c| {
+                            let args: Value = serde_json::from_str(&c.function.arguments).unwrap_or(Value::Null);
+                            let pairs: Vec<String> = args.as_object()
+                                .map(|obj| obj.iter().map(|(k, v)| format!("{}={}", k, v)).collect())
+                                .unwrap_or_default();
+                            format!("{}({})", c.function.name, pairs.join(", "))
+                        }).collect();
+                        parts.push(format!("[Assistant tool calls]: {}", rendered.join("; ")));
+                    }
+                }
+            }
+            "tool" if !content.trim().is_empty() => parts.push(format!("[Tool result]: {}", truncate_for_summary(content, 2000))),
+            _ => {}
+        }
+    }
+    parts.join("\n\n")
+}
+
 pub(crate) fn summary(
     config: &Config,
     model: &str,
@@ -236,19 +282,18 @@ pub(crate) fn summary(
     prior: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<(String, Option<Usage>), String> {
-    let mut messages = vec![json!({
-        "role": "system",
-        "content": "Summarize the earlier conversation into concise factual notes, preserving decisions, files and unfinished tasks."
-    })];
-    if !config.system_prompt.is_empty() {
-        messages.push(json!({"role": "system", "content": config.system_prompt}));
-    }
+    let mut prompt = format!("<conversation>\n{}\n</conversation>\n\n", serialize_conversation(oldest));
     if let Some(prior) = prior {
-        messages.push(json!({"role": "user", "content": prior}));
+        prompt.push_str(&format!("<previous-summary>\n{}\n</previous-summary>\n\n", prior));
+        prompt.push_str(UPDATE_SUMMARY_PROMPT);
+    } else {
+        prompt.push_str(INITIAL_SUMMARY_PROMPT);
     }
-    for m in oldest {
-        messages.push(m.for_provider());
-    }
+    prompt.push_str(SUMMARY_FORMAT);
+    let messages = vec![
+        json!({"role": "system", "content": SUMMARIZATION_SYSTEM_PROMPT}),
+        json!({"role": "user", "content": prompt}),
+    ];
     let target = super::targets::primary(config, model);
     let body = json!({"model": target.model, "stream": false, "messages": messages});
     let raw = post_with_retries(&target.config, &body, "application/json", cancel, |mut reader| {

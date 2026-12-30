@@ -81,6 +81,14 @@ fn deterministic_summary(oldest: &[Message], prior: Option<&str>) -> String {
 }
 
 pub fn compact_history(config: &Config, model: &str, history: &[Message], cancel: &AtomicBool, ratio: f32) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+    compact_history_inner(config, model, history, cancel, ratio, false)
+}
+
+pub(crate) fn compact_history_manual(config: &Config, model: &str, history: &[Message], cancel: &AtomicBool, ratio: f32) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
+    compact_history_inner(config, model, history, cancel, ratio, true)
+}
+
+fn compact_history_inner(config: &Config, model: &str, history: &[Message], cancel: &AtomicBool, ratio: f32, force: bool) -> Result<(Vec<Message>, Option<Usage>, bool), String> {
     check_cancelled(cancel)?;
     let (system, prior_idx, groups) = group_history(history);
     let sys_tokens = estimate_tokens(&system, ratio);
@@ -94,17 +102,25 @@ pub fn compact_history(config: &Config, model: &str, history: &[Message], cancel
     let cap = crate::metadata::model_context_limit_cancel(config, model, cancel);
     check_cancelled(cancel)?;
     let total = sys_tokens + prior_tokens + group_tokens.iter().sum::<usize>();
-    if total <= cap || groups.len() <= 1 {
+    if groups.len() <= 1 || (!force && total <= cap) {
         return Ok((history.to_vec(), None, false));
     }
     let reserve = 128usize.min(cap / 4);
-    let mut split = groups.len() - 1;
-    for candidate in 1..groups.len() {
-        let recent: usize = group_tokens[candidate..].iter().sum();
-        if sys_tokens + recent + reserve <= cap {
-            split = candidate;
+    let keep_budget = 20_000usize.min(cap.saturating_div(4)).max(1);
+    let mut split = 1usize;
+    let mut accumulated = 0usize;
+    for idx in (1..groups.len()).rev() {
+        accumulated += group_tokens[idx];
+        if accumulated < keep_budget {
+            continue;
+        }
+        if force || sys_tokens + accumulated + reserve <= cap {
+            split = idx;
             break;
         }
+    }
+    if force && accumulated < keep_budget {
+        split = (1..groups.len()).rev().find(|&i| groups[i][0].role == "user").unwrap_or(groups.len() - 1);
     }
     let oldest: Vec<Message> = groups[..split].iter().flatten().cloned().collect();
     let (summary_text, usage) = match http::summary(config, model, &oldest, prior, cancel) {

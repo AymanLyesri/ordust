@@ -3,7 +3,7 @@ use common::*;
 use ordust::gui::model::{
     context_bar, status_bar_text, Action, GuiState, KeyInput, TranscriptKind,
 };
-use ordust::{calibrate_ratio, compact_history, estimate_tokens, load_session_history, load_state, save_state, Engine, EngineEvent, State, Workspace};
+use ordust::{calibrate_ratio, compact_history, estimate_tokens, load_session_history, load_state, save_state, Engine, EngineEvent, FunctionCall, State, ToolCall, Workspace};
 use std::sync::atomic::AtomicBool;
 
 fn key(c: &str) -> KeyInput {
@@ -263,6 +263,57 @@ fn manual_compact_on_idle_agent_updates_session_notice_and_gui_key() {
     working.agents[0].status = "working".into();
     view.refresh_state(working);
     assert_eq!(view.handle_key(key("c")), Action::None);
+}
+
+#[test]
+fn manual_compact_works_below_cap_with_pi_structured_summary_and_update() {
+    let sb = sandbox("manual-compact-pi");
+    let mut history = Vec::new();
+    for i in 0..6 {
+        history.push(msg("user", Some(&format!("MARKER{}_{}", i, "y".repeat(40)))));
+        history.push(msg("assistant", Some(&format!("answer {}", i))));
+    }
+    history[1].tool_calls = Some(vec![ToolCall {
+        id: "c0".into(),
+        kind: "function".into(),
+        function: FunctionCall { name: "bash".into(), arguments: json!({"command": "echo TOOL_MARKER"}).to_string() },
+    }]);
+    history.insert(2, msg("tool", Some(&format!("TOOL_RESULT_MARKER{}", "z".repeat(2500)))));
+    fs::write(sb.state.join("sessions/a1.jsonl"), serde_json::to_string(&history).unwrap() + "\n").unwrap();
+    let server = FakeServer::start(vec![]);
+    let (engine, rx) = Engine::new(config(&server.url, 1_000_000), fixture(&sb.root, &sb.state), sb.state.clone());
+    save_state(&sb.state, &engine.rt.state.lock().unwrap()).unwrap();
+    assert!(engine.compact("a1").unwrap());
+    let (_, ev) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&ev, EngineEvent::Notice(t) if t.starts_with("compacted ") && t.ends_with(" -> summary")), "{:?}", ev);
+    let session = load_session_history(&sb.state, "a1");
+    let saved = serde_json::to_string(&session).unwrap();
+    assert!(saved.contains("SUMMARY_MARKER"));
+    assert!(!saved.contains("MARKER0"));
+    assert!(saved.contains("MARKER5"));
+    let summaries = server.summary_requests();
+    assert_eq!(summaries.len(), 1);
+    let msgs = summaries[0]["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["role"], "system");
+    let sys = msgs[0]["content"].as_str().unwrap();
+    assert!(sys.contains("summarization assistant") && sys.contains("Do NOT continue the conversation"));
+    assert_eq!(msgs[1]["role"], "user");
+    let body = msgs[1]["content"].as_str().unwrap();
+    assert!(body.contains("<conversation>") && body.contains("[User]:") && body.contains("[Assistant]:"));
+    assert!(body.contains("[Assistant tool calls]: bash(command=\"echo TOOL_MARKER\")"));
+    assert!(body.contains("[Tool result]: TOOL_RESULT_MARKER") && body.contains("... [truncated]"));
+    assert!(!body.contains(&"z".repeat(2500)));
+    assert!(body.contains("## Goal") && body.contains("## Critical Context"));
+    assert!(!body.contains("<previous-summary>"));
+    assert!(!body.contains("MARKER5"), "recent tail should not be in summarization request");
+
+    assert!(engine.compact("a1").unwrap());
+    let summaries2 = server.summary_requests();
+    assert_eq!(summaries2.len(), 2);
+    let body2 = summaries2[1]["messages"][1]["content"].as_str().unwrap();
+    assert!(body2.contains("<previous-summary>") && body2.contains("SUMMARY_MARKER"));
+    assert!(body2.contains("PRESERVE all existing information"));
 }
 
 #[test]
