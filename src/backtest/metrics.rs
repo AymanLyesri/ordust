@@ -401,14 +401,19 @@ pub fn collect_ordust_sessions(state_dir: &Path, price_dir: Option<&Path>, model
             output: agent.completion_tokens,
             reasoning: None,
         };
-        let model_key = agent.model.clone().unwrap_or_else(|| model_hint.unwrap_or("unknown").to_string());
+        let fallback = model_hint.unwrap_or("unknown");
+        let raw_model = crate::profiles::agent_model(&agent, fallback);
+        let bare_model = crate::profiles::normalize_model(&raw_model).unwrap_or_else(|| raw_model.clone());
+        let provider = raw_model.split_once('/').map(|(p, _)| p)
+            .or_else(|| fallback.split_once('/').map(|(p, _)| p));
+        let model_key = match provider {
+            Some(p) => format!("{}/{}", p, bare_model),
+            None => bare_model,
+        };
         let model_name = model_key.rsplit_once('/').map(|(_, m)| m).unwrap_or(&model_key);
         let price = lookup_price(&prices, &model_key, Some(model_name));
-        let cost = if agent.reported_cost > 0.0 {
-            BacktestCost { total: agent.reported_cost, ..BacktestCost::default() }
-        } else {
-            price.map(|p| cost_from_price(&usage, p)).unwrap_or_default()
-        };
+        let cost = price.map(|p| cost_from_price(&usage, p))
+            .unwrap_or_else(|| BacktestCost { total: agent.reported_cost, ..BacktestCost::default() });
         let role = if agent.profile.is_empty() {
             agent.name.split('-').next().unwrap_or("unnamed").to_string()
         } else { agent.profile.clone() };

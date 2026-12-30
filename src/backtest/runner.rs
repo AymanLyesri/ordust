@@ -116,8 +116,12 @@ pub fn run_arm(plan: &ArmPlan, timeout_s: u64, price_dir: Option<&Path>, is_ordu
                 break;
             }
             if child.try_wait().map_err(|e| format!("wait for {}: {}", plan.argv[0], e))?.is_some() {
-                reason = "exited";
-                break;
+                let children_alive = is_ordust && plan.state_dir.as_deref()
+                    .map(|dir| !ordust_child_pids(Path::new(dir)).is_empty()).unwrap_or(false);
+                if !children_alive {
+                    reason = "exited";
+                    break;
+                }
             }
             if start.elapsed().as_secs_f64() >= timeout_s as f64 {
                 timed_out = true;
@@ -188,13 +192,13 @@ fn signal(pid: u32, sig: i32) {
     unsafe { kill(pid as i32, sig); }
 }
 
-pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
+fn ordust_child_pids(state_dir: &Path) -> Vec<u32> {
     let target = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
     let target_s = target.to_string_lossy().into_owned();
     let env_token = format!("ORDUST_STATE_DIR={}", target_s);
     let skip = ancestors();
     let mut matched = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else { return 0; };
+    let Ok(entries) = fs::read_dir("/proc") else { return matched; };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.chars().all(|c| c.is_ascii_digit()) { continue; }
@@ -207,6 +211,11 @@ pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
             .map(|raw| String::from_utf8_lossy(&raw).contains(&env_token)).unwrap_or(false);
         if flag_match || env_match { matched.push(pid); }
     }
+    matched
+}
+
+pub fn cleanup_ordust_children(state_dir: &Path) -> usize {
+    let matched = ordust_child_pids(state_dir);
     for pid in &matched { signal(*pid, 15); }
     let deadline = Instant::now() + Duration::from_millis(400);
     loop {
