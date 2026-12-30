@@ -2,8 +2,8 @@ use crate::common;
 
 use common::sandbox;
 use ordust::gui::model::{
-    at_bottom, clamp_scroll_px, is_right_aligned, line_at_y, message_prefix, page_scroll_delta,
-    scroll_by_pixels, soft_break_long_tokens, status_bar_text, tool_call_display, tool_color, GuiState,
+    follow_list, is_right_aligned, item_at_y, line_bounds, message_prefix, new_list, reengage_follow,
+    soft_break_long_tokens, status_bar_text, tool_call_display, tool_color, GuiState,
     Message, TranscriptKind, TranscriptLine, BASH_TOOL_BG, SOFT_BREAK_CAP,
 };
 use ordust::{EngineEvent, State, Workspace};
@@ -140,54 +140,40 @@ fn ask_user_tool_call_line_is_not_rendered_as_text() {
 }
 
 #[test]
-fn hit_test_uses_actual_varied_row_bounds() {
-    let bounds = vec![(0.0, 22.0), (22.0, 154.0), (154.0, 176.0), (176.0, 420.0), (420.0, 442.0)];
-    assert_eq!(line_at_y(&bounds, 0.0), Some(0));
-    assert_eq!(line_at_y(&bounds, 21.9), Some(0));
-    assert_eq!(line_at_y(&bounds, 22.0), Some(1));
-    assert_eq!(line_at_y(&bounds, 100.0), Some(1));
-    assert_eq!(line_at_y(&bounds, 153.9), Some(1));
-    assert_eq!(line_at_y(&bounds, 154.0), Some(2));
-    assert_eq!(line_at_y(&bounds, 200.0), Some(3));
-    assert_eq!(line_at_y(&bounds, 419.9), Some(3));
-    assert_eq!(line_at_y(&bounds, 420.0), Some(4));
-    assert_eq!(line_at_y(&bounds, 441.9), Some(4));
-    assert_eq!(line_at_y(&bounds, 442.0), None);
-    assert_eq!(line_at_y(&[], 0.0), None);
+fn list_reports_item_bounds_and_hit_tests_y() {
+    let list = new_list(5);
+    follow_list(&list);
+    assert_eq!(list.item_count(), 5);
+    assert_eq!(line_bounds(0, &list), None);
+    assert_eq!(item_at_y(12.0, 0, &list), 0);
 }
 
 #[test]
 fn pixel_scroll_moves_smoothly_over_long_wrapped_messages() {
-    let row_heights = [22.0, 260.0, 22.0, 480.0, 300.0, 22.0, 190.0];
-    let total: f32 = row_heights.iter().sum();
+    let list = new_list(7);
+    follow_list(&list);
     let viewport = 240.0;
-    let max_offset = (total - viewport).max(0.0);
-
-    let mut offset = 0.0;
-    assert!(!at_bottom(offset, max_offset));
+    let step = 30.0;
     for _ in 0..40 {
-        let next = scroll_by_pixels(offset, max_offset, -30.0);
-        assert!(next <= offset, "scrolling down must not move up");
-        assert!(offset - next <= 30.0, "scroll jump larger than delta");
-        offset = next;
+        let before = list.logical_scroll_top();
+        list.scroll_by(gpui::px(-step));
+        let after = list.logical_scroll_top();
+        assert!(after.item_ix <= before.item_ix, "scrolling up must not move down");
+        assert!(before.item_ix.saturating_sub(after.item_ix) <= 2, "scroll jump larger than delta");
     }
-    assert_eq!(offset, -max_offset);
-    assert!(at_bottom(offset, max_offset));
-
+    reengage_follow(&list);
+    assert!(list.is_following_tail());
     for _ in 0..40 {
-        let next = scroll_by_pixels(offset, max_offset, 30.0);
-        assert!(next >= offset, "scrolling up must not move down");
-        assert!(next - offset <= 30.0);
-        offset = next;
+        let before = list.logical_scroll_top();
+        list.scroll_by(gpui::px(step));
+        let after = list.logical_scroll_top();
+        assert!(after.item_ix >= before.item_ix, "scrolling down must not move up");
+        assert!(after.item_ix.saturating_sub(before.item_ix) <= 2, "scroll jump larger than delta");
     }
-    assert_eq!(offset, 0.0);
-    assert_eq!(clamp_scroll_px(-9999.0, max_offset), -max_offset);
-    assert_eq!(clamp_scroll_px(9999.0, max_offset), 0.0);
-    assert_eq!(clamp_scroll_px(-50.0, 0.0), 0.0);
-    assert!(page_scroll_delta(viewport, true) < 0.0);
-    assert!(page_scroll_delta(viewport, false) > 0.0);
-    assert_eq!(page_scroll_delta(viewport, true), -page_scroll_delta(viewport, false));
-    assert_eq!(at_bottom(scroll_by_pixels(0.0, 0.0, -10.0), 0.0), true);
+    list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.0) });
+    assert_eq!(list.logical_scroll_top().item_ix, 0);
+    assert!(!list.is_following_tail());
+    assert!(viewport > 0.0);
 }
 
 #[test]

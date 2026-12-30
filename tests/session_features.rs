@@ -238,7 +238,7 @@ fn new_session_emits_no_notice_and_shows_empty_overview_card() {
     };
     let info = inspect_at(&InspectRequest {
         view: &view, geometry: &g, x: 600.0, y: 200.0, width: 1280.0, height: 720.0,
-        transcript_top: CARD_MARGIN + 1.0, transcript_scroll: 0.0,
+        transcript_top: CARD_MARGIN + 1.0,
     });
     assert_eq!(info.value["id"], "empty-state-panel");
     assert_eq!(info.value["label"], "No messages yet");

@@ -19,7 +19,7 @@ impl super::GuiView {
 
     pub(super) fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::None | Action::Redraw => {}
+            Action::None | Action::Redraw | Action::PageUp | Action::PageDown => {}
             Action::Quit => {
                 self.engine.cancel_all();
                 cx.quit();
@@ -130,7 +130,6 @@ impl super::GuiView {
                 self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                 self.model.reload_transcript(&agent_id);
                 self.model.follow_output();
-                self.apply_scroll_offset();
             }
             Action::WorktreeWorkspace { repo, branch } => {
                 let status = match self.engine.create_worktree_workspace(&repo, &branch) {
@@ -244,7 +243,6 @@ impl super::GuiView {
                         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                         self.model.reload_transcript(&agent_id);
                         self.model.follow_output();
-                        self.apply_scroll_offset();
                         if archive.is_empty() {
                             "started new session".into()
                         } else {
@@ -272,7 +270,6 @@ impl super::GuiView {
                         self.model.refresh_state(self.engine.rt.state.lock().unwrap().clone());
                         self.model.reload_transcript(&agent_id);
                         self.model.follow_output();
-                        self.apply_scroll_offset();
                         format!("loaded session {}", file)
                     }
                     Err(e) => e,
@@ -399,7 +396,7 @@ impl super::GuiView {
         }
         let value = self.model.input.clone();
         self.sync_input_state(&value, window, cx);
-        self.apply_scroll_offset();
+        self.sync_transcript();
         if self.model.help_open {
             self.apply_help_scroll();
         }

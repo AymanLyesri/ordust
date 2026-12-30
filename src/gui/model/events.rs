@@ -84,9 +84,6 @@ impl GuiState {
                     .map(|a| a.name.as_str()).unwrap_or(agent_id);
                 self.status_line = format!("{}: done {}", name, shorten(text, 80));
                 self.reconcile_transcript(agent_id);
-                if self.auto_follow {
-                    self.follow_output();
-                }
                 return;
             }
             EngineEvent::Error(err) => {
@@ -104,9 +101,6 @@ impl GuiState {
         let added = (added as f32 * ratio).round() as usize;
         let total = self.history_tokens.get(agent_id).copied().unwrap_or(0) + added;
         self.history_tokens.insert(agent_id.to_string(), total);
-        if self.auto_follow {
-            self.follow_output();
-        }
     }
 
     fn clear_ephemeral(&mut self, agent_id: &str) {
@@ -126,6 +120,12 @@ impl GuiState {
         self.transcripts.insert(agent_id.to_string(), messages_to_lines(&history));
         self.clear_selection();
         self.close_search();
-        self.follow_output();
+        if self.selected_agent().is_some_and(|a| a.id == agent_id) {
+            let following = self.is_following_output();
+            self.replace_transcript_list();
+            if following {
+                self.follow_output();
+            }
+        }
     }
 }

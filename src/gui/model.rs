@@ -26,7 +26,7 @@ mod title;
 mod tool_ux;
 mod tree;
 mod transcript;
-mod virtual_window;
+mod transcript_list;
 mod workspaces;
 pub use action::Action;
 pub use super::notify::{notification_target, send_notification, Notification, NotificationTracker};
@@ -38,12 +38,12 @@ pub use keymap::{bindings_for, help_text, question_key_captures, sidebar_keys, K
 pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTEXT_MENU_PAD, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH};
 pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
-pub use message_layout::{at_bottom, clamp_scroll_px, follow_after_scroll, is_right_aligned, line_at_y, message_prefix, page_scroll_delta, scroll_after_delta, scroll_by_pixels, transcript_band, transcript_line_bounds, BOTTOM_TOLERANCE_PX, PAGE_SCROLL_RATIO, TRANSCRIPT_ROW_ESTIMATE, TRANSCRIPT_ROW_GAP, USER_BUBBLE_MAX_WIDTH};
+pub use message_layout::{is_right_aligned, message_prefix, USER_BUBBLE_MAX_WIDTH};
+pub use transcript_list::{apply_user_scroll, follow_list, new_list, page_scroll_delta, reengage_follow, scroll_by_user, scroll_to_item, wheel_scroll_lines, TranscriptSync, SyncRow, PAGE_SCROLL_RATIO, TRANSCRIPT_OVERDRAW_PX};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
-pub use virtual_window::{visible_window, wheel_scroll_lines, TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN};
 pub use tree::{agent_label_parts, format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
-pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, messages_to_lines, messages_to_lines_with_map, phase_label, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG, LIVE_TOOL_OUTPUT_CAP};
+pub use transcript::{compact_path, context_bar, context_bar_level, context_percent, context_tokens, context_tokens_with_ratio, format_cache_hit, format_cost, item_at_y, line_bounds, messages_to_lines, messages_to_lines_with_map, phase_label, shorten, status_bar_hint, status_bar_parts, status_bar_text, tool_call_display, tool_color, TranscriptKind, TranscriptLine, BASH_TOOL_BG, LIVE_TOOL_OUTPUT_CAP};
 pub use tool_ux::{is_destructive_command, line_needs_toggle, tool_needs_toggle, tool_preview, TOOL_PREVIEW_CHARS, TOOL_PREVIEW_LINES};
 pub use slash::{hit_test_slash, SlashCommand, SLASH_COMMANDS, SLASH_LEFT, SLASH_PAD, SLASH_ROW_HEIGHT, SLASH_WIDTH};
 pub use model_picker::{ModelChoice, MODEL_ROW_HEIGHT};
@@ -56,6 +56,7 @@ pub use layout::{LayoutGeometry, InputAction, KeyInput, SIDEBAR_WIDTH, HEADER_HE
 pub use crate::types::Phase;
 pub use crate::{diff_stats, format_diff_entry, load_session_history, parse_unified_diff, save_state, unified_diff, Agent, DiffClass, DiffEntry, EngineEvent, Message, Pricing, SessionInfo, State, Workspace};
 use crate::gui::theme::{clamp_font_size, clamp_sidebar_width, ThemeMode, FONT_DEFAULT};
+use gpui::ListState;
 use sessions::agent_history;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -72,8 +73,8 @@ pub struct GuiState {
     pub answer_input: String,
     pub prompt_dir: Option<String>,
     pub prompt_workspace: Option<String>,
-    pub scroll: usize,
-    pub auto_follow: bool,
+    pub transcript_list: ListState,
+    pub transcript_sync: TranscriptSync,
     pub status_line: String,
     pub queued: HashMap<String, usize>,
     pub queued_prompts: HashMap<String, Vec<String>>,
@@ -147,6 +148,13 @@ impl GuiState {
         let font_size = clamp_font_size(state.ui.font_size.unwrap_or(FONT_DEFAULT));
         let sidebar_width = clamp_sidebar_width(state.ui.sidebar_width.unwrap_or(SIDEBAR_WIDTH));
         let sidebar_scroll = state.ui.sidebar_scroll;
+        let initial = rows.get(selected).and_then(|r| match r {
+            TreeRow::Agent { agent, .. } => transcripts.get(&agent.id).map(Vec::as_slice),
+            _ => None,
+        }).unwrap_or(&[]);
+        let transcript_list = new_list(initial.len());
+        follow_list(&transcript_list);
+        let transcript_sync = TranscriptSync::new(initial, font_size);
         Self {
             state,
             transcripts,
@@ -160,8 +168,8 @@ impl GuiState {
             answer_input: String::new(),
             prompt_dir: None,
             prompt_workspace: None,
-            scroll: 0,
-            auto_follow: true,
+            transcript_list,
+            transcript_sync,
             status_line: String::new(),
             queued: HashMap::new(),
             queued_prompts: HashMap::new(),
@@ -379,17 +387,28 @@ impl GuiState {
         self.sync_ui_prefs();
     }
 
-    pub fn follow_output(&mut self) {
-        self.scroll = self.transcript_len();
-        self.auto_follow = true;
+    pub fn sync_transcript_list(&mut self) {
+        let font_size = self.font_size;
+        let active = self.selected_agent().map(|a| a.id.clone());
+        let lines = active.and_then(|id| self.transcripts.get(&id)).map(Vec::as_slice).unwrap_or(&[]);
+        let sync = &mut self.transcript_sync;
+        let list = &self.transcript_list;
+        sync.sync(lines, list, font_size);
     }
 
-    pub fn scroll_transcript(&mut self, delta: isize) {
-        let max = self.transcript_len();
-        let next = (self.scroll as isize).saturating_add(delta).clamp(0, max as isize) as usize;
-        self.scroll = next;
-        self.auto_follow = next == max;
+    pub fn replace_transcript_list(&mut self) {
+        let active = self.selected_agent().map(|a| a.id.clone());
+        let lines = active.and_then(|id| self.transcripts.get(&id)).map(Vec::as_slice).unwrap_or(&[]);
+        let sync = &mut self.transcript_sync;
+        let list = &self.transcript_list;
+        sync.replace(lines, list);
     }
+
+    pub fn follow_output(&mut self) { follow_list(&self.transcript_list); }
+    pub fn pin_output(&mut self) { self.transcript_list.pause_following_tail(); }
+    pub fn user_scroll_output(&mut self, delta_px: f32) { apply_user_scroll(&self.transcript_list, delta_px); }
+    pub fn reveal_transcript_item(&mut self, ix: usize) { scroll_to_item(&self.transcript_list, ix); }
+    pub fn is_following_output(&self) -> bool { self.transcript_list.is_following_tail() }
 
     pub fn context_usage(&self) -> (usize, usize) {
         let tokens = self.selected_agent()

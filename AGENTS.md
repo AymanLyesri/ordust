@@ -102,7 +102,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/gui/model/tool_ux.rs` | tool previews, cards, question answers |
 | `src/gui/model/transcript.rs` | transcript rows, status bar |
 | `src/gui/model/tree.rs` | sidebar tree rows, hit-test |
-| `src/gui/model/virtual_window.rs` | visible line window |
+| `src/gui/model/transcript_list.rs` | gpui::List follow/scroll helper |
 | `src/gui/model/workspaces.rs` | workspace prompts, confirm |
 | `src/gui/view.rs` | GPUI view shell, timers |
 | `src/gui/view/actions.rs` | action side effects |

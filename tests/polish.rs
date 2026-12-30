@@ -1,8 +1,7 @@
 use ordust::config::{resolve, CliOverrides};
 use ordust::gui::model::{
-    format_tree_row_at, line_needs_toggle, matching_lines, status_bar_text, status_glyph_at,
-    transcript_band, transcript_line_bounds, visible_window, GuiState, TranscriptLine, TranscriptKind,
-    TRANSCRIPT_LINE_HEIGHT, TRANSCRIPT_OVERSCAN, TRANSCRIPT_ROW_ESTIMATE, TRANSCRIPT_ROW_GAP,
+    follow_list, format_tree_row_at, item_at_y, line_needs_toggle, matching_lines, new_list, status_bar_text,
+    status_glyph_at, GuiState, TranscriptLine, TranscriptKind,
 };
 use ordust::pricing::{estimate_cost, parse_pricing, Pricing};
 use std::collections::HashMap;
@@ -77,35 +76,19 @@ fn spinner_frames_rotate_only_for_working_agents() {
 }
 
 #[test]
-fn virtualization_window_bounds_scroll_and_visible_selection_search() {
-    assert_eq!(visible_window(5000, 5000, 30, TRANSCRIPT_OVERSCAN), (4962, 5000));
-    assert_eq!(visible_window(5000, 0, 30, TRANSCRIPT_OVERSCAN), (0, 38));
-    assert_eq!(visible_window(5000, 100, 30, 8), (62, 108));
-    assert_eq!(visible_window(5, 5, 30, 8), (0, 5));
-    assert_eq!(visible_window(0, 0, 30, 8), (0, 0));
-
+fn gpui_list_tracks_follow_scroll_search_and_selection_with_large_transcript() {
     let sb = sandbox("virtual");
     let mut view = GuiState::with_model(state(), &sb.0, "fake-model", 1000);
     let lines: Vec<TranscriptLine> = (0..5000)
         .map(|i| TranscriptLine { kind: TranscriptKind::Assistant, text: format!("line {}", i) })
         .collect();
     view.transcripts.insert("a1".into(), lines.clone());
-    view.follow_output();
-    let (start, visible) = view.transcript_window(30);
-    assert_eq!((start, visible.len()), (4962, 38));
-    assert_eq!(visible.last().unwrap().text, "line 4999");
-    assert!(visible.len() < lines.len() / 100);
+    view.sync_transcript_list();
+    follow_list(&view.transcript_list);
+    assert_eq!(view.transcript_list.item_count(), 5000);
+    assert!(view.is_following_output());
 
-    view.scroll_transcript(-100);
-    assert_eq!(view.scroll, 4900);
-    assert!(!view.auto_follow);
-    let (start, visible) = view.transcript_window(30);
-    assert!(start <= 4870 && visible.len() <= 30 + 2 * TRANSCRIPT_OVERSCAN);
-    assert_eq!(view.visible_line_at_y(0.0, TRANSCRIPT_LINE_HEIGHT, 30), Some(start));
-    assert_eq!(view.visible_line_at_y(25.0, TRANSCRIPT_LINE_HEIGHT, 30), Some(start + 1));
-    assert_eq!(view.visible_line_at_y(10_000.0, TRANSCRIPT_LINE_HEIGHT, 30), Some(start + visible.len() - 1));
-
-    let picked = start + 2;
+    let picked = 4997;
     view.start_selection(picked);
     view.extend_selection(picked + 2);
     assert_eq!(view.selection_range(), Some((picked, picked + 2)));
@@ -114,15 +97,45 @@ fn virtualization_window_bounds_scroll_and_visible_selection_search() {
     view.open_search();
     view.set_search_query("line 4999".into());
     assert_eq!(view.current_match(), Some(4999));
-    let local = matching_lines(&visible, "line 48");
-    assert!(!local.is_empty());
-    assert!(local.iter().all(|i| visible[*i].text.contains("line 48")));
+    assert_eq!(view.transcript_list.logical_scroll_top().item_ix, 4999);
+    assert!(!view.is_following_output());
+    assert_eq!(matching_lines(&lines, "line 48").len(), 111);
     view.close_search();
-    view.scroll_transcript(200);
-    let (start, visible) = view.transcript_window(30);
-    let local = matching_lines(&visible, "line 4999");
-    assert_eq!(local.len(), 1);
-    assert_eq!(start + local[0], 4999);
+    assert!(view.is_following_output());
+
+    let probe = new_list(5000);
+    assert_eq!(probe.item_count(), 5000);
+}
+
+#[test]
+fn transcript_sync_detects_appends_replacements_and_whole_transcript_swaps() {
+    let sb = sandbox("sync-basic");
+    let mut view = GuiState::with_model(state(), &sb.0, "fake-model", 1000);
+    let lines: Vec<TranscriptLine> = (0..10)
+        .map(|i| TranscriptLine { kind: TranscriptKind::Assistant, text: format!("line {}", i) })
+        .collect();
+    view.transcripts.insert("a1".into(), lines.clone());
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_list.item_count(), 10);
+    assert_eq!(view.transcript_sync.splices, 1);
+
+    view.apply_event("a1", &ordust::EngineEvent::TextDelta(" more".into()));
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_sync.remeasures, 1);
+    assert_eq!(view.transcript_list.item_count(), 10);
+
+    view.apply_event("a1", &ordust::EngineEvent::Notice("appended".into()));
+    view.sync_transcript_list();
+    assert_eq!(view.transcript_sync.splices, 2);
+    assert_eq!(view.transcript_list.item_count(), 11);
+
+    let replacement: Vec<TranscriptLine> = (0..3)
+        .map(|i| TranscriptLine { kind: TranscriptKind::User, text: format!("new {}", i) })
+        .collect();
+    view.transcripts.insert("a1".into(), replacement);
+    view.replace_transcript_list();
+    assert_eq!(view.transcript_list.item_count(), 3);
+    assert_eq!(view.transcript_sync.resets, 1);
 }
 
 #[test]
@@ -151,7 +164,7 @@ fn per_line_toggle_check_borrows_slice_without_cloning_transcript() {
 }
 
 #[test]
-fn visible_window_keeps_scroll_follow_and_search_with_large_transcript() {
+fn large_transcript_follow_search_and_pin_behaviour() {
     let sb = sandbox("window-large");
     let mut view = GuiState::with_model(state(), &sb.0, "fake-model", 1000);
     let big = "payload ".repeat(80);
@@ -160,97 +173,56 @@ fn visible_window_keeps_scroll_follow_and_search_with_large_transcript() {
         text: format!("line {} {}", i, if i == 450 { "NEEDLE" } else { &big }),
     }).collect();
     view.transcripts.insert("a1".into(), lines.clone());
+    view.sync_transcript_list();
+    follow_list(&view.transcript_list);
 
-    view.follow_output();
-    assert_eq!(view.scroll, 600);
-    assert!(view.auto_follow);
-    let (start, visible) = view.transcript_window(30);
-    assert_eq!((start, visible.len()), (562, 38));
-    assert!(visible.len() < lines.len() / 10);
+    assert_eq!(view.transcript_list.item_count(), 600);
+    assert!(view.is_following_output());
+    assert_eq!(view.transcript_list.logical_scroll_top().item_ix, 600);
 
     view.set_search_query("NEEDLE".into());
     assert_eq!(view.current_match(), Some(450));
-    assert_eq!(view.scroll, 451);
-    assert!(!view.auto_follow);
+    assert_eq!(view.transcript_list.logical_scroll_top().item_ix, 450);
+    assert!(!view.is_following_output());
     assert_eq!(view.search_matches(), vec![450]);
 
     view.close_search();
-    assert!(view.auto_follow);
-    assert_eq!(view.scroll, 600);
-    view.scroll_transcript(-5);
-    assert_eq!(view.scroll, 595);
-    assert!(!view.auto_follow);
-    let (start, visible) = view.transcript_window(30);
-    assert!(start <= 595 && start + visible.len() >= 595);
+    assert!(view.is_following_output());
+    view.user_scroll_output(-100.0);
+    assert!(!view.is_following_output());
+    let pinned = view.transcript_list.logical_scroll_top().item_ix;
+    assert!(pinned < 600);
+    let count_before = view.transcript_sync.splices;
+    view.apply_event("a1", &ordust::EngineEvent::Notice("new while pinned".into()));
+    view.sync_transcript_list();
+    assert!(view.transcript_sync.splices > count_before);
+    assert_eq!(view.transcript_list.item_count(), 601);
+    assert_eq!(view.transcript_list.logical_scroll_top().item_ix, pinned);
 }
 
 #[test]
-fn transcript_band_pads_preserve_full_scroll_extent_and_cover_visible_band() {
-    let lines: Vec<TranscriptLine> = (0..500).map(|i| TranscriptLine {
-        kind: match i % 4 {
-            0 => TranscriptKind::User,
-            1 => TranscriptKind::Assistant,
-            2 => TranscriptKind::ToolCall,
-            _ => TranscriptKind::ToolOutput,
-        },
-        text: format!("row {}: {}", i, "payload ".repeat(6)),
-    }).collect();
-    let width = 1600.0;
-    let viewport = 600.0;
-    let bounds = transcript_line_bounds(&lines, width, 0.0, TRANSCRIPT_ROW_ESTIMATE, |_| false);
-    let full_height = bounds.last().unwrap().1;
-    assert!(full_height > viewport * 10.0);
-
-    for offset in [0.0, -(full_height * 0.5), -(full_height - viewport), -(full_height * 2.0)] {
-        let (start, end, top_pad, bottom_pad) =
-            transcript_band(&lines, width, viewport, offset, TRANSCRIPT_OVERSCAN, |_| false);
-        assert!(start < end);
-        let rendered_height = top_pad
-            + (start..end).map(|i| bounds[i].1 - bounds[i].0 + TRANSCRIPT_ROW_GAP).sum::<f32>()
-            + bottom_pad;
-        assert!((rendered_height - full_height).abs() <= TRANSCRIPT_ROW_ESTIMATE + TRANSCRIPT_ROW_GAP,
-            "offset {}: rendered {} vs full {}", offset, rendered_height, full_height);
-        let top = (-offset).clamp(0.0, (full_height - viewport).max(0.0));
-        let bottom = top + viewport;
-        assert!(bounds[start].0 <= top && bounds[end - 1].1 >= bottom.min(full_height),
-            "offset {}: band {}..{} missing visible {}..{}", offset, start, end, top, bottom);
-    }
-
-    let (start, end, _, _) = transcript_band(&lines, width, viewport, -(full_height * 0.5), TRANSCRIPT_OVERSCAN, |_| false);
-    assert!(end - start < lines.len() / 4, "window should stay bounded");
-    assert_eq!(transcript_band(&[], width, viewport, 0.0, TRANSCRIPT_OVERSCAN, |_| false), (0, 0, 0.0, 0.0));
-}
-
-#[test]
-fn transcript_band_math_is_independent_of_window_width() {
-    let lines: Vec<TranscriptLine> = (0..300).map(|i| TranscriptLine {
-        kind: match i % 3 {
-            0 => TranscriptKind::User,
-            1 => TranscriptKind::Assistant,
-            _ => TranscriptKind::ToolCall,
-        },
-        text: format!("row {}: {}", i, "payload ".repeat(5)),
-    }).collect();
-    let viewport = 500.0;
-
-    for width in [600.0, 1600.0] {
-        let bounds = transcript_line_bounds(&lines, width, 0.0, TRANSCRIPT_ROW_ESTIMATE, |_| false);
-        let full_height = bounds.last().unwrap().1;
-        for offset in [0.0, -(full_height * 0.4), -(full_height - viewport)] {
-            let (start, end, top_pad, bottom_pad) =
-                transcript_band(&lines, width, viewport, offset, TRANSCRIPT_OVERSCAN, |_| false);
-            assert!(start < end);
-            let rendered_height = top_pad
-                + (start..end).map(|i| bounds[i].1 - bounds[i].0 + TRANSCRIPT_ROW_GAP).sum::<f32>()
-                + bottom_pad;
-            assert!((rendered_height - full_height).abs() <= TRANSCRIPT_ROW_ESTIMATE + TRANSCRIPT_ROW_GAP,
-                "width {}: offset {} rendered {} vs full {}", width, offset, rendered_height, full_height);
-            let top = (-offset).clamp(0.0, (full_height - viewport).max(0.0));
-            let bottom = top + viewport;
-            assert!(bounds[start].0 <= top && bounds[end - 1].1 >= bottom.min(full_height),
-                "width {}: offset {} band {}..{} missing visible {}..{}", width, offset, start, end, top, bottom);
+fn estimator_symbols_are_absent_from_source() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let forbidden = [
+        "transcript_band", "TRANSCRIPT_ROW_ESTIMATE", "TRANSCRIPT_ROW_GAP", "transcript_line_bounds",
+        "visible_window", "TRANSCRIPT_LINE_HEIGHT", "TRANSCRIPT_OVERSCAN",
+    ];
+    fn walk(dir: &PathBuf, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { walk(&path, out); }
+            else if path.extension().is_some_and(|e| e == "rs") { out.push(path); }
         }
     }
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    for file in files {
+        let text = fs::read_to_string(&file).unwrap();
+        for symbol in forbidden {
+            assert!(!text.contains(symbol), "{} still contains {}", file.display(), symbol);
+        }
+    }
+    let _ = item_at_y;
 }
 
 #[test]

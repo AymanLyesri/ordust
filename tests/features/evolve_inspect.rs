@@ -1,9 +1,9 @@
 use crate::common;
 use common::*;
 use ordust::gui::model::{
-    hit_test, hit_test_slash, inspect_at, inspect_screen, line_at_y, status_bar_hint, status_bar_parts,
-    status_bar_text,
-    transcript_line_bounds, Action, ClickTarget, ContextItem, GuiState, InspectRequest,
+    hit_test, hit_test_slash, inspect_at, inspect_screen, item_at_y, line_bounds, status_bar_hint,
+    status_bar_parts, status_bar_text,
+    Action, ClickTarget, ContextItem, GuiState, InspectRequest,
     LayoutGeometry, TranscriptKind, TranscriptLine,
     ARROW_WIDTH, CARD_MARGIN, FOOTER_BUTTON_WIDTH, FOOTER_INSPECT_LEFT,
     FOOTER_INSPECT_WIDTH, FOOTER_LARGER_LEFT, FOOTER_SMALLER_LEFT, FOOTER_THEME_LEFT, HEADER_HEIGHT,
@@ -38,7 +38,6 @@ fn inspect(v: &GuiState, x: f32, y: f32) -> ordust::gui::model::InspectInfo {
         width: 1280.0,
         height: 720.0,
         transcript_top: CARD_MARGIN + 1.0,
-        transcript_scroll: 0.0,
     })
 }
 
@@ -117,26 +116,31 @@ fn inspect_toggle_sets_hint_and_click_target_maps_to_action() {
 }
 
 #[test]
-fn inspect_transcript_uses_variable_row_bounds_for_wrapped_lines() {
+fn inspect_transcript_reports_real_list_item_and_bounds() {
     let mut v = view("evolve-inspect-bounds");
     let long = "x".repeat(260);
     v.transcripts.insert("a1".into(), vec![
         TranscriptLine { kind: TranscriptKind::Assistant, text: long.clone() },
-        TranscriptLine { kind: TranscriptKind::User, text: "short reply".into() },
     ]);
-    let bounds = transcript_line_bounds(&v.transcripts["a1"], 900.0, 11.0, 20.0, |_| false);
-    assert!(bounds[0].1 - bounds[0].0 > 40.0, "wrapped line should be taller: {:?}", bounds[0]);
-    assert_eq!(line_at_y(&bounds, bounds[0].1 - 1.0), Some(0));
-    assert_eq!(line_at_y(&bounds, bounds[1].0 + 1.0), Some(1));
-    let first = inspect(&v, 700.0, bounds[0].1 - 1.0);
+    v.sync_transcript_list();
+    assert_eq!(v.transcript_list.item_count(), 1);
+    let first = inspect(&v, 700.0, 40.0);
     assert_schema(&first, "transcript-line-0");
     assert_eq!(first.value["state"]["text_len"], 260);
-    assert_eq!(first.value["bounds"]["h"], (bounds[0].1 - bounds[0].0).round() as i32);
+    assert!(first.value["bounds"]["h"].as_i64().unwrap() > 0);
     assert!(first.value["text"].as_str().unwrap().chars().count() >= 160);
-    let second = inspect(&v, 700.0, bounds[1].0 + 1.0);
+    v.transcripts.get_mut("a1").unwrap().push(
+        TranscriptLine { kind: TranscriptKind::User, text: "short reply".into() },
+    );
+    v.sync_transcript_list();
+    assert_eq!(v.transcript_list.item_count(), 2);
+    let second = inspect(&v, 700.0, 200.0);
     assert_schema(&second, "transcript-line-1");
     assert_eq!(second.value["state"]["kind"], "User");
     assert_eq!(second.value["text"], "short reply");
+    assert_eq!(item_at_y(200.0, 0, &v.transcript_list), 0);
+    assert_eq!(line_bounds(0, &v.transcript_list), None);
+    assert!(v.transcript_sync.splices >= 2);
 }
 
 #[test]

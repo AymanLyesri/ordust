@@ -32,7 +32,6 @@ impl GuiView {
             width: w,
             height: h,
             transcript_top: CARD_MARGIN + 1.0,
-            transcript_scroll: -self.transcript_scroll.offset().y.as_f32(),
         });
         cx.write_to_clipboard(ClipboardItem::new_string(info.json));
         self.model.status_line = info.status;

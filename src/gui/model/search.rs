@@ -56,8 +56,7 @@ impl GuiState {
 
     fn focus_match(&mut self) {
         if let Some(line) = self.current_match() {
-            self.scroll = line + 1;
-            self.auto_follow = false;
+            self.reveal_transcript_item(line);
         } else {
             self.follow_output();
         }

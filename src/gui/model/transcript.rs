@@ -64,6 +64,32 @@ pub struct TranscriptLine {
     pub text: String,
 }
 
+impl super::transcript_list::SyncRow for TranscriptLine {
+    fn revision(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.kind).hash(&mut hasher);
+        self.text.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+pub fn line_bounds(index: usize, list: &gpui::ListState) -> Option<(f32, f32, f32, f32)> {
+    let b = list.bounds_for_item(index)?;
+    Some((b.left().as_f32(), b.top().as_f32(), b.size.width.as_f32(), b.size.height.as_f32()))
+}
+
+pub fn item_at_y(y: f32, count: usize, list: &gpui::ListState) -> usize {
+    for i in 0..count {
+        if let Some(b) = list.bounds_for_item(i) {
+            if y >= b.top().as_f32() && y < b.bottom().as_f32() {
+                return i;
+            }
+        }
+    }
+    count.saturating_sub(1)
+}
+
 pub fn messages_to_lines_with_map(messages: &[Message]) -> (Vec<TranscriptLine>, Vec<Option<usize>>) {
     let mut lines = Vec::new();
     let mut indices = Vec::new();
