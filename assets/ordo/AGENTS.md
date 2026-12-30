@@ -26,7 +26,7 @@ Run from the repo root; `ordo --help` lists all commands and flags.
 - `ordo agent <actor-ref> retire <target-ref> [--recursive]`: verified stop (SIGTERM only when `/proc/<pid>/cmdline` matches `run --agent-id <id> --state-dir <dir>`), removes active tree/state records, keeps session JSONL and logs; refuses descendants without `--recursive`.
 - `ordo agent list [--json]`: refs, status, profile, parent ref, cwd, queue length.
 - Global `--state-dir DIR` before or after the command; `ORDUST_STATE_DIR` sets the default, `ORDUST_ORDO_AGENT_BIN` overrides the spawned binary.
-- Detached runs are `ordust run --name <name> --profile <profile> --agent-id <id> --state-dir <dir>` with the message on stdin; output appends to `<state_dir>/ordo/logs/<ref>.log`.
+- Detached runs are `ordust run --name <name> --profile <profile> --agent-id <id> --state-dir <dir>` with the message on stdin; output appends to `<state_dir>/ordo/logs/<name>-<NN>.log` (`worker:01` -> `worker-01.log`).
 
 ## Conventions
 

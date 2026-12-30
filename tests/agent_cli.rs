@@ -1,16 +1,26 @@
-use crate::common::{sandbox, sse_response, text_frame, FakeServer, Reply, Sandbox};
+use crate::common::{sandbox, sse_response, text_frame, tool_frame, FakeServer, Reply, Sandbox};
 use ordust::{load_state, save_state, Agent, State, Workspace};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-fn ordo(state: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+fn ordo_with(state: &Path, url: Option<&str>, bin: Option<&str>, args: &[&str], stdin: Option<&str>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
     cmd.arg("ordo").arg("--state-dir").arg(state).args(args)
         .env("ORDUST_STATE_DIR", state)
-        .env("ORDUST_CONFIG", state.join("no-config.json"));
+        .env("ORDUST_CONFIG", state.join("no-config.json"))
+        .env("ORDUST_PERMISSION_MODE", "yolo");
+    if let Some(url) = url {
+        cmd.env("OPENAI_BASE_URL", url)
+            .env("OPENAI_API_KEY", "test-key")
+            .env("ORDUST_MODEL", "fake-model");
+    }
+    if let Some(bin) = bin {
+        cmd.env("ORDUST_ORDO_AGENT_BIN", bin);
+    }
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
@@ -20,21 +30,12 @@ fn ordo(state: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     child.wait_with_output().unwrap()
 }
 
+fn ordo(state: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    ordo_with(state, None, None, args, stdin)
+}
+
 fn ordo_server(state: &Path, url: &str, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ordust"));
-    cmd.arg("ordo").arg("--state-dir").arg(state).args(args)
-        .env("ORDUST_STATE_DIR", state)
-        .env("ORDUST_CONFIG", state.join("no-config.json"))
-        .env("OPENAI_BASE_URL", url)
-        .env("OPENAI_API_KEY", "test-key")
-        .env("ORDUST_MODEL", "fake-model");
-    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    if let Some(body) = stdin {
-        child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
-    }
-    child.wait_with_output().unwrap()
+    ordo_with(state, Some(url), None, args, stdin)
 }
 
 fn text(out: &Output) -> String {
@@ -269,6 +270,103 @@ fn retire_verifies_pid_before_kill_and_removes_tree_only() {
     let _ = foreign.kill();
     let _ = foreign.wait();
     let _ = matching.wait();
+}
+
+#[test]
+fn spawned_child_cwd_is_used_by_detached_run_tools() {
+    let sb = sandbox("ordo-child-cwd");
+    seed_root(&sb, "angel", "angel");
+    let target = sb.root.join("nested/child-work");
+    fs::create_dir_all(&target).unwrap();
+    let added = ordo(&sb.state,
+        &["agent", "angel:01", "spawn", "worker", "worker", "--cwd", &target.display().to_string()], None);
+    assert!(added.status.success(), "{}", text(&added));
+    let server = FakeServer::start(vec![
+        Reply::sse(&[tool_frame(0, Some("call-pwd"), Some("bash"),
+            Some(r#"{"command":"pwd"}"#), Some("tool_calls"))]),
+        Reply::sse(&[text_frame("DONE", Some("stop"))]),
+    ]);
+    let out = ordo_server(&sb.state, &server.url,
+        &["agent", "angel:01", "message", "worker:01", "WHERE"], None);
+    assert!(out.status.success(), "{}", text(&out));
+    let id = load_state(&sb.state).unwrap().agents.iter().find(|a| a.name == "worker").unwrap().id.clone();
+    let expected = fs::canonicalize(&target).unwrap().display().to_string();
+    wait_until(|| history(&sb.state, &id).iter().any(|m| m.role == "tool"
+        && m.content.as_deref().unwrap_or_default().lines().any(|l| l.trim() == expected)));
+}
+
+#[test]
+fn launch_failure_restores_status_and_retains_queued_prompt() {
+    let sb = sandbox("ordo-launch-fail");
+    seed_root(&sb, "angel", "angel");
+    ordo(&sb.state, &["agent", "angel:01", "spawn", "worker", "worker"], None);
+    let bad = sb.root.join("missing-ordust-bin");
+    let out = ordo_with(&sb.state, None, Some(&bad.display().to_string()),
+        &["agent", "angel:01", "message", "worker:01", "KEEP_ME"], None);
+    assert!(!out.status.success(), "{}", text(&out));
+    let worker = load_state(&sb.state).unwrap().agents.into_iter().find(|a| a.name == "worker").unwrap();
+    assert_eq!(worker.status, "idle");
+    assert_eq!(worker.queue, vec!["KEEP_ME".to_string()]);
+    assert!(worker.pid.is_none());
+
+    let paused = ordo(&sb.state, &["agent", "angel:01", "pause", "worker:01"], None);
+    assert!(paused.status.success(), "{}", text(&paused));
+    let resumed = ordo_with(&sb.state, None, Some(&bad.display().to_string()),
+        &["agent", "angel:01", "resume", "worker:01"], None);
+    assert!(!resumed.status.success(), "{}", text(&resumed));
+    let worker = load_state(&sb.state).unwrap().agents.into_iter().find(|a| a.name == "worker").unwrap();
+    assert_eq!(worker.status, "paused");
+    assert_eq!(worker.queue, vec!["KEEP_ME".to_string()]);
+}
+
+#[test]
+fn resume_promotes_only_target_and_list_does_not_promote() {
+    let sb = sandbox("ordo-resume-scope");
+    seed_root(&sb, "angel", "angel");
+    ordo(&sb.state, &["agent", "angel:01", "spawn", "worker", "worker"], None);
+    ordo(&sb.state, &["agent", "angel:01", "spawn", "scout", "scout"], None);
+    ordo(&sb.state, &["agent", "angel:01", "pause", "worker:01"], None);
+    ordo(&sb.state, &["agent", "angel:01", "pause", "scout:01"], None);
+    ordo(&sb.state, &["agent", "angel:01", "message", "worker:01", "WORKER_WORK"], None);
+    ordo(&sb.state, &["agent", "angel:01", "message", "scout:01", "SCOUT_WORK"], None);
+    let listed = ordo(&sb.state, &["agent", "list"], None);
+    assert!(listed.status.success(), "{}", text(&listed));
+    let state = load_state(&sb.state).unwrap();
+    assert_eq!(state.agents.iter().find(|a| a.name == "worker").unwrap().status, "paused");
+    assert_eq!(state.agents.iter().find(|a| a.name == "scout").unwrap().status, "paused");
+    let server = FakeServer::start(vec![
+        Reply::Delay(Duration::from_millis(300), sse_response(&[text_frame("WORKER_DONE", Some("stop"))])),
+    ]);
+    let resumed = ordo_server(&sb.state, &server.url,
+        &["agent", "angel:01", "resume", "worker:01"], None);
+    assert!(resumed.status.success(), "{}", text(&resumed));
+    assert!(text(&resumed).contains("resumed: worker:01 (1 queued started)"), "{}", text(&resumed));
+    let state = load_state(&sb.state).unwrap();
+    assert_eq!(state.agents.iter().find(|a| a.name == "scout").unwrap().status, "paused");
+    assert_eq!(state.agents.iter().find(|a| a.name == "scout").unwrap().queue, vec!["SCOUT_WORK".to_string()]);
+    let id = state.agents.iter().find(|a| a.name == "worker").unwrap().id.clone();
+    wait_until(|| history(&sb.state, &id).iter().any(|m| m.content.as_deref() == Some("WORKER_WORK")));
+}
+
+#[test]
+fn merged_state_allocates_generations_against_disk() {
+    let sb = sandbox("ordo-merge-gen");
+    let mut disk = State::default();
+    disk.generations.insert("worker".into(), 5);
+    save_state(&sb.state, &disk).unwrap();
+    let mut snapshot = State::default();
+    snapshot.generations.insert("worker".into(), 1);
+    let mut agent = Agent {
+        id: "a-snap".into(), name: "worker".into(), cwd: sb.root.display().to_string(),
+        status: "working".into(), generation: 1, ..Default::default()
+    };
+    agent.created = 10;
+    snapshot.agents.push(agent);
+    let owned = HashSet::from(["a-snap".to_string()]);
+    ordust::state::save_merged_state(&sb.state, &snapshot, &owned).unwrap();
+    let merged = load_state(&sb.state).unwrap();
+    assert_eq!(ordust::agent_ref(&merged.agents[0]), "worker:06");
+    assert_eq!(merged.generations.get("worker"), Some(&6));
 }
 
 #[test]

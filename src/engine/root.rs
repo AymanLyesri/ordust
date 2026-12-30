@@ -74,11 +74,15 @@ fn run_root_inner(
     } else {
         reconcile_stale_status(state_dir)?
     };
+    let agent_cwd = agent_id
+        .and_then(|id| state.agents.iter().find(|a| a.id == id))
+        .and_then(|a| fs::canonicalize(&a.cwd).ok())
+        .unwrap_or_else(|| cwd.clone());
     let parent = parent_id.and_then(|id| state.agents.iter().find(|a| a.id == id).cloned());
     let ws = match &parent {
         Some(p) => state.workspaces.iter().find(|w| w.id == p.workspace).cloned()
-            .unwrap_or_else(|| ensure_workspace(&mut state, &cwd)),
-        None => ensure_workspace(&mut state, &cwd),
+            .unwrap_or_else(|| ensure_workspace(&mut state, &agent_cwd)),
+        None => ensure_workspace(&mut state, &agent_cwd),
     };
     let parent_id = parent.as_ref().map(|p| p.id.clone());
     let mut agent = match agent_id.and_then(|id| state.agents.iter().find(|a| a.id == id)) {
@@ -94,6 +98,7 @@ fn run_root_inner(
             }
         }
     };
+    let cwd = agent_cwd;
     if crate::orchestration::runtime::is_paused(state_dir, &agent.id) {
         if let Some(existing) = state.agents.iter_mut().find(|a| a.id == agent.id) {
             existing.status = "paused".into();

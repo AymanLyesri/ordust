@@ -66,6 +66,18 @@ fn ask_user_persists_blocked_state_and_reply_resumes_turn() {
 }
 
 #[test]
+fn pause_blocked_ask_user_releases_wait() {
+    let sb = sandbox("ask-pause-release");
+    let server = FakeServer::start(vec![Reply::sse(&[ask_frame("c1", "Which port?")])]);
+    let (engine, _rx) = Engine::new(config(&server.url, 60_000), ask_state(&sb), sb.state.clone());
+    assert!(engine.submit("a1", "configure").unwrap());
+    wait_until(|| load_state(&sb.state).unwrap().agents.iter().any(|a| a.status == "blocked"));
+    ordust::orchestration::runtime::set_pause_flag(&sb.state, "a1").unwrap();
+    wait_until(|| !engine.is_active("a1"));
+    assert_eq!(load_state(&sb.state).unwrap().agents[0].status, "paused");
+}
+
+#[test]
 fn ask_user_options_schema_and_persisted_pending_options() {
     let sb = sandbox("ask-options");
     let server = FakeServer::start(vec![

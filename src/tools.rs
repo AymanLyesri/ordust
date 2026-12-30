@@ -195,15 +195,17 @@ fn tool_ask_user(args: &Value, rt: &Arc<Runtime>, ctx: &AgentCtx, cancel: &Atomi
         let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
     }
     loop {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst)
+            || crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) {
             asks.remove(&ctx.id);
+            cancel.store(true, Ordering::SeqCst);
             return crate::CANCELLED.into();
         }
         if let Some(WaitReply::Question(reply)) = asks.get(&ctx.id).and_then(|(_, d)| d.clone()) {
             asks.remove(&ctx.id);
             return reply;
         }
-        asks = rt.ask_condvar.wait(asks).unwrap();
+        asks = rt.ask_condvar.wait_timeout(asks, Duration::from_millis(200)).unwrap().0;
     }
 }
 

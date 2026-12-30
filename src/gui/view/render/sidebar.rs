@@ -146,9 +146,9 @@ impl GuiView {
                         .text_sm().text_color(color).child(glyph))
                     .child({
                         let (name, id) = agent_label_parts(agent);
-                        div().flex_1().min_w(px(0.0)).truncate().font_family(mono.clone())
-                            .text_xs().text_color(c.fg)
-                            .child(name)
+                        div().flex_1().min_w(px(0.0)).flex().items_center().gap_1()
+                            .font_family(mono.clone()).text_xs()
+                            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(c.fg).child(name))
                             .child(div().flex_shrink_0().text_color(c.muted).child(id))
                     })
                     .child(self.render_badge_row(agent, queued)))

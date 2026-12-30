@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
+use std::time::Duration;
 use crate::state::set_blocked_approval;
 use crate::tools::{needs_approval, truncate};
 use crate::types::{AgentCtx, EngineEvent, PendingApproval, Runtime, Wait, WaitReply};
@@ -39,8 +40,10 @@ pub(crate) fn check_approval(
         let _ = tx.send((ctx.id.clone(), EngineEvent::Status("blocked".into())));
     }
     loop {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst)
+            || crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) {
             asks.remove(&ctx.id);
+            cancel.store(true, Ordering::SeqCst);
             return Approval::Cancelled;
         }
         if let Some(WaitReply::Approval(allow)) = asks.get(&ctx.id).and_then(|(_, d)| d.clone()) {
@@ -51,6 +54,6 @@ pub(crate) fn check_approval(
                 Approval::Result("denied by user".into())
             };
         }
-        asks = rt.ask_condvar.wait(asks).unwrap();
+        asks = rt.ask_condvar.wait_timeout(asks, Duration::from_millis(200)).unwrap().0;
     }
 }

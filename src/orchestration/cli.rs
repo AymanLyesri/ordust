@@ -14,7 +14,7 @@ pub const ORDO_USAGE: &str = concat!(
     "  agent <actor-ref> retire <target-ref> [--recursive]\n",
     "  agent list [--json]\n",
     "refs: <name>:<NN> (e.g. angel:01, worker-compact-pi:01)\n",
-    "state: <state_dir>/state.json (agents), <state_dir>/ordo/logs/ (run logs)\n",
+    "state: <state_dir>/state.json (agents), <state_dir>/ordo/logs/<name>-<NN>.log (run logs), <state_dir>/ordo/paused/ (pause flags)\n",
     "environment: ORDUST_STATE_DIR (default ~/.local/state/ordust), ORDUST_ORDO_AGENT_BIN (spawn override)\n"
 );
 
@@ -67,7 +67,6 @@ pub fn run(args: Vec<String>) -> Result<(), OrdoError> {
     }
     let sub = arg_at(&pos, 1, "<agent|list>")?;
     if sub == "list" {
-        let _ = runtime::promote_queued(&root);
         let state = load_state(&root).map_err(|e| OrdoError::new(1, e))?;
         if flags.contains("--json") {
             let rows: Vec<serde_json::Value> = state.agents.iter().map(|a| serde_json::json!({

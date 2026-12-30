@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use crate::path::absolute;
-use crate::state::{append_session, ensure_workspace, new_agent, save_state, set_idle, set_status};
+use crate::state::{append_session, ensure_workspace, new_agent, save_state, set_status};
 use crate::tools::execute_tool;
 use crate::pricing::estimate_cost;
 use crate::types::{check_cancelled, Agent, AgentCtx, Config, EngineEvent, EventSink, Message, Phase, Runtime, State, ToolCall, Usage};
@@ -141,8 +141,9 @@ fn run_agent_queued(
         return result;
     }
     if matches!(&result, Err(e) if e == crate::CANCELLED) {
-        set_idle(rt, &ctx.id);
-        sink.emit(EngineEvent::Status("idle".into()));
+        set_status(rt, &ctx.id, "idle");
+        let status = if crate::orchestration::runtime::is_paused(&rt.state_dir, &ctx.id) { "paused" } else { "idle" };
+        sink.emit(EngineEvent::Status(status.into()));
         sink.emit(EngineEvent::Error(crate::CANCELLED.into()));
         return result;
     }

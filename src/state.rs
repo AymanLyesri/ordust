@@ -161,7 +161,7 @@ pub fn save_state(state_dir: &Path, state: &State) -> Result<(), String> {
     fs::rename(&tmp, state_dir.join("state.json")).map_err(|e| format!("rename state: {}", e))
 }
 
-pub(crate) fn save_merged_state(state_dir: &Path, snapshot: &State, owned: &HashSet<String>) -> Result<(), String> {
+pub fn save_merged_state(state_dir: &Path, snapshot: &State, owned: &HashSet<String>) -> Result<(), String> {
     let lock = fs::OpenOptions::new().create(true).write(true).open(state_dir.join("state.json.lock"))
         .map_err(|e| format!("cannot lock state: {}", e))?;
     lock.lock().map_err(|e| format!("cannot lock state: {}", e))?;
@@ -169,6 +169,10 @@ pub(crate) fn save_merged_state(state_dir: &Path, snapshot: &State, owned: &Hash
         .and_then(|raw| serde_json::from_str::<State>(&raw).ok())
         .unwrap_or_else(|| snapshot.clone());
     migrate_generations(&mut disk);
+    for (name, seq) in &snapshot.generations {
+        let entry = disk.generations.entry(name.clone()).or_insert(0);
+        if *entry < *seq { *entry = *seq; }
+    }
     for a in &snapshot.agents {
         if owned.contains(&a.id) {
             if let Some(existing) = disk.agents.iter_mut().find(|x| x.id == a.id) {
@@ -185,7 +189,13 @@ pub(crate) fn save_merged_state(state_dir: &Path, snapshot: &State, owned: &Hash
                 }
                 existing.clone_from(&merged);
             } else {
-                disk.agents.push(a.clone());
+                let mut inserted = a.clone();
+                let seq = disk.generations.entry(a.name.clone()).or_insert(0);
+                let taken = disk.agents.iter().any(|x| x.name == a.name && agent_generation(x) == a.generation as u32);
+                let gen = if *seq > a.generation as u64 || taken { *seq + 1 } else { a.generation as u64 };
+                if *seq < gen { *seq = gen; }
+                inserted.generation = gen as u32;
+                disk.agents.push(inserted);
             }
         }
     }
@@ -371,18 +381,6 @@ pub(crate) fn set_blocked_approval(rt: &Runtime, id: &str, approval: &PendingApp
         a.pending_approval = Some(approval.clone());
         a.pending_question = None;
         a.pending_options.clear();
-    }
-    drop(state);
-    let _ = rt.save_state();
-}
-
-pub(crate) fn set_idle(rt: &Runtime, id: &str) {
-    let mut state = rt.state.lock().unwrap();
-    if let Some(a) = state.agents.iter_mut().find(|a| a.id == id) {
-        a.status = "idle".into();
-        a.pending_question = None;
-        a.pending_options.clear();
-        a.pending_approval = None;
     }
     drop(state);
     let _ = rt.save_state();

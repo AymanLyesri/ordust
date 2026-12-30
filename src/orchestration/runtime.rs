@@ -240,6 +240,11 @@ fn launch_run(state_dir: &Path, agent: &Agent, prompt: &str) -> Result<u32, Ordo
         }
         None
     }).unwrap_or_else(|| std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ordust".into()));
+    let cwd = fs::canonicalize(&agent.cwd)
+        .map_err(|e| err(format!("cannot use cwd {}: {}", agent.cwd, e)))?;
+    if !cwd.is_dir() {
+        return Err(err(format!("cannot use cwd {}: not a directory", agent.cwd)));
+    }
     let dir = logs_dir(state_dir);
     fs::create_dir_all(&dir).map_err(|e| err(format!("cannot create {}: {}", dir.display(), e)))?;
     let log_path = dir.join(format!("{}.log", safe_id(&agent_ref(agent))));
@@ -249,6 +254,7 @@ fn launch_run(state_dir: &Path, agent: &Agent, prompt: &str) -> Result<u32, Ordo
     let mut cmd = Command::new(&bin);
     cmd.args(["run", "--name", &agent.name, "--profile", &agent.profile,
         "--agent-id", &agent.id, "--state-dir", &state_dir.to_string_lossy()])
+        .current_dir(&cwd)
         .env("ORDUST_STATE_DIR", state_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::from(log))
@@ -266,7 +272,7 @@ fn launch_run(state_dir: &Path, agent: &Agent, prompt: &str) -> Result<u32, Ordo
         let _ = stdin.write_all(prompt.as_bytes());
     }
     let pid = child.id();
-    drop(child);
+    std::thread::spawn(move || { let _ = child.wait(); });
     let _ = with_state(state_dir, |state| {
         if let Some(cur) = state.agents.iter_mut().find(|a| a.id == agent.id) {
             cur.pid = Some(pid);
@@ -274,6 +280,16 @@ fn launch_run(state_dir: &Path, agent: &Agent, prompt: &str) -> Result<u32, Ordo
         Ok(())
     });
     Ok(pid)
+}
+
+fn rollback_launch(state_dir: &Path, agent_id: &str, prior_status: &str, prompt: String) {
+    let _ = with_state(state_dir, |state| {
+        if let Some(cur) = state.agents.iter_mut().find(|a| a.id == agent_id) {
+            cur.status = prior_status.to_string();
+            cur.queue.insert(0, prompt);
+        }
+        Ok(())
+    });
 }
 
 pub fn take_queued(state_dir: &Path, agent_id: &str) -> Option<String> {
@@ -290,26 +306,33 @@ pub fn take_queued(state_dir: &Path, agent_id: &str) -> Option<String> {
     }).ok().flatten()
 }
 
-pub fn promote_queued(state_dir: &Path) -> Result<usize, OrdoError> {
+pub fn promote_queued(state_dir: &Path, target_id: Option<&str>) -> Result<usize, OrdoError> {
     let candidates = with_state(state_dir, |state| {
         let mut out = Vec::new();
         for agent in &mut state.agents {
-            if is_paused(state_dir, &agent.id) || is_busy(agent, state_dir) || agent.queue.is_empty() {
+            if target_id.is_some_and(|id| id != agent.id)
+                || is_paused(state_dir, &agent.id) || is_busy(agent, state_dir) || agent.queue.is_empty() {
                 continue;
             }
+            let prior = agent.status.clone();
             let prompt = agent.queue.remove(0);
             agent.status = "working".into();
             agent.pending_question = None;
             agent.pending_options.clear();
             agent.pending_approval = None;
-            out.push((agent.clone(), prompt));
+            out.push((agent.clone(), prompt, prior));
         }
         Ok(out)
     })?;
     let mut count = 0;
-    for (agent, prompt) in candidates {
-        launch_run(state_dir, &agent, &prompt)?;
-        count += 1;
+    for (agent, prompt, prior) in candidates {
+        match launch_run(state_dir, &agent, &prompt) {
+            Ok(_) => count += 1,
+            Err(e) => {
+                rollback_launch(state_dir, &agent.id, &prior, prompt);
+                return Err(e);
+            }
+        }
     }
     Ok(count)
 }
@@ -324,30 +347,31 @@ pub fn message(state_dir: &Path, actor_ref: &str, target_ref: &str, text: &str) 
         if !ancestor_or_self(state, &actor.id, &target.id) {
             return Err(err(format!("refusing: {} cannot message {} (not self or descendant)", agent_ref(&actor), agent_ref(&target))));
         }
-        let (ref_id, prompt) = {
+        let started = {
             let cur = state.agents.iter_mut().find(|a| a.id == target.id)
                 .ok_or_else(|| err(format!("no such agent: {}", target_ref)))?;
             cur.queue.push(text.to_string());
-            if is_paused(state_dir, &cur.id) || matches!(cur.status.as_str(), "paused") {
-                return Ok((None, "queued".to_string()));
+            if is_paused(state_dir, &cur.id) || matches!(cur.status.as_str(), "paused") || is_busy(cur, state_dir) {
+                return Ok(None);
             }
-            if is_busy(cur, state_dir) {
-                return Ok((None, "queued".to_string()));
-            }
+            let prior = cur.status.clone();
             let prompt = cur.queue.remove(0);
             cur.status = "working".into();
             cur.pending_question = None;
             cur.pending_options.clear();
             cur.pending_approval = None;
-            (cur.clone(), prompt)
+            Some((cur.clone(), prompt, prior))
         };
-        Ok((Some(ref_id), prompt))
+        Ok(started)
     })?;
     match outcome {
-        (None, _) => Ok(format!("queued: {}", target_ref)),
-        (Some(agent), prompt) => {
-            let pid = launch_run(state_dir, &agent, &prompt)?;
-            Ok(format!("started: {} pid {}", agent_ref(&agent), pid))
+        None => Ok(format!("queued: {}", target_ref)),
+        Some((agent, prompt, prior)) => match launch_run(state_dir, &agent, &prompt) {
+            Ok(pid) => Ok(format!("started: {} pid {}", agent_ref(&agent), pid)),
+            Err(e) => {
+                rollback_launch(state_dir, &agent.id, &prior, prompt);
+                Err(e)
+            }
         }
     }
 }
@@ -370,24 +394,37 @@ pub fn pause(state_dir: &Path, actor_ref: &str, target_ref: &str) -> Result<Stri
 }
 
 pub fn resume(state_dir: &Path, actor_ref: &str, target_ref: &str) -> Result<String, OrdoError> {
-    with_state(state_dir, |state| {
+    let target_id = with_state(state_dir, |state| {
         let actor = resolve_ref(state, actor_ref)?.clone();
         let target = resolve_ref(state, target_ref)?.clone();
         if !ancestor_or_self(state, &actor.id, &target.id) {
             return Err(err(format!("refusing: {} cannot resume {}", agent_ref(&actor), agent_ref(&target))));
         }
         clear_pause_flag(state_dir, &target.id);
-        let cur = state.agents.iter_mut().find(|a| a.id == target.id).unwrap();
-        if !is_busy(cur, state_dir) {
-            cur.status = "idle".into();
-        }
-        Ok(())
+        Ok(target.id.clone())
     })?;
-    let promoted = promote_queued(state_dir)?;
-    if promoted > 0 {
-        Ok(format!("resumed: {} ({} queued started)", target_ref, promoted))
-    } else {
-        Ok(format!("resumed: {}", target_ref))
+    match promote_queued(state_dir, Some(&target_id)) {
+        Ok(promoted) => {
+            if promoted == 0 {
+                with_state(state_dir, |state| {
+                    if let Some(cur) = state.agents.iter_mut().find(|a| a.id == target_id) {
+                        if !is_busy(cur, state_dir) {
+                            cur.status = "idle".into();
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            if promoted > 0 {
+                Ok(format!("resumed: {} ({} queued started)", target_ref, promoted))
+            } else {
+                Ok(format!("resumed: {}", target_ref))
+            }
+        }
+        Err(e) => {
+            set_pause_flag(state_dir, &target_id)?;
+            Err(e)
+        }
     }
 }
 
