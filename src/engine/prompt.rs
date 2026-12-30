@@ -31,13 +31,8 @@ pub(crate) fn compose_system_prompt(rt: &Runtime, ctx: &AgentCtx) -> String {
     if !base.is_empty() {
         sections.push(base.to_string());
     }
-    if let Some((text, source)) = profiles::ordo_core_with_source("SKILL.md") {
-        if let Some(section) = cap_section("## Ordo skill", &format!("source: {}\n{}", source, text)) {
-            sections.push(section);
-        }
-    }
-    if let Some((text, source)) = profiles::ordo_core_with_source("AGENTS.md") {
-        if let Some(section) = cap_section("## Ordo agents", &format!("source: {}\n{}", source, text)) {
+    if let Some((text, source)) = profiles::orchestration_with_source() {
+        if let Some(section) = cap_section("## Orchestration", &format!("source: {}\n{}", source, text)) {
             sections.push(section);
         }
     }

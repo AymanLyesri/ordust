@@ -106,7 +106,7 @@ fn dry_run_prints_both_arms_without_files() {
     assert!(plain["objective_cmd"].as_str().unwrap().contains("test -s ok.txt"));
     assert!(ordust["argv"].as_array().unwrap().iter().any(|v| v == "angel-bench"));
     assert!(parsed["prompt"].as_str().unwrap().contains("Task text"));
-    assert!(parsed["ordust_prompt"].as_str().unwrap().contains("Follow the ordo-orchestration procedure"));
+    assert!(parsed["ordust_prompt"].as_str().unwrap().contains("Follow the orchestration procedure (ORCHESTRATION.md is already loaded)"));
     let (code, human, _) = cli(&["--state-dir", "/tmp/ordust-backtest-state", "backtest",
         "--dry-run", task.to_str().unwrap(), "--state-dir", "/tmp/ordust-backtest-state"], &[]);
     assert_eq!(code, 0);

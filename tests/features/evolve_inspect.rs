@@ -155,7 +155,7 @@ fn inspect_covers_sidebar_rows_input_status_transcript_and_fallback() {
     assert_eq!(empty.value["state"]["agent_name"], "root");
     assert_eq!(empty.value["state"]["workspace"], "w1");
     assert!(empty.value["state"]["cwd"].as_str().unwrap().contains("ordust-scratch"));
-    assert!(empty.value["state"]["skills"].as_array().unwrap().iter().any(|s| s == "ordo-orchestration"));
+    assert!(empty.value["state"]["skills"].as_array().unwrap().iter().any(|s| s == "orchestration"));
     assert_eq!(empty.value["state"]["rows"].as_array().unwrap().len(), 7);
 
     let ws = inspect(&v, 100.0, HEADER_HEIGHT + 10.0);
@@ -258,7 +258,7 @@ fn inspect_empty_state_includes_selected_agent_configuration() {
     assert_eq!(state["provider"], "openai");
     assert_eq!(state["permission_mode"], "yolo");
     assert_eq!(state["context_cap"], 60_000);
-    assert!(state["skills"].as_array().unwrap().iter().any(|s| s == "ordo-orchestration"));
+    assert!(state["skills"].as_array().unwrap().iter().any(|s| s == "orchestration"));
     let keys: Vec<&str> = state["rows"].as_array().unwrap().iter()
         .map(|r| r["key"].as_str().unwrap()).collect();
     assert_eq!(keys, vec!["Profile", "Skills", "Model", "Provider", "Context", "Workspace", "Permission"]);

@@ -35,37 +35,40 @@ fn run_extra(url: &str, extra: &[&str]) -> (bool, String, String) {
 }
 
 #[test]
-fn ordo_skill_preloading_and_no_legacy_skill_dir_markers() {
+fn bundled_skill_preloading_and_no_legacy_skill_dir_markers() {
     let sb = sandbox("no-skills");
     let cwd = sb.root.join("proj");
     let home = sb.root.join("home");
     let skills = sb.root.join("skills");
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(skills.join("ordo-orchestration/agents")).unwrap();
-    fs::create_dir_all(skills.join("ponytail")).unwrap();
-    fs::write(skills.join("ordo-orchestration/SKILL.md"), "ORDO_SKILL_PRELOADED").unwrap();
+    fs::create_dir_all(skills.join("orchestration/agents")).unwrap();
+    fs::write(skills.join("orchestration/SKILL.md"), "ORCHESTRATION_SKILL_PRELOADED").unwrap();
     fs::create_dir_all(home.join(".agents/skills")).unwrap();
-    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/orchestration/agents")).unwrap();
     fs::create_dir_all(home.join(".agents/skills/ordust")).unwrap();
-    fs::create_dir_all(home.join(".agents/skills/ponytail")).unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "ORDO_SKILL_OVERRIDE").unwrap();
+    fs::create_dir_all(home.join(".agents/skills/custom-skill")).unwrap();
+    fs::create_dir_all(home.join(".config/ordust/agents")).unwrap();
+    fs::write(home.join(".agents/skills/orchestration/SKILL.md"), "ORCHESTRATION_SKILL_OVERRIDE").unwrap();
     fs::write(home.join(".agents/skills/ordust/SKILL.md"), "UNIVERSAL_SKILL_OVERRIDE").unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/agents/angel.md"),
-        "---\ndescription: Angel override\nskills: ponytail\n---\nORDO_ROLE_OVERRIDE").unwrap();
-    fs::write(home.join(".agents/skills/ponytail/SKILL.md"), "PONYTAIL_SKILL_OVERRIDE").unwrap();
+    fs::write(home.join(".agents/skills/orchestration/agents/angel.md"),
+        "---\ndescription: Angel override\nskills: custom-skill\n---\nLEGACY_ROLE_OVERRIDE").unwrap();
+    fs::write(home.join(".agents/skills/custom-skill/SKILL.md"), "CUSTOM_SKILL_OVERRIDE").unwrap();
+    fs::write(home.join(".config/ordust/agents/angel.md"),
+        "---\ndescription: Angel override\nskills: custom-skill\n---\nHOME_ROLE_OVERRIDE").unwrap();
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let (ok, _, stderr) = run_with_env(&server.url, "worker-task", &cwd, &home, &sb.state, &[]);
     assert!(ok, "stderr: {}", stderr);
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", sys);
-    assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", sys);
-    assert!(sys.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"), "{}", sys);
-    assert!(sys.contains("## Role profile: angel (source: assets/ordo/agents/angel.md)"), "{}", sys);
-    assert!(sys.contains(&format!("## Skill: ponytail\nsource: {}\nPONYTAIL_SKILL_OVERRIDE",
-        home.join(".agents/skills/ponytail/SKILL.md").display())), "{}", sys);
-    assert!(!sys.contains("ORDO_SKILL_OVERRIDE") && !sys.contains("ORDO_ROLE_OVERRIDE") && !sys.contains("UNIVERSAL_SKILL_OVERRIDE"), "{}", sys);
-    assert!(!sys.contains("ORDO_SKILL_PRELOADED"), "{}", sys);
+    assert!(sys.contains("## Orchestration\nsource: assets/ORCHESTRATION.md"), "{}", sys);
+    assert!(sys.contains("## Skill: ordust\nsource: assets/ORDUST.md"), "{}", sys);
+    assert!(sys.contains(&format!("## Role profile: angel (source: {})",
+        home.join(".config/ordust/agents/angel.md").display())), "{}", sys);
+    assert!(sys.contains("HOME_ROLE_OVERRIDE"), "{}", sys);
+    assert!(sys.contains(&format!("## Skill: custom-skill\nsource: {}\nCUSTOM_SKILL_OVERRIDE",
+        home.join(".agents/skills/custom-skill/SKILL.md").display())), "{}", sys);
+    assert!(!sys.contains("ORCHESTRATION_SKILL_OVERRIDE") && !sys.contains("LEGACY_ROLE_OVERRIDE") && !sys.contains("UNIVERSAL_SKILL_OVERRIDE"), "{}", sys);
+    assert!(!sys.contains("ORCHESTRATION_SKILL_PRELOADED"), "{}", sys);
     assert!(!sys.contains("Available skills"), "{}", sys);
     assert!(!sys.contains("Loaded skill"), "{}", sys);
     assert!(!sys.contains("Do NOT search the filesystem"), "{}", sys);

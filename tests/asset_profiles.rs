@@ -65,45 +65,41 @@ fn bundled_system_asset_is_embedded_injected_first_and_has_no_override_path() {
     assert!(sys.contains(&format!("Working directory: {}", cwd.display())));
     assert!(!sys.contains("OVERRIDE_SYSTEM") && !sys.contains("LOCAL_OVERRIDE_SYSTEM") && !sys.contains("HOME_OVERRIDE_SYSTEM"));
     assert!(sys.find("## Environment").unwrap() < sys.find("## Tool use policy").unwrap());
-    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Ordo skill").unwrap());
+    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Orchestration").unwrap());
 }
 
 #[test]
-fn bundled_ordo_assets_exist_and_are_wired() {
+fn bundled_orchestration_assets_exist_and_are_wired() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let core = fs::read_to_string(root.join("assets/ordo/SKILL.md")).unwrap();
-    let agents_md = fs::read_to_string(root.join("assets/ordo/AGENTS.md")).unwrap();
-    assert!(core.starts_with("---\nname: ordo-orchestration"));
-    assert!(core.contains("## Shared role rules"));
-    assert!(agents_md.contains("Ordo is a role-based orchestration layer"));
+    let orchestration = fs::read_to_string(root.join("assets/ORCHESTRATION.md")).unwrap();
+    assert!(orchestration.starts_with("---\nname: orchestration"));
+    assert!(orchestration.contains("## Shared role rules"));
+    assert!(!orchestration.contains("## Where it lives") && !orchestration.contains("## Visual work"));
+    assert!(orchestration.len() <= 4096);
     for profile in KNOWN_PROFILES {
-        let text = fs::read_to_string(root.join(format!("assets/ordo/agents/{}.md", profile))).unwrap();
+        let text = fs::read_to_string(root.join(format!("assets/agents/{}.md", profile))).unwrap();
         assert!(text.contains("description:"), "missing description in {}", profile);
+        assert!(text.len() <= 4096, "{} exceeds 4 KB", profile);
     }
-    let universal = fs::read_to_string(root.join("assets/ordo/skills/ordust/SKILL.md")).unwrap();
+    let universal = fs::read_to_string(root.join("assets/ORDUST.md")).unwrap();
     assert!(universal.starts_with("---\nname: ordust\n"));
     assert!(universal.len() <= 4096);
     assert!(universal.contains("ordust run") && universal.contains("control.sock"));
-    let ponytail = fs::read_to_string(root.join("assets/ordo/skills/ponytail/SKILL.md")).unwrap();
-    assert!(ponytail.contains("# Ponytail"));
     assert_eq!(KNOWN_PROFILES.len(), 7);
     assert!(KNOWN_PROFILES.contains(&"researcher"));
     assert_eq!(profiles::DEFAULT_PROFILE, "angel");
 }
 
 #[test]
-fn home_agents_ordo_orchestration_is_ignored_and_local_overrides_win() {
-    let sb = sandbox("ordo-override");
+fn home_agents_orchestration_is_ignored_and_local_overrides_win() {
+    let sb = sandbox("asset-override");
     let home = sb.root.join("home");
     let cwd = sb.root.join("proj");
-    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
-    fs::create_dir_all(home.join(".agents/skills/ponytail")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/orchestration/agents")).unwrap();
     fs::create_dir_all(home.join(".config/ordust/agents")).unwrap();
     fs::create_dir_all(cwd.join(".ordust/agents")).unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "OVERRIDE_CORE").unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/AGENTS.md"), "OVERRIDE_AGENTS").unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/agents/angel.md"), "HOME_ORDO_PROFILE_MARKER").unwrap();
-    fs::write(home.join(".agents/skills/ponytail/SKILL.md"), "OVERRIDE_SKILL").unwrap();
+    fs::write(home.join(".agents/skills/orchestration/SKILL.md"), "OVERRIDE_ORCHESTRATION").unwrap();
+    fs::write(home.join(".agents/skills/orchestration/agents/angel.md"), "HOME_ORCHESTRATION_PROFILE_MARKER").unwrap();
     fs::write(home.join(".config/ordust/agents/angel.md"), "CONFIG_AGENT").unwrap();
     fs::write(cwd.join(".ordust/agents/angel.md"), "LOCAL_AGENT").unwrap();
 
@@ -124,13 +120,12 @@ fn home_agents_ordo_orchestration_is_ignored_and_local_overrides_win() {
         .unwrap();
     assert!(status.status.success(), "stderr: {}", String::from_utf8_lossy(&status.stderr));
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
-    assert!(sys.contains("## Ordo skill\nsource: assets/ordo/SKILL.md"), "{}", sys);
-    assert!(sys.contains("## Ordo agents\nsource: assets/ordo/AGENTS.md"), "{}", sys);
-    assert!(!sys.contains("OVERRIDE_CORE") && !sys.contains("OVERRIDE_AGENTS"), "{}", sys);
+    assert!(sys.contains("## Orchestration\nsource: assets/ORCHESTRATION.md"), "{}", sys);
+    assert!(sys.contains("## Skill: ordust\nsource: assets/ORDUST.md"), "{}", sys);
+    assert!(!sys.contains("OVERRIDE_ORCHESTRATION"), "{}", sys);
     assert!(sys.contains(&format!("## Role profile: angel (source: {})\nLOCAL_AGENT",
         cwd.join(".ordust/agents/angel.md").display())), "{}", sys);
-    assert!(!sys.contains("CONFIG_AGENT") && !sys.contains("HOME_ORDO_PROFILE_MARKER"), "{}", sys);
-    assert!(!sys.contains("## Skill: ponytail"), "{}", sys);
+    assert!(!sys.contains("CONFIG_AGENT") && !sys.contains("HOME_ORCHESTRATION_PROFILE_MARKER"), "{}", sys);
 
     fs::remove_file(cwd.join(".ordust/agents/angel.md")).unwrap();
     let server2 = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
@@ -152,13 +147,13 @@ fn home_agents_ordo_orchestration_is_ignored_and_local_overrides_win() {
     let sys2 = server2.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
     assert!(sys2.contains(&format!("## Role profile: angel (source: {})\nCONFIG_AGENT",
         home.join(".config/ordust/agents/angel.md").display())), "{}", sys2);
-    assert!(sys2.contains("source: assets/ordo/SKILL.md") && sys2.contains("source: assets/ordo/AGENTS.md"), "{}", sys2);
-    assert!(!sys2.contains("HOME_ORDO_PROFILE_MARKER"), "{}", sys2);
+    assert!(sys2.contains("source: assets/ORCHESTRATION.md") && sys2.contains("source: assets/ORDUST.md"), "{}", sys2);
+    assert!(!sys2.contains("HOME_ORCHESTRATION_PROFILE_MARKER"), "{}", sys2);
 }
 
 #[test]
 fn default_angel_profile_survives_old_state_and_engine_updates() {
-    let sb = sandbox("ordo-default");
+    let sb = sandbox("asset-default");
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let (engine, _rx) = Engine::new(config(&server.url, 60_000), State::default(), sb.state.clone());
     let mut a = common::agent("a1", "root", &sb.root, &sb.state);
@@ -184,14 +179,12 @@ fn default_angel_profile_survives_old_state_and_engine_updates() {
 
 #[test]
 fn profile_slash_status_set_and_unknown() {
-    let sb = sandbox("ordo-slash");
+    let sb = sandbox("asset-slash");
     let mut view = view(&sb);
     view.input = "/profile".into();
     assert_eq!(view.handle_input_enter(), Some(InputAction::Slash(Action::Redraw)));
-    assert!(view.status_line.contains("profile: angel (source: assets/ordo/agents/angel.md)"), "{}", view.status_line);
-    assert!(view.status_line.contains("skills: ordust (source: assets/ordo/skills/ordust/SKILL.md)"), "{}", view.status_line);
-    assert!(view.status_line.contains(&format!("ponytail (source: {})",
-        profiles::resolve_skill_source("ponytail").unwrap())), "{}", view.status_line);
+    assert!(view.status_line.contains("profile: angel (source: assets/agents/angel.md)"), "{}", view.status_line);
+    assert!(view.status_line.contains("skills: ordust (source: assets/ORDUST.md)"), "{}", view.status_line);
     assert!(view.status_line.contains("foreman") && view.status_line.contains("researcher"), "{}", view.status_line);
     assert!(view.status_line.contains("/profile <name>"), "{}", view.status_line);
     assert_eq!(view.input, "");
@@ -210,7 +203,7 @@ fn profile_slash_status_set_and_unknown() {
 
 #[test]
 fn spawn_child_profile_explicit_inferred_inherit_and_allowlist() {
-    let sb = sandbox("ordo-spawn");
+    let sb = sandbox("asset-spawn");
     let cwd = sb.root.as_path();
     assert_eq!(profiles::resolve_child_profile("angel", cwd, None, "generic").unwrap(), "angel");
     assert_eq!(profiles::resolve_child_profile("angel", cwd, None, "worker-task").unwrap(), "worker");
@@ -253,7 +246,7 @@ fn spawn_child_profile_explicit_inferred_inherit_and_allowlist() {
 
 #[test]
 fn engine_spawn_child_sets_profile_and_tool_rejects_invalid_role() {
-    let sb = sandbox("ordo-engine-spawn");
+    let sb = sandbox("asset-engine-spawn");
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let (engine, _rx) = Engine::new(config(&server.url, 60_000), state_with(&sb.root, &sb.state), sb.state.clone());
     let child = engine.spawn_child("a1", "researcher-task", None).unwrap();
@@ -285,13 +278,14 @@ fn engine_spawn_child_sets_profile_and_tool_rejects_invalid_role() {
 
 #[test]
 fn prompt_sections_include_profile_skills_and_respect_cap() {
-    let sb = sandbox("ordo-prompt");
+    let sb = sandbox("asset-prompt");
     let home = sb.root.join("home");
     let cwd = sb.root.join("proj");
-    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/custom-skill")).unwrap();
     fs::create_dir_all(cwd.join(".ordust/agents")).unwrap();
+    fs::write(home.join(".agents/skills/custom-skill/SKILL.md"), "CUSTOM_SKILL_BODY").unwrap();
     let long = format!("PROFILE_HEAD{}PROFILE_TAIL", "p".repeat(20_000));
-    fs::write(cwd.join(".ordust/agents/angel.md"), format!("---\ndescription: Custom\nskills: ponytail,unknown-skill\n---\n{}", long)).unwrap();
+    fs::write(cwd.join(".ordust/agents/angel.md"), format!("---\ndescription: Custom\nskills: custom-skill,unknown-skill\n---\n{}", long)).unwrap();
     let server = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
         .arg("run").arg("--name").arg("root")
@@ -310,19 +304,19 @@ fn prompt_sections_include_profile_skills_and_respect_cap() {
     assert!(status.status.success(), "stderr: {}", String::from_utf8_lossy(&status.stderr));
     let sys = server.stream_requests()[0]["messages"][0]["content"].as_str().unwrap().to_string();
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("missing {}", s));
-    assert!(pos("## Ordo skill") < pos("## Ordo agents"));
-    assert!(pos("## Ordo agents") < pos("## Skill: ordust"));
+    assert!(pos("## Orchestration") < pos("## Skill: ordust"));
     assert!(pos("## Skill: ordust") < pos("## Role profile: angel"));
-    assert!(pos("## Role profile: angel") < pos("## Skill: ponytail"));
+    assert!(pos("## Role profile: angel") < pos("## Skill: custom-skill"));
     assert!(sys.contains("PROFILE_HEAD") && !sys.contains("PROFILE_TAIL"));
+    assert!(sys.contains("CUSTOM_SKILL_BODY"));
     assert!(!sys.contains("## Skill: unknown-skill"));
-    let section = sys.split("## Role profile: angel").nth(1).unwrap().split("## Skill: ponytail").next().unwrap();
+    let section = sys.split("## Role profile: angel").nth(1).unwrap().split("## Skill: custom-skill").next().unwrap();
     assert!(section.trim().len() <= 16 * 1024, "{}", section.len());
 }
 
 #[test]
 fn status_bar_shows_profile_and_tree_ranks_researcher() {
-    let sb = sandbox("ordo-status-tree");
+    let sb = sandbox("asset-status-tree");
     let mut state = state_with(&sb.root, &sb.state);
     state.agents[0].status = "idle".into();
     let mut view = GuiState::with_model(state, &sb.state, "fake-model", 60_000);
@@ -331,7 +325,7 @@ fn status_bar_shows_profile_and_tree_ranks_researcher() {
     view.rebuild_rows();
     assert!(status_bar_text(&view).contains("| foreman |"), "{}", status_bar_text(&view));
 
-    let sb2 = sandbox("ordo-tree-rank");
+    let sb2 = sandbox("asset-tree-rank");
     let mut state = State {
         ui: Default::default(),
         workspaces: vec![ordust::Workspace {
@@ -355,9 +349,9 @@ fn status_bar_shows_profile_and_tree_ranks_researcher() {
 
 #[test]
 fn empty_state_skills_helper_reports_profile_skills() {
-    let sb = sandbox("ordo-empty-skills");
-    assert_eq!(profiles::empty_state_skills("angel", &sb.root), vec!["ponytail".to_string()]);
-    assert_eq!(profiles::empty_state_skills("scout", &sb.root), vec!["ponytail".to_string()]);
+    let sb = sandbox("asset-empty-skills");
+    assert_eq!(profiles::empty_state_skills("angel", &sb.root), Vec::<String>::new());
+    assert_eq!(profiles::empty_state_skills("scout", &sb.root), Vec::<String>::new());
     assert_eq!(profiles::profile_info("angel", &sb.root).subagents,
         vec!["foreman", "researcher", "scout", "worker"]);
     assert!(!profiles::profile_info("angel", &sb.root).description.is_empty());
@@ -378,7 +372,7 @@ fn frontmatter_models_normalize_provider_prefix_and_level() {
 
 #[test]
 fn profile_models_drive_effective_model_and_overrides() {
-    let sb = sandbox("ordo-models");
+    let sb = sandbox("asset-models");
     assert_eq!(profiles::profile_info("angel", &sb.root).model.as_deref(), Some("deepseek-v4.1-flash"));
     assert_eq!(profiles::profile_info("worker", &sb.root).model.as_deref(), Some("hy4-flash"));
     assert_eq!(profiles::profile_info("researcher", &sb.root).model.as_deref(), Some("hy4-flash"));
@@ -408,7 +402,7 @@ fn wait_idle(engine: &Engine, id: &str) {
 
 #[test]
 fn spawned_child_uses_its_profile_model() {
-    let sb = sandbox("ordo-child-model");
+    let sb = sandbox("asset-child-model");
     let server = FakeServer::start(vec![
         Reply::sse(&[text_frame("PARENT", Some("stop"))]),
         Reply::sse(&[text_frame("CHILD", Some("stop"))]),
@@ -428,7 +422,7 @@ fn spawned_child_uses_its_profile_model() {
 
 #[test]
 fn model_override_and_profile_switch_update_requests_and_status() {
-    let sb = sandbox("ordo-model-switch");
+    let sb = sandbox("asset-model-switch");
     let server = FakeServer::start(vec![
         Reply::sse(&[text_frame("ONE", Some("stop"))]),
         Reply::sse(&[text_frame("TWO", Some("stop"))]),

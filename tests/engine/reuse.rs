@@ -103,7 +103,7 @@ fn run_root_with_parent_does_not_reuse_active_working_agent() {
     fs::create_dir_all(sb.state.join("sessions")).unwrap();
     let server = FakeServer::start(vec![sse_response(&[text_frame("NEW", Some("stop"))])], false);
     let script = sb.root.join("fake-agent.sh");
-    fs::write(&script, "#!/bin/bash\nexec sleep 60\n").unwrap();
+    fs::write(&script, "#!/bin/bash\nkill -STOP $$\n").unwrap();
     let mut perms = fs::metadata(&script).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&script, perms).unwrap();
@@ -153,7 +153,7 @@ fn agent_run_alive_checks_pid_and_cmdline_and_id_format() {
     use ordust::orchestration::runtime::{pid_alive, pid_matches};
     let sb = sandbox("reuse-liveness-helper");
     let script = sb.root.join("fake-agent.sh");
-    fs::write(&script, "#!/bin/bash\nexec sleep 60\n").unwrap();
+    fs::write(&script, "#!/bin/bash\nkill -STOP $$\n").unwrap();
     let mut perms = fs::metadata(&script).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&script, perms).unwrap();

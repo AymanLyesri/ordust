@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_TIMEOUT_S: u64 = 1200;
 pub const BUNDLED_TASK_NAME: &str = "assets/benchmark/page.md";
 pub const BUNDLED_TASK: &str = include_str!("../../assets/benchmark/page.md");
-const ANGEL_PROFILE: &str = include_str!("../../assets/ordo/agents/angel.md");
+const ANGEL_PROFILE: &str = include_str!("../../assets/agents/angel.md");
 const URL_PATTERN: &str = r#"(src|href)="http|url[(]http|@import"#;
 
 pub fn objective_block(text: &str) -> Result<Option<String>, String> {

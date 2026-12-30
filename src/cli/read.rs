@@ -149,11 +149,10 @@ fn info(state_dir: &Path, cwd: &Path) -> Value {
         "provider": crate::derive_provider(base_url, provider),
         "context_cap": context_cap,
         "core_sources": {
-            "SKILL.md": profiles::ordo_core_source("SKILL.md"),
-            "AGENTS.md": profiles::ordo_core_source("AGENTS.md"),
+            "ORCHESTRATION.md": profiles::orchestration_source(),
         },
         "profile_source": profiles::resolve_profile_source(profiles::DEFAULT_PROFILE, cwd),
-        "skill_source": profiles::resolve_skill_source("ponytail"),
+        "skill_source": profiles::resolve_skill_source(profiles::UNIVERSAL_SKILL),
         "instance": live,
         "examples": [
             "ordust sessions --json",

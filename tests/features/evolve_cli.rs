@@ -95,12 +95,14 @@ fn read_commands_work_without_config_and_never_mutate_state() {
             assert_eq!(parsed["config_readable"], false);
             assert_eq!(parsed["instance"], Value::Null);
             assert!(parsed["examples"].as_array().unwrap().len() > 5);
+            assert_eq!(parsed["core_sources"]["ORCHESTRATION.md"], "assets/ORCHESTRATION.md");
+            assert_eq!(parsed["skill_source"], "assets/ORDUST.md");
         }
         if args[0] == "profiles" {
             assert_eq!(parsed.as_array().unwrap().len(), 7);
             assert!(parsed[0]["description"].as_str().is_some());
-            assert!(parsed[0]["source"].as_str().is_some());
-            assert!(parsed[0]["skills"].as_array().unwrap().len() >= 1);
+            assert_eq!(parsed[0]["source"], "assets/agents/angel.md");
+            assert!(parsed[0]["skills"].as_array().is_some());
         }
         let mut after = vec![args[0], "--state-dir", dir.to_str().unwrap()];
         after.extend(args[1..].iter().copied());

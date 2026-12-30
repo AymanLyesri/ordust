@@ -13,24 +13,21 @@ pub fn system_asset_with_cwd(cwd: &Path) -> (String, String) {
     (SYSTEM_ASSET.replace(SYSTEM_CWD_TOKEN, &cwd.display().to_string()), SYSTEM_SOURCE.to_string())
 }
 
-const ORDO_CORE: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../assets/ordo/SKILL.md")),
-    ("AGENTS.md", include_str!("../assets/ordo/AGENTS.md")),
-];
+pub const ORCHESTRATION_ASSET: &str = include_str!("../assets/ORCHESTRATION.md");
+pub const ORCHESTRATION_SOURCE: &str = "assets/ORCHESTRATION.md";
 
 const PROFILE_BUNDLES: &[(&str, &str)] = &[
-    ("angel", include_str!("../assets/ordo/agents/angel.md")),
-    ("foreman", include_str!("../assets/ordo/agents/foreman.md")),
-    ("planner", include_str!("../assets/ordo/agents/planner.md")),
-    ("researcher", include_str!("../assets/ordo/agents/researcher.md")),
-    ("reviewer", include_str!("../assets/ordo/agents/reviewer.md")),
-    ("scout", include_str!("../assets/ordo/agents/scout.md")),
-    ("worker", include_str!("../assets/ordo/agents/worker.md")),
+    ("angel", include_str!("../assets/agents/angel.md")),
+    ("foreman", include_str!("../assets/agents/foreman.md")),
+    ("planner", include_str!("../assets/agents/planner.md")),
+    ("researcher", include_str!("../assets/agents/researcher.md")),
+    ("reviewer", include_str!("../assets/agents/reviewer.md")),
+    ("scout", include_str!("../assets/agents/scout.md")),
+    ("worker", include_str!("../assets/agents/worker.md")),
 ];
 
 const SKILL_BUNDLES: &[(&str, &str)] = &[
-    ("ordust", include_str!("../assets/ordo/skills/ordust/SKILL.md")),
-    ("ponytail", include_str!("../assets/ordo/skills/ponytail/SKILL.md")),
+    ("ordust", include_str!("../assets/ORDUST.md")),
 ];
 
 #[derive(Clone, Debug, Default)]
@@ -60,17 +57,12 @@ fn read_override(path: &Path) -> Option<String> {
     (!raw.trim().is_empty()).then_some(raw)
 }
 
-pub fn ordo_core_with_source(name: &str) -> Option<(String, String)> {
-    ORDO_CORE.iter().find(|(n, _)| *n == name)
-        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/{}", name)))
+pub fn orchestration_with_source() -> Option<(String, String)> {
+    Some((ORCHESTRATION_ASSET.to_string(), ORCHESTRATION_SOURCE.to_string()))
 }
 
-pub fn ordo_core(name: &str) -> Option<String> {
-    ordo_core_with_source(name).map(|(text, _)| text)
-}
-
-pub fn ordo_core_source(name: &str) -> Option<String> {
-    ordo_core_with_source(name).map(|(_, source)| source)
+pub fn orchestration_source() -> Option<String> {
+    Some(ORCHESTRATION_SOURCE.to_string())
 }
 
 pub fn resolve_profile_with_source(profile: &str, cwd: &Path) -> Option<(String, String)> {
@@ -84,7 +76,7 @@ pub fn resolve_profile_with_source(profile: &str, cwd: &Path) -> Option<(String,
         }
     }
     PROFILE_BUNDLES.iter().find(|(n, _)| *n == lower)
-        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/agents/{}", file)))
+        .map(|(_, text)| ((*text).to_string(), format!("assets/agents/{}", file)))
 }
 
 pub fn resolve_profile(profile: &str, cwd: &Path) -> Option<String> {
@@ -101,14 +93,17 @@ pub fn universal_skill_with_source() -> Option<(String, String)> {
 
 pub fn resolve_skill_with_source(skill: &str) -> Option<(String, String)> {
     let lower = skill.trim().to_ascii_lowercase();
-    if lower != "ordo-orchestration" && lower != UNIVERSAL_SKILL {
+    if lower == "orchestration" {
+        return orchestration_with_source();
+    }
+    let bundled = SKILL_BUNDLES.iter().find(|(n, _)| *n == lower);
+    if bundled.is_none() {
         let path = home_dir().join(".agents/skills").join(&lower).join("SKILL.md");
         if let Some(text) = read_override(&path) {
             return Some((text, path.display().to_string()));
         }
     }
-    SKILL_BUNDLES.iter().find(|(n, _)| *n == lower)
-        .map(|(_, text)| ((*text).to_string(), format!("assets/ordo/skills/{}/SKILL.md", lower)))
+    bundled.map(|(_, text)| ((*text).to_string(), format!("assets/{}.md", lower.to_ascii_uppercase())))
 }
 
 pub fn resolve_skill(skill: &str) -> Option<String> {
@@ -193,7 +188,7 @@ pub fn profile_summary(profile: &str, cwd: &Path) -> String {
         None => skill.clone(),
     }).collect();
     format!("profile: {} (source: {}) — {} | skills: {} | available: {} | /profile <name>", profile, source,
-        if description.is_empty() { "Ordo profile" } else { &description },
+        if description.is_empty() { "Agent profile" } else { &description },
         if skills.is_empty() { "none".into() } else { skills.join(", ") },
         KNOWN_PROFILES.join(", "))
 }

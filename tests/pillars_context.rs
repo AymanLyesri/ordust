@@ -41,7 +41,7 @@ fn compaction_summarizes_without_orphans_and_persists_snapshot() {
     let sys = last[0]["content"].as_str().unwrap();
     assert!(sys.starts_with("## Environment\n"), "{}", &sys[..sys.len().min(120)]);
     assert!(sys.find("SYSTEM_MARKER").unwrap() > sys.find("source: assets/SYSTEM.md").unwrap());
-    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Ordo skill").unwrap());
+    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Orchestration").unwrap());
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("SUMMARY_MARKER")), "{:?}", last);
     assert!(!last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER0")), "oldest turn not compacted");
     assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MARKER5")), "newest turn missing");

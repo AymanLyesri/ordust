@@ -17,14 +17,14 @@ mod tool_ux;
 mod workspace_management;
 #[path = "../ws_session_polish.rs"]
 mod ws_session_polish;
-#[path = "../ordo_profiles.rs"]
-mod ordo_profiles;
-#[path = "../ordo_context.rs"]
-mod ordo_context;
-#[path = "../ordo_queue.rs"]
-mod ordo_queue;
-#[path = "../ordo_ui.rs"]
-mod ordo_ui;
+#[path = "../asset_profiles.rs"]
+mod asset_profiles;
+#[path = "../context_cap.rs"]
+mod context_cap;
+#[path = "../queued_prompt.rs"]
+mod queued_prompt;
+#[path = "../empty_state.rs"]
+mod empty_state;
 #[path = "../diffview.rs"]
 mod diffview;
 #[path = "../toolpolicy.rs"]
