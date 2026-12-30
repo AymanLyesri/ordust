@@ -73,9 +73,8 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(pos("## Environment") < pos("## Tool use policy"));
     assert!(pos("## Tool use policy") < pos("source: assets/SYSTEM.md"));
     assert!(pos("source: assets/SYSTEM.md") < pos("BASE_SYSTEM"));
-    assert!(pos("BASE_SYSTEM") < pos("## Ordo skill"));
-    assert!(pos("## Ordo skill") < pos("## Ordo agents"));
-    assert!(pos("## Ordo agents") < pos("## Skill: ordust"));
+    assert!(pos("BASE_SYSTEM") < pos("## Orchestration"));
+    assert!(pos("## Orchestration") < pos("## Skill: ordust"));
     assert!(pos("## Skill: ordust") < pos("## Role profile: angel"));
     assert!(pos("## Role profile: angel") < pos("## Workspace system prompt"));
     assert!(pos("## Workspace system prompt") < pos("## Project AGENTS.md"));
@@ -88,10 +87,13 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
 
     fs::remove_file(cwd.join(".ordust/agents/angel.md")).unwrap();
     fs::remove_file(cwd.join("AGENTS.md")).unwrap();
-    fs::create_dir_all(home.join(".agents/skills/ordo-orchestration/agents")).unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/SKILL.md"), "ORDO_HOME_SKILL").unwrap();
-    fs::write(home.join(".agents/skills/ordo-orchestration/AGENTS.md"), "ORDO_HOME_AGENTS").unwrap();
-    fs::write(home.join(".config/ordust/agents/angel.md"), "---\ndescription: Home\nskills: ponytail\n---\nHOME_ROLE_PROFILE").unwrap();
+    fs::create_dir_all(home.join(".agents/skills/orchestration")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/ordust")).unwrap();
+    fs::create_dir_all(home.join(".agents/skills/custom-skill")).unwrap();
+    fs::write(home.join(".agents/skills/orchestration/SKILL.md"), "ORCHESTRATION_HOME_SKILL").unwrap();
+    fs::write(home.join(".agents/skills/ordust/SKILL.md"), "UNIVERSAL_HOME_SKILL").unwrap();
+    fs::write(home.join(".agents/skills/custom-skill/SKILL.md"), "CUSTOM_HOME_SKILL").unwrap();
+    fs::write(home.join(".config/ordust/agents/angel.md"), "---\ndescription: Home\nskills: custom-skill\n---\nHOME_ROLE_PROFILE").unwrap();
     let server2 = FakeServer::start(vec![Reply::sse(&[text_frame("ok", Some("stop"))])]);
     let status2 = std::process::Command::new(env!("CARGO_BIN_EXE_ordust"))
         .arg("run")
@@ -119,11 +121,11 @@ fn prompt_composition_orders_sections_caps_files_and_skips_missing() {
     assert!(sys2.contains("HOME_ROLE_PROFILE"));
     assert!(sys2.contains("source: assets/SYSTEM.md"));
     assert!(sys2.contains(&format!("Working directory: {}", cwd.display())));
-    assert!(sys2.contains("source: assets/ordo/SKILL.md"));
-    assert!(sys2.contains("source: assets/ordo/AGENTS.md"));
-    assert!(sys2.contains("## Skill: ordust\nsource: assets/ordo/skills/ordust/SKILL.md"));
-    assert!(!sys2.contains("ORDO_HOME_SKILL") && !sys2.contains("ORDO_HOME_AGENTS"));
-    assert!(sys2.contains("## Skill: ponytail\nsource: assets/ordo/skills/ponytail/SKILL.md"));
+    assert!(sys2.contains("## Orchestration\nsource: assets/ORCHESTRATION.md"));
+    assert!(sys2.contains("## Skill: ordust\nsource: assets/ORDUST.md"));
+    assert!(!sys2.contains("ORCHESTRATION_HOME_SKILL") && !sys2.contains("UNIVERSAL_HOME_SKILL"));
+    assert!(sys2.contains(&format!("## Skill: custom-skill\nsource: {}\nCUSTOM_HOME_SKILL",
+        home.join(".agents/skills/custom-skill/SKILL.md").display())));
     assert!(sys2.contains("WORKSPACE_SYSTEM"));
     assert!(!sys2.contains("## Project AGENTS.md"));
 }

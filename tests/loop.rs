@@ -220,7 +220,7 @@ fn streamed_text_answer() {
     let sys = req["messages"][0]["content"].as_str().unwrap();
     assert!(sys.starts_with("## Environment\n"), "{}", &sys[..sys.len().min(120)]);
     assert!(sys.find("SYSTEM_MARKER").unwrap() > sys.find("source: assets/SYSTEM.md").unwrap());
-    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Ordo skill").unwrap());
+    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Orchestration").unwrap());
     assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"], "write something nice\n");
     let _ = fs::remove_dir_all(&dir);
     let tools = req["tools"].as_array().unwrap();
@@ -312,7 +312,7 @@ fn context_cap_drops_oldest_turns() {
     let sys = last[0]["content"].as_str().unwrap();
     assert!(sys.starts_with("## Environment\n"), "{}", &sys[..sys.len().min(120)]);
     assert!(sys.find("SYSTEM_MARKER").unwrap() > sys.find("source: assets/SYSTEM.md").unwrap());
-    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Ordo skill").unwrap());
+    assert!(sys.find("## Tool use policy").unwrap() < sys.find("## Orchestration").unwrap());
     let _ = fs::remove_dir_all(&dir);
     let last_json = reqs[6].to_string();
     assert!(last_json.contains("MARKER5"), "newest turn missing from last request");

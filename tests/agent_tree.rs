@@ -232,7 +232,7 @@ fn external_worker_transcript_reloads_and_status_updates_apply() {
     use std::fs;
     use std::path::PathBuf;
 
-    let dir = PathBuf::from(format!("/tmp/ordust-ordo-link-ext-sync-{}", std::process::id()));
+    let dir = PathBuf::from(format!("/tmp/ordust-link-ext-sync-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("sessions")).unwrap();
     let mut state = state_with(&dir, &dir);

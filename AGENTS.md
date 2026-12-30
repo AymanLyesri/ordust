@@ -9,15 +9,15 @@ _Budget: <= 16384 bytes (`wc -c AGENTS.md`); text past 16 KB is dropped from eve
 - No comments (`//`, `///`, `/* */`) in `src/` or `tests/`. Any `.rs` over 500 lines must be split into submodules; re-export the public API from the crate root.
 - Green gate before each commit: `cargo test` 0, `cargo build --release` 0 (master), `grep -rnE '^\s*(//|/\*|\*)' src tests` empty, every `.rs` <= 500 lines, `AGENTS.md` + `README.md` updated.
 - Release handoff: Angel rebuilds `cargo build --release` on `master`, verifies `~/.local/bin/ordust` resolves to the rebuilt `target/release/ordust`, and says so in the report.
-- Security and state: never touch real `~/.config/ordust` or `~/.local/state/ordust`; tests/scratch use `/tmp/ordust-*`; config/credential files mode 600; never print secrets; no real API calls in tests (fake SSE server in `tests/common/mod.rs`); no new dependencies unless asked; bundled `assets/ordo/` markdown is canonical (no dynamic skill discovery; `~/.agents` Ordo core/skill overrides excluded).
+- Security and state: never touch real `~/.config/ordust` or `~/.local/state/ordust`; tests/scratch use `/tmp/ordust-*`; config/credential files mode 600; never print secrets; no real API calls in tests (fake SSE server in `tests/common/mod.rs`); no new dependencies unless asked; bundled `assets/` markdown is canonical (no dynamic skill discovery; `~/.agents` overrides excluded for bundled skills).
 - Keep `ordust tree` read-only; resolve config/key/model before the alternate screen.
 - UI changes need rendered screenshots (`grim`), not tests/greps: `scripts/screenshot.sh <STATE_DIR> <OUT.png> [BIN]` (absolute path from worktrees) runs an isolated headless `cage` (`WLR_BACKENDS=headless`, software `gles2`, private `XDG_RUNTIME_DIR`, 1920x1080, config mode 600), captures once rendered, and cleans up. Never touch the live compositor/desktop/workspace; never leave processes behind; inspect the PNG and fix defects before commit.
 
 ## Overview
 
-Rust CLI + GPUI GUI agent harness streaming OpenAI-compatible chat completions; all turns run in-process (`ordust run` is also a headless root process for Ordo workers).
+Rust CLI + GPUI GUI agent harness streaming OpenAI-compatible chat completions; all turns run in-process (`ordust run` is also a headless root process for agent workers).
 Data flow: args/env/config -> config + state dir -> engine loop -> compaction -> streaming request -> event sink -> tool execution -> state and session files.
-Bundled `assets/SYSTEM.md` is the top prompt section (Environment with dynamic cwd, tool policy, guards, limits, evidence rule); `assets/ordo/` holds Ordo core, roles and skills, preloaded into every prompt; Ordo state lives under the state dir.
+Bundled `assets/SYSTEM.md` is the top prompt section (Environment with dynamic cwd, tool policy, guards, limits, evidence rule); `assets/ORCHESTRATION.md`, `assets/ORDUST.md` and `assets/agents/` hold shared role rules, the universal harness skill and role profiles, preloaded into every prompt; agent state lives under the state dir.
 Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install-desktop.sh` installs `packaging/ordust.desktop` (StartupWMClass=ordust) and `packaging/ordust.svg` under hicolor/scalable/apps.
 
 ## Project map
@@ -59,7 +59,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/tools.rs` | tool execution, truncation |
 | `src/tools/policy.rs` | bash edit policy parser |
 | `src/tools/search.rs` | grep and glob |
-| `src/orchestration/mod.rs` | Ordo re-exports |
+| `src/orchestration/mod.rs` | agent CLI re-exports |
 | `src/orchestration/cli.rs` | `ordo agent` CLI parsing and output |
 | `src/orchestration/runtime.rs` | spawn, message, queue, pause, resume, retire, pid identity |
 | `src/backtest/mod.rs` | backtest re-exports |
@@ -172,10 +172,10 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `tests/agent_cli.rs` | `ordo agent` CLI and state tree |
 | `tests/workspace_management.rs` | rename, remove, worktree, editor |
 | `tests/ws_session_polish.rs` | prefs, removal confirmation |
-| `tests/ordo_profiles.rs` | profile resolution, bundled assets |
-| `tests/ordo_context.rs` | dynamic context cap, /models pricing |
-| `tests/ordo_queue.rs` | queued prompt redirect |
-| `tests/ordo_ui.rs` | empty-state rows |
+| `tests/asset_profiles.rs` | profile resolution, bundled assets |
+| `tests/context_cap.rs` | dynamic context cap, /models pricing |
+| `tests/queued_prompt.rs` | queued prompt redirect |
+| `tests/empty_state.rs` | empty-state rows |
 | `tests/diffview.rs` | diff parsing, rendering |
 | `tests/toolpolicy.rs` | bash policy, tool routing |
 | `tests/features/evolve_agent_cli.rs` | `ordo` binary, agent lifecycle tests |
@@ -195,17 +195,15 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `.cargo/config.toml` | shared target dir, jobs |
 | `README.md` | quickstart, feature reference |
 | `assets/SYSTEM.md` | bundled top prompt (embedded, no override) |
-| `assets/ordo/SKILL.md` | bundled Ordo core |
-| `assets/ordo/AGENTS.md` | bundled Ordo layout reference |
-| `assets/ordo/agents/angel.md` | angel role profile |
-| `assets/ordo/agents/foreman.md` | foreman role profile |
-| `assets/ordo/agents/planner.md` | planner role profile |
-| `assets/ordo/agents/researcher.md` | researcher role profile |
-| `assets/ordo/agents/reviewer.md` | reviewer role profile |
-| `assets/ordo/agents/scout.md` | scout role profile |
-| `assets/ordo/agents/worker.md` | worker role profile |
-| `assets/ordo/skills/ordust/SKILL.md` | universal harness skill |
-| `assets/ordo/skills/ponytail/SKILL.md` | minimal-change skill |
+| `assets/ORCHESTRATION.md` | bundled shared role rules and orchestration procedure |
+| `assets/ORDUST.md` | universal harness skill |
+| `assets/agents/angel.md` | angel role profile |
+| `assets/agents/foreman.md` | foreman role profile |
+| `assets/agents/planner.md` | planner role profile |
+| `assets/agents/researcher.md` | researcher role profile |
+| `assets/agents/reviewer.md` | reviewer role profile |
+| `assets/agents/scout.md` | scout role profile |
+| `assets/agents/worker.md` | worker role profile |
 | `assets/benchmark/page.md` | bundled simple single-page backtest task |
 | `assets/benchmark/multitask-pages.md` | bundled four-site backtest task |
 | `packaging/ordust.desktop` | desktop entry |
@@ -216,12 +214,12 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 
 ## Invariants
 
-- Prompt order: `assets/SYSTEM.md` first (`## Environment` with injected `{{CWD}}`, tool policy, guards, limits, evidence rule), then base prompt, Ordo skill, Ordo agents, Skill: ordust, role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap per section, missing files skipped; SYSTEM.md is bundled only, no override path.
+- Prompt order: `assets/SYSTEM.md` first (`## Environment` with injected `{{CWD}}`, tool policy, guards, limits, evidence rule), then base prompt, `## Orchestration` (`assets/ORCHESTRATION.md`), `## Skill: ordust` (`assets/ORDUST.md`), role profile, profile skills, workspace prompt, `## Project AGENTS.md`; 16 KB cap per section, missing files skipped; SYSTEM.md is bundled only, no override path.
 - Tool-use policy text lives in `assets/SYSTEM.md`, not Rust; `src/engine/prompt.rs` only composes sections.
 - Config precedence: CLI flag > env > JSON config > default; unknown JSON keys ignored; errors exit before any window. `max_session_tokens` (default 1M, `0` unlimited) rolls the session file over before a request; compaction and `tool_output_cap` also bound context.
 - Shared target `jobs = 4`; only `master` rebuilds release; worktrees run targeted tests.
 - Tests: `autotests = false`; harnesses `core`, `engine`, `gui`, `features` include files as modules (names are module-qualified); `packaging::agents_module_map_and_test_list_reference_existing_files` requires every `.rs` basename to appear here.
-- Ordo state: `state.json` agents are canonical; `<state_dir>/ordo/logs/` holds run logs and `<state_dir>/ordo/paused/` holds cooperative pause flags. No registry, briefs, reports, verify cache or land tree.
+- Agent state: `state.json` agents are canonical; `<state_dir>/ordo/logs/` holds run logs and `<state_dir>/ordo/paused/` holds cooperative pause flags. No registry, briefs, reports, verify cache or land tree.
 - Agent identity: public refs are `<name>:<NN>` (`state.generations` never reuses a generation after retire); internal `Agent.id`/`session_file` persist. `ordo agent` manipulates agents with actor-first grammar (`spawn`, `message`, `pause`, `resume`, `retire`, `list`); `message` launches detached `ordust run --agent-id <id>`, queues when busy/paused, and drains FIFO.
 - Agent reuse: `ordust run` reuses its exact `--agent-id` or a non-active matching record (same id/session); liveness is cmdline-verified (`runtime::pid_matches`), not bare pid.
 - Events: external runs forward `EngineEvent`s to the live GUI over `control.sock` (op `event`, non-blocking, coalesced, dropped when no GUI); reasoning persists on `Message.reasoning` and never goes back to the provider (`Message::for_provider` strips `reasoning`/`images`, re-expands `images` to vision parts).

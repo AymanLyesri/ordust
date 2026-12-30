@@ -76,7 +76,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
 }
 
 fn prompt_cue(text: &str) -> String {
-    format!("{}\n\nFollow the ordo-orchestration procedure (the skill is already loaded).\n",
+    format!("{}\n\nFollow the orchestration procedure (ORCHESTRATION.md is already loaded).\n",
         text.trim_end_matches('\n'))
 }
 

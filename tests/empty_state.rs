@@ -14,19 +14,19 @@ fn view_for(sb: &Sandbox, state: State, cap: usize) -> GuiState {
 
 #[test]
 fn empty_state_rows_show_profile_skills_and_runtime() {
-    let sb = sandbox("ordo-ui-profile");
+    let sb = sandbox("empty-ui-profile");
     let agents = sb.root.join(".ordust/agents");
     fs::create_dir_all(&agents).unwrap();
     fs::write(agents.join("angel.md"),
-        "---\ndescription: Local scratch companion\nskills: local-skill, ponytail\n---\n# Angel\n").unwrap();
+        "---\ndescription: Local scratch companion\nskills: local-skill\n---\n# Angel\n").unwrap();
     let mut state = state_with(&sb.root, &sb.state);
     state.agents[0].profile = "angel".into();
     let view = view_for(&sb, state, 128_000);
     let rows = empty_state_rows(&view);
     assert_eq!(row(&rows, "Profile"),
         format!("angel — Local scratch companion ({})", agents.join("angel.md").display()));
-    assert_eq!(row(&rows, "Skills"), format!("ordo-orchestration (assets/ordo/SKILL.md), ordust (assets/ordo/skills/ordust/SKILL.md), local-skill, ponytail ({})",
-        ordust::profiles::resolve_skill_source("ponytail").unwrap()));
+    assert_eq!(row(&rows, "Skills"),
+        "orchestration (assets/ORCHESTRATION.md), ordust (assets/ORDUST.md), local-skill");
     assert_eq!(row(&rows, "Model"), "fake-model");
     assert_eq!(row(&rows, "Context"), "128000 tokens");
     assert!(row(&rows, "Workspace").contains("proj"));
@@ -37,15 +37,13 @@ fn empty_state_rows_show_profile_skills_and_runtime() {
 
 #[test]
 fn empty_state_rows_fall_back_when_no_agent_or_workspace() {
-    let sb = sandbox("ordo-ui-empty");
+    let sb = sandbox("empty-ui-empty");
     let view = view_for(&sb, State::default(), 1_000_000);
     let rows = empty_state_rows(&view);
     assert!(row(&rows, "Profile").starts_with("angel — "));
-    assert!(row(&rows, "Profile").contains("assets/ordo/agents/angel.md"));
-    assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
-    assert!(row(&rows, "Skills").contains("ordust (assets/ordo/skills/ordust/SKILL.md)"));
-    assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
-        ordust::profiles::resolve_skill_source("ponytail").unwrap())));
+    assert!(row(&rows, "Profile").contains("assets/agents/angel.md"));
+    assert!(row(&rows, "Skills").contains("orchestration (assets/ORCHESTRATION.md)"));
+    assert!(row(&rows, "Skills").contains("ordust (assets/ORDUST.md)"));
     assert_eq!(row(&rows, "Model"), "fake-model");
     assert!(!row(&rows, "Provider").is_empty());
     assert_eq!(row(&rows, "Context"), "1000000 tokens");
@@ -55,7 +53,7 @@ fn empty_state_rows_fall_back_when_no_agent_or_workspace() {
 
 #[test]
 fn empty_state_rows_follow_agent_overrides_and_permission() {
-    let sb = sandbox("ordo-ui-overrides");
+    let sb = sandbox("empty-ui-overrides");
     let mut state = state_with(&sb.root, &sb.state);
     state.agents[0].profile = "worker".into();
     state.agents[0].model = Some("override-model".into());
@@ -64,11 +62,9 @@ fn empty_state_rows_follow_agent_overrides_and_permission() {
     view.permission_mode = "strict".into();
     let rows = empty_state_rows(&view);
     assert!(row(&rows, "Profile").starts_with("worker — "));
-    assert!(row(&rows, "Profile").contains("assets/ordo/agents/worker.md"));
-    assert!(row(&rows, "Skills").contains("ordo-orchestration (assets/ordo/SKILL.md)"));
-    assert!(row(&rows, "Skills").contains("ordust (assets/ordo/skills/ordust/SKILL.md)"));
-    assert!(row(&rows, "Skills").contains(&format!("ponytail ({})",
-        ordust::profiles::resolve_skill_source("ponytail").unwrap())));
+    assert!(row(&rows, "Profile").contains("assets/agents/worker.md"));
+    assert!(row(&rows, "Skills").contains("orchestration (assets/ORCHESTRATION.md)"));
+    assert!(row(&rows, "Skills").contains("ordust (assets/ORDUST.md)"));
     assert_eq!(row(&rows, "Model"), "override-model");
     assert_eq!(row(&rows, "Provider"), "custom");
     assert_eq!(row(&rows, "Context"), "64000 tokens");
@@ -93,7 +89,7 @@ fn empty_state_hints_cover_core_shortcuts_concisely() {
 
 #[test]
 fn empty_state_helper_is_pure_and_leaves_transcripts_untouched() {
-    let sb = sandbox("ordo-ui-pure");
+    let sb = sandbox("empty-ui-pure");
     let state = state_with(&sb.root, &sb.state);
     let id = state.agents[0].id.clone();
     let mut view = view_for(&sb, state, 60_000);

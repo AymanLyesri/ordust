@@ -1,15 +1,11 @@
 ---
-name: ordo-orchestration
-description: "Ordo core procedure for every role. Use on ordo tasks."
+name: orchestration
+description: "Shared role rules and orchestration procedure for every role."
 ---
 
-# Ordo
+# Orchestration
 
-_Budget: 6 KB. Trim before adding._
-
-## Where it lives
-
-Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/ordo/` (`SKILL.md`, `AGENTS.md`, `agents/<role>.md`, `skills/ordust/SKILL.md`, `skills/ponytail/SKILL.md`) and preloaded verbatim into the system prompt with source paths. `skills/ordust/SKILL.md` is the universal ordust skill loaded for every profile. Edit them in-repo. Role overrides: `<cwd>/.ordust/agents/<role>.md` > `~/.config/ordust/agents/<role>.md` > bundled; other skills may be overridden at `~/.agents/skills/<skill>/SKILL.md`. The legacy external Ordo skill directory under `~/.agents` is excluded, as is a `~/.agents` override of the universal `ordust` skill.
+_Budget: 4 KB. Trim before adding._
 
 ## Shared role rules
 **Loaded.** Skills/profiles ship with the role; trust them.
@@ -25,10 +21,6 @@ Ordo core, profiles and skills are bundled in the `ordust` repo under `assets/or
 9. **Status.** `idle` without a report is a turn boundary, not completion; `ordo agent list` shows refs, status, profile, parent and cwd.
 
 **Wait rule.** No `sleep`+poll, timers, `--wait`; dispatch, end turn, then read `ordo agent list` or the child's transcript/log. Workers block long jobs in-turn.
-
-**Progress notes.** `.progress.md`: short milestones; no re-read after wake. Reports written once, never rebuilt; missing report on done wake: gap.
-
-`ordo --help` lists the CLI (`ordust ordo ...` is equivalent). Detached one-shot agents run `ordust run --name <name> --profile <profile> --agent-id <id> --state-dir <dir>` with the message on stdin; `ORDUST_ORDO_AGENT_BIN` overrides the spawned binary.
 
 ## Commands
 
@@ -50,7 +42,3 @@ Give each child a concrete slice and acceptance in the `message` (verbatim user 
 - **Direct-worker / thin foreman:** single slice with explicit acceptance -> own child ref; spawn and message ONE worker in your FIRST turn (no recon); report once at close. Crew handles missing facts, unsettled decisions, multiple slices, shared files/merge, review.
 - Shared files: name them in both messages; parent merges, child returns branch/diff/evidence.
 - Triggers: planner on unsettled decision/scope/order; reviewer on substantive trigger/planned work.
-
-## Visual work
-
-Quote `Design intent` verbatim + effect; contradicting spec fails before code. Render foundation slice, confirm intent; acceptance = screenshot of each changed page vs intent, not tests/greps.
