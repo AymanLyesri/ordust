@@ -219,7 +219,7 @@ pub fn run(args: &[String]) -> i32 {
     let _ = model_ref;
     let price_dir = std::env::var("ORDUST_BACKTEST_PRICE_DIR").ok().map(PathBuf::from);
     progress("running plain arm...");
-    let plain = match runner::run_arm(&plan.plain, plan.timeout_s, price_dir.as_deref(), false) {
+    let plain = match runner::run_arm(&plan.plain, plan.timeout_s, price_dir.as_deref(), false, None) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("ordust backtest: plain arm failed: {} (scratch root kept: {})", e, scratch.display());
@@ -228,7 +228,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     progress(&format!("plain arm: {} ({})", plain.status, plain.stop_reason));
     progress("running ordust arm...");
-    let ordust = match runner::run_arm(&plan.ordust, plan.timeout_s, None, true) {
+    let ordust = match runner::run_arm(&plan.ordust, plan.timeout_s, price_dir.as_deref(), true, Some(&model_ref)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("ordust backtest: ordust arm failed: {} (scratch root kept: {})", e, scratch.display());

@@ -46,16 +46,30 @@ fn write_task(dir: &Path, name: &str, objective: Option<&str>) -> PathBuf {
 #[test]
 fn bundled_task_and_objective() {
     let (name, text, objective) = ordust::backtest::load_task(None).unwrap();
-    assert!(name.contains("page.md"));
-    assert!(text.contains("four independent, self-contained websites"));
+    assert!(name.ends_with("assets/benchmark/page.md"));
+    assert!(text.contains("Deliver `index.html`, `styles.css`, `app.js`"));
+    assert!(!text.contains("four independent"));
     let objective = objective.expect("bundled objective");
-    assert!(objective.contains("node --check notes/notes.js"));
+    assert!(objective.contains("node --check app.js"));
     assert!(objective.contains("! grep -Eq"));
+    assert!(objective.contains("@media"));
     let cmd = ordust::backtest::objective_cmd("/tmp/plain", Some(&objective));
     assert!(cmd.contains("ORQ_BENCH_OBJECTIVE_EOF"));
     assert!(cmd.contains("eval \"$line\""));
     let fallback = ordust::backtest::objective_cmd("/tmp/plain", None);
     assert!(fallback.contains("test -s index.html"));
+}
+
+#[test]
+fn multitask_bundled_task_and_objective() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = root.join("assets/benchmark/multitask-pages.md");
+    let (name, text, objective) = ordust::backtest::load_task(Some(path.to_str().unwrap())).unwrap();
+    assert!(name.ends_with("assets/benchmark/multitask-pages.md"));
+    assert!(text.contains("four independent, self-contained websites"));
+    let objective = objective.expect("multitask objective");
+    assert!(objective.contains("node --check notes/notes.js"));
+    assert!(objective.contains("pulse/status.js"));
 }
 
 #[test]
@@ -176,7 +190,7 @@ fn metrics_ordust_fixture() {
         {"role":"assistant","content":"b"}
     ]);
     fs::write(state.join("sessions/a1.jsonl"), format!("{partial}\n{final_snap}\n")).unwrap();
-    let rows = ordust::backtest::collect_ordust_sessions(&state);
+    let rows = ordust::backtest::collect_ordust_sessions(&state, None, None);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "angel-bench");
     assert_eq!(rows[0].role, "angel");
@@ -191,6 +205,30 @@ fn metrics_ordust_fixture() {
     assert!(!agg.reasoning_available);
     assert_eq!(agg.turns, 2);
     assert!((agg.hit_rate - 80.0 / 240.0).abs() < 1e-6);
+}
+
+#[test]
+fn metrics_ordust_price_fallback() {
+    let dir = scratch("ordust-price-fallback");
+    let state = dir.join("state");
+    fs::create_dir_all(state.join("sessions")).unwrap();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    fs::write(state.join("state.json"), json!({
+        "agents": [{"id":"a1","name":"angel-bench","parent_id":null,"workspace":"w1","cwd":"/tmp/x",
+            "status":"done","session_file":"a1.jsonl","created":now_ms - 2000,
+            "prompt_tokens":240,"completion_tokens":35,"cached_tokens":80,"reported_cost":0.0,
+            "profile":"angel","model":null}]
+    }).to_string()).unwrap();
+    fs::write(state.join("sessions/a1.jsonl"), "[[\"hi\"]]\n").unwrap();
+    let prices = price_fixture(&dir);
+    let rows = ordust::backtest::collect_ordust_sessions(&state, Some(&prices), Some("opencode-go/deepseek-v4.1-flash"));
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].models.contains_key("opencode-go/deepseek-v4.1-flash"));
+    assert!(rows[0].models["opencode-go/deepseek-v4.1-flash"].price.is_some());
+    let expected = (160.0 * 1.0 + 35.0 * 2.0 + 80.0 * 0.5) / 1e6;
+    assert!((rows[0].cost.total - expected).abs() < 1e-9);
+    let no_prices = ordust::backtest::collect_ordust_sessions(&state, None, None);
+    assert_eq!(no_prices[0].cost.total, 0.0);
 }
 
 fn fake_pi_script(path: &Path, pass: bool) {

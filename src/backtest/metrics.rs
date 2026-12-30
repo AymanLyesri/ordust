@@ -363,7 +363,8 @@ pub fn collect_plain_sessions(dir: &Path, price_dir: Option<&Path>) -> Vec<Sessi
     out
 }
 
-pub fn collect_ordust_sessions(state_dir: &Path) -> Vec<SessionMetrics> {
+pub fn collect_ordust_sessions(state_dir: &Path, price_dir: Option<&Path>, model_hint: Option<&str>) -> Vec<SessionMetrics> {
+    let prices = load_prices(price_dir);
     let Ok(raw) = fs::read_to_string(state_dir.join("state.json")) else { return Vec::new(); };
     let Ok(state) = serde_json::from_str::<crate::State>(&raw) else { return Vec::new(); };
     let mut out = Vec::new();
@@ -400,15 +401,22 @@ pub fn collect_ordust_sessions(state_dir: &Path) -> Vec<SessionMetrics> {
             output: agent.completion_tokens,
             reasoning: None,
         };
-        let cost = BacktestCost { total: agent.reported_cost, ..BacktestCost::default() };
+        let model_key = agent.model.clone().unwrap_or_else(|| model_hint.unwrap_or("unknown").to_string());
+        let model_name = model_key.rsplit_once('/').map(|(_, m)| m).unwrap_or(&model_key);
+        let price = lookup_price(&prices, &model_key, Some(model_name));
+        let cost = if agent.reported_cost > 0.0 {
+            BacktestCost { total: agent.reported_cost, ..BacktestCost::default() }
+        } else {
+            price.map(|p| cost_from_price(&usage, p)).unwrap_or_default()
+        };
         let role = if agent.profile.is_empty() {
             agent.name.split('-').next().unwrap_or("unnamed").to_string()
         } else { agent.profile.clone() };
-        let model_key = agent.model.unwrap_or_else(|| "unknown".to_string());
         let mut models: BTreeMap<String, ModelMetrics> = BTreeMap::new();
         let entry = models.entry(model_key).or_default();
         entry.usage = usage.clone();
         entry.cost = cost.clone();
+        entry.price = price.cloned();
         entry.hit_rate = hit_rate(&usage);
         out.push(SessionMetrics {
             name: agent.name, file: path.display().to_string(), role, turns,
