@@ -98,53 +98,18 @@ impl TranscriptSync {
 }
 
 const UNMEASURED_ITEM_HEIGHT_PX: f32 = 28.0;
-const HEADLESS_VIEWPORT_PX: f32 = 600.0;
 
 pub fn new_list(count: usize) -> ListState {
     ListState::new(count, ListAlignment::Top, px(TRANSCRIPT_OVERDRAW_PX))
         .with_uniform_item_height(px(UNMEASURED_ITEM_HEIGHT_PX))
 }
 
-fn is_at_bottom(list: &ListState) -> bool {
-    let count = list.item_count();
-    let max_px = (count as f32 * UNMEASURED_ITEM_HEIGHT_PX - HEADLESS_VIEWPORT_PX).max(0.0);
-    let top = list.logical_scroll_top();
-    let top_px = top.item_ix as f32 * UNMEASURED_ITEM_HEIGHT_PX + top.offset_in_item.as_f32();
-    top_px >= max_px - 1.0
-}
-
 pub fn follow_list(list: &ListState) {
     list.set_follow_mode(FollowMode::Tail);
-    list.scroll_to_end();
-}
-
-pub fn scroll_pixels_top(list: &ListState) -> f32 {
-    let top = list.logical_scroll_top();
-    top.item_ix as f32 * UNMEASURED_ITEM_HEIGHT_PX + top.offset_in_item.as_f32()
-}
-
-pub fn scroll_max_pixels(list: &ListState) -> f32 {
-    (list.item_count() as f32 * UNMEASURED_ITEM_HEIGHT_PX - HEADLESS_VIEWPORT_PX).max(0.0)
-}
-
-pub fn scroll_by_user(list: &ListState, distance: f32) -> f32 {
-    let current = scroll_pixels_top(list);
-    let max_scroll = scroll_max_pixels(list);
-    let desired = (current - distance).clamp(0.0, max_scroll);
-    let delta = desired - current;
-    list.pause_following_tail();
-    list.scroll_by(px(delta));
-    delta
-}
-
-pub fn scroll_by_user_keeps_follow(list: &ListState, distance: f32) -> (f32, bool) {
-    let _ = (list, distance);
-    (0.0, false)
 }
 
 pub fn reengage_follow(list: &ListState) {
-    list.scroll_to_end();
-    list.set_follow_mode(FollowMode::Tail);
+    follow_list(list);
 }
 
 pub fn scroll_to_item(list: &ListState, ix: usize) {
@@ -152,8 +117,93 @@ pub fn scroll_to_item(list: &ListState, ix: usize) {
     list.pause_following_tail();
 }
 
+fn has_layout(list: &ListState) -> bool {
+    list.viewport_bounds().size.height > px(0.0)
+}
+
+fn at_bottom(list: &ListState) -> bool {
+    let count = list.item_count();
+    if count == 0 {
+        return true;
+    }
+    if list.logical_scroll_top().item_ix >= count {
+        return true;
+    }
+    list.is_scrolled_to_end() == Some(true)
+}
+
+fn headless_top(list: &ListState) -> f32 {
+    let count = list.item_count();
+    let top = list.logical_scroll_top();
+    if top.item_ix >= count {
+        count as f32 * UNMEASURED_ITEM_HEIGHT_PX + top.offset_in_item.as_f32()
+    } else {
+        top.item_ix as f32 * UNMEASURED_ITEM_HEIGHT_PX + top.offset_in_item.as_f32()
+    }
+}
+
+fn headless_scroll_to(list: &ListState, top_px: f32) {
+    let count = list.item_count();
+    let clamped = top_px.max(0.0);
+    let ix = (clamped / UNMEASURED_ITEM_HEIGHT_PX).floor() as usize;
+    if ix >= count {
+        follow_list(list);
+        return;
+    }
+    let offset = clamped - ix as f32 * UNMEASURED_ITEM_HEIGHT_PX;
+    list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(offset) });
+}
+
+pub fn apply_user_scroll(list: &ListState, delta_px: f32) -> bool {
+    if delta_px == 0.0 {
+        return list.is_following_tail();
+    }
+    if has_layout(list) {
+        if delta_px < 0.0 {
+            list.pause_following_tail();
+            list.scroll_by(px(delta_px));
+            return false;
+        }
+        if list.is_following_tail() {
+            return true;
+        }
+        list.scroll_by(px(delta_px));
+        if at_bottom(list) {
+            follow_list(list);
+            return true;
+        }
+        return false;
+    }
+    let count = list.item_count();
+    if count == 0 {
+        return list.is_following_tail();
+    }
+    let following = list.is_following_tail();
+    let current = if following {
+        count as f32 * UNMEASURED_ITEM_HEIGHT_PX
+    } else {
+        headless_top(list)
+    };
+    if delta_px > 0.0 && following {
+        return true;
+    }
+    let next = (current + delta_px).max(0.0);
+    if delta_px > 0.0 && next >= count as f32 * UNMEASURED_ITEM_HEIGHT_PX {
+        follow_list(list);
+        return true;
+    }
+    list.pause_following_tail();
+    headless_scroll_to(list, next);
+    list.is_following_tail()
+}
+
+pub fn scroll_by_user(list: &ListState, distance: f32) -> f32 {
+    let _ = apply_user_scroll(list, distance);
+    distance
+}
+
 pub fn page_scroll_delta(viewport_px: f32, down: bool) -> f32 {
-    let step = -(viewport_px * PAGE_SCROLL_RATIO).max(20.0);
+    let step = (viewport_px * PAGE_SCROLL_RATIO).max(20.0);
     if down { step } else { -step }
 }
 

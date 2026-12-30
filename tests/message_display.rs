@@ -2,7 +2,7 @@ use crate::common;
 
 use common::sandbox;
 use ordust::gui::model::{
-    follow_list, is_right_aligned, item_at_y, line_bounds, message_prefix, new_list,
+    follow_list, is_right_aligned, item_at_y, line_bounds, message_prefix, new_list, reengage_follow,
     soft_break_long_tokens, status_bar_text, tool_call_display, tool_color, GuiState,
     Message, TranscriptKind, TranscriptLine, BASH_TOOL_BG, SOFT_BREAK_CAP,
 };
@@ -155,20 +155,22 @@ fn pixel_scroll_moves_smoothly_over_long_wrapped_messages() {
     let list = new_list(7);
     follow_list(&list);
     let viewport = 240.0;
-    let step = -30.0;
+    let step = 30.0;
     for _ in 0..40 {
         let before = list.logical_scroll_top();
-        list.scroll_by(gpui::px(step));
+        list.scroll_by(gpui::px(-step));
         let after = list.logical_scroll_top();
-        assert!(after.item_ix >= before.item_ix, "scrolling down must not move up");
+        assert!(after.item_ix <= before.item_ix, "scrolling up must not move down");
+        assert!(before.item_ix.saturating_sub(after.item_ix) <= 2, "scroll jump larger than delta");
     }
     reengage_follow(&list);
     assert!(list.is_following_tail());
     for _ in 0..40 {
         let before = list.logical_scroll_top();
-        list.scroll_by(gpui::px(30.0));
+        list.scroll_by(gpui::px(step));
         let after = list.logical_scroll_top();
-        assert!(after.item_ix <= before.item_ix, "scrolling up must not move down");
+        assert!(after.item_ix >= before.item_ix, "scrolling down must not move up");
+        assert!(after.item_ix.saturating_sub(before.item_ix) <= 2, "scroll jump larger than delta");
     }
     list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.0) });
     assert_eq!(list.logical_scroll_top().item_ix, 0);

@@ -134,22 +134,31 @@ impl GuiView {
             })
     }
 
-    pub(super) fn render_transcript_list(&self, cx: &mut Context<Self>) -> gpui::List {
+    pub(super) fn render_transcript_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let c = self.theme.colors;
         let mono = cx.theme().mono_font_family.clone();
         let state = self.model.transcript_list.clone();
         let view = cx.weak_entity();
-        list(state, move |ix, _window, app| {
-            let mut rendered = None;
-            let _ = view.update(app, |this, cx| {
-                rendered = Some(this.render_transcript_item(ix, c, mono.clone(), cx));
-            });
-            rendered.unwrap_or_else(|| gpui::div().into_any_element())
-        })
-        .w_full()
-        .min_w(px(0.0))
-        .px(px(SPACE_MD - SPACE_XS))
-        .py(px(SPACE_MD))
+        div()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .child(
+                list(state, move |ix, _window, app| {
+                    let mut rendered = None;
+                    let _ = view.update(app, |this, cx| {
+                        rendered = Some(this.render_transcript_item(ix, c, mono.clone(), cx));
+                    });
+                    rendered.unwrap_or_else(|| gpui::div().into_any_element())
+                })
+                .size_full()
+                .px(px(SPACE_MD - SPACE_XS))
+                .py(px(SPACE_MD)),
+            )
+            .child(self.transcript_scrollbar())
     }
 
     fn empty_state_panel(&self, c: &Colors, mono: &gpui::SharedString) -> gpui::Div {

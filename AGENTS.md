@@ -1,24 +1,24 @@
 # AGENTS.md
 
-Budget: this file stays <= 16384 bytes (`wc -c AGENTS.md`). It is injected into every prompt capped at 16 KB, so text past the cap is dropped. Compress before adding; tables beat prose.
+Budget: <= 16384 bytes (`wc -c AGENTS.md`); injected into every prompt capped at 16 KB. Compress before adding; tables beat prose.
 
 ## Rules
 
-- Shared Cargo target is mandatory: every worktree uses `/home/ayman/Projects/ordust/target` via checked-in `.cargo/config.toml` (`[build] target-dir`) and its `target` symlink. Never create per-worktree/tmp target dirs (`/tmp/ordust-*-target`). Before running Cargo, verify `readlink -f target` points at the main target.
-- Compile budget: `.cargo/config.toml` sets `jobs = 4` on the shared target; keep it. Iterate with targeted tests (`cargo test --test <group> <module>::`) and run full `cargo test` + `cargo build --release` once as the final serial gate on `master`. Worktree workers run ONLY targeted tests (and optional debug `cargo build` with `scripts/screenshot.sh ... target/debug/ordust` for screenshots) and NEVER run `cargo build --release`: the shared target release binary is the user's installed `ordust`, and a worktree release build overwrites it with that branch's code. Only Angel rebuilds release on `master` after merging. Never run heavy Cargo builds from multiple worktrees concurrently and never override `CARGO_TARGET_DIR` away from the shared target.
+- Shared Cargo target mandatory: every worktree uses `/home/ayman/Projects/ordust/target` via checked-in `.cargo/config.toml` (`[build] target-dir`) and its `target` symlink; never create per-worktree/tmp target dirs (`/tmp/ordust-*-target`). Before Cargo, verify `readlink -f target` points at the main target.
+- Compile budget: `.cargo/config.toml` sets `jobs = 4`; keep it. Iterate with targeted tests (`cargo test --test <group> <module>::`) and run full `cargo test` + `cargo build --release` once as the final serial gate on `master`. Worktree workers run ONLY targeted tests (plus optional debug `cargo build` with `scripts/screenshot.sh ... target/debug/ordust`) and NEVER `cargo build --release`: the shared target release binary is the user's installed `ordust` and a worktree release build overwrites it. Only Angel rebuilds release on `master` after merging. Never run heavy Cargo builds concurrently across worktrees or override `CARGO_TARGET_DIR`.
 - No comments in code (`//`, `///`, `/* */`) in `src/` or `tests/`.
 - Any source or test file over 500 lines must be split into submodules; keep the public API re-exported from the crate root so `main.rs` and tests keep compiling unchanged.
 - Green gate before each commit: `cargo test` exit 0, `cargo build --release` exit 0, `grep -rnE '^\s*(//|/\*|\*)' src tests` empty, every `.rs` file <= 500 lines, and `AGENTS.md` + `README.md` updated.
-- Release handoff: when Angel finishes and merges work on `master`, Angel must rebuild the main release binary (`cargo build --release` in `/home/ayman/Projects/ordust`), verify `~/.local/bin/ordust` resolves to the rebuilt `target/release/ordust`, and mention the rebuild in the final report so the user can test immediately with `ordust`.
-- Security and state: never touch real `~/.config/ordust` or `~/.local/state/ordust`; tests and scratch state use `/tmp/ordust-scratch` or `/tmp/ordust-*`; config/credential files mode 600; never print secrets; no real API calls in tests (use `tests/common/mod.rs` fake SSE server); no new dependencies unless explicitly requested; bundled Ordo profile/skill markdown under `assets/ordo/` is preloaded (canonical, editable in repo; `~/.agents/skills/ordo-orchestration` and `~/.agents/skills/ordust` are excluded), no dynamic skill discovery.
+- Release handoff: after merging on `master`, Angel rebuilds the main release binary (`cargo build --release` in `/home/ayman/Projects/ordust`), verifies `~/.local/bin/ordust` resolves to `target/release/ordust`, and mentions it in the final report.
+- Security and state: never touch real `~/.config/ordust` or `~/.local/state/ordust`; use `/tmp/ordust-scratch` or `/tmp/ordust-*` for tests/scratch; config/credential files mode 600; never print secrets; no real API calls in tests (`tests/common/mod.rs` fake SSE server); no new deps unless requested; bundled `assets/ordo/` markdown is canonical and preloaded (editable in repo; `~/.agents/skills/ordo-orchestration` and `~/.agents/skills/ordust` excluded), no dynamic skill discovery.
 - Keep `ordust tree` read-only; keep config/key/model resolution pre-alternate-screen.
-- UI changes must be verified with rendered screenshots (Wayland `grim`) of each changed element/page, not only unit tests, model checks or greps. Use the shared helper `scripts/screenshot.sh <STATE_DIR> <OUT.png> [BIN]` (absolute path `/home/ayman/Projects/ordust/scripts/screenshot.sh` from worktrees): it starts an isolated headless `cage` compositor (`WLR_BACKENDS=headless`, software `gles2`, private `XDG_RUNTIME_DIR`, no parent Wayland/X11 connection and no `WLR_XWAYLAND`) in a 1920x1080 output, runs `BIN` off-screen against a scratch state/config under `/tmp/ordust-*` (config mode 600), captures with `grim -o HEADLESS-1` once rendered, kills everything, and cleans up. Worktrees must invoke the absolute main helper `/home/ayman/Projects/ordust/scripts/screenshot.sh`. It must never open a window, take focus, or touch the user's live compositor or desktop; never run `hyprctl output create headless`, `hyprctl dispatch`, `cage` on the live display, or `grim` against the user's live compositor; never move/switch the user's workspace, focus, pointer, or windows; never leave windows/processes/headless outputs behind; never touch real user state/config. Inspect the PNG and fix visual defects before commit. For overlay states that need temporary code edits, patch then revert only the temporary block, never `git checkout` files with real changes.
+- UI changes must be verified with rendered screenshots (Wayland `grim`) of each changed element/page, not only unit tests, model checks or greps. Use `/home/ayman/Projects/ordust/scripts/screenshot.sh <STATE_DIR> <OUT.png> [BIN]` from worktrees: isolated headless `cage` (`WLR_BACKENDS=headless`, software `gles2`, private `XDG_RUNTIME_DIR`, no `WLR_XWAYLAND`, no parent Wayland/X11), 1920x1080, `BIN` off-screen against `/tmp/ordust-*` state/config (mode 600), `grim -o HEADLESS-1`, then kills and cleans up. Never open a window, take focus, touch the live compositor/desktop/state/config, run `hyprctl`, `cage` on live display or `grim` on live compositor, or move/switch the user's workspace/focus/pointer/windows; leave no processes/outputs behind. Inspect the PNG and fix defects before commit. For temporary overlay states, patch then revert only the temporary block, never `git checkout` files with real changes.
 
 ## Overview
 
-Rust CLI + GPUI GUI agent harness streaming OpenAI-compatible chat completions; all agent turns run in-process, no external orchestrator.
-Data flow: args/env/config -> config + state dir -> engine loop -> compaction -> streaming request -> event sink -> tool execution -> state and session files.
-Bundled `assets/ordo/` holds Ordo core, role profiles and skills, preloaded into every prompt; Ordo state lives under the state dir.
+Rust CLI + GPUI GUI harness streaming OpenAI-compatible chat completions; all agent turns run in-process.
+Data flow: args/env/config -> config + state dir -> engine loop -> compaction -> streaming request -> event sink -> tools -> state/session files.
+`assets/ordo/` holds bundled Ordo core, profiles and skills; Ordo state lives under the state dir.
 Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install-desktop.sh` installs `packaging/ordust.desktop` (StartupWMClass=ordust) and `packaging/ordust.svg` under hicolor/scalable/apps.
 
 ## Project map
@@ -110,7 +110,7 @@ Packaging (B8): `README.md` documents `cargo install --path .`; `scripts/install
 | `src/gui/model/tool_ux.rs` | tool previews, approval cards, question widget answers |
 | `src/gui/model/transcript.rs` | transcript rows, status bar |
 | `src/gui/model/tree.rs` | sidebar tree rows, hit-test |
-| `src/gui/model/virtual_window.rs` | visible line window |
+| `src/gui/model/transcript_list.rs` | gpui::List follow/scroll helper |
 | `src/gui/model/workspaces.rs` | workspace prompts, confirm |
 | `src/gui/view.rs` | GPUI view shell, timers |
 | `src/gui/view/actions.rs` | action side effects |

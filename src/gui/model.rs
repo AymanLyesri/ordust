@@ -39,7 +39,7 @@ pub use context_menu::{ContextItem, ContextMenu, CONTEXT_MENU_HINT_HEIGHT, CONTE
 pub use diff_view::{diff_collapse_plan, DIFF_COLLAPSE_LINES};
 pub use display::{is_markdown_line, soft_break_long_tokens, SOFT_BREAK, SOFT_BREAK_CAP};
 pub use message_layout::{is_right_aligned, message_prefix, USER_BUBBLE_MAX_WIDTH};
-pub use transcript_list::{follow_list, new_list, scroll_by_user_keeps_follow, scroll_max_pixels, scroll_pixels_top, page_scroll_delta, reengage_follow, scroll_by_user, scroll_to_item, wheel_scroll_lines, TranscriptSync, SyncRow, PAGE_SCROLL_RATIO, TRANSCRIPT_OVERDRAW_PX};
+pub use transcript_list::{apply_user_scroll, follow_list, new_list, page_scroll_delta, reengage_follow, scroll_by_user, scroll_to_item, wheel_scroll_lines, TranscriptSync, SyncRow, PAGE_SCROLL_RATIO, TRANSCRIPT_OVERDRAW_PX};
 pub use search::matching_lines;
 pub use spinner::{format_tree_row_at, spinner_frame, status_glyph_at, tree_glyph_at, SPINNER_FRAMES};
 pub use tree::{format_tree_row, git_branch, hit_test, needs_attention, status_glyph, tree_detail_line, tree_row_top, tree_rows, tree_waiting_text, verify_badge, waiting_descendants, TreeRow, MAX_TREE_TEXT, NERD_MONO_FONT, WAITING_GLYPH, WORKSPACE_ADD_RIGHT, WORKSPACE_ADD_WIDTH};
@@ -75,7 +75,6 @@ pub struct GuiState {
     pub prompt_workspace: Option<String>,
     pub transcript_list: ListState,
     pub transcript_sync: TranscriptSync,
-    pub transcript_follow: bool,
     pub status_line: String,
     pub queued: HashMap<String, usize>,
     pub queued_prompts: HashMap<String, Vec<String>>,
@@ -173,7 +172,6 @@ impl GuiState {
             prompt_workspace: None,
             transcript_list,
             transcript_sync,
-            transcript_follow: true,
             status_line: String::new(),
             queued: HashMap::new(),
             queued_prompts: HashMap::new(),
@@ -410,37 +408,11 @@ impl GuiState {
         sync.replace(lines, list);
     }
 
-    pub fn follow_output(&mut self) {
-        self.transcript_follow = true;
-        follow_list(&self.transcript_list);
-    }
-
-    pub fn pin_output(&mut self) {
-        self.transcript_follow = false;
-        self.transcript_list.pause_following_tail();
-    }
-
-    pub fn user_scroll_output(&mut self, delta_px: f32) {
-        let was_following = self.transcript_follow;
-        let list = self.transcript_list.clone();
-        list.set_follow_mode(if was_following {
-            gpui::FollowMode::Tail
-        } else {
-            gpui::FollowMode::Normal
-        });
-        let _ = scroll_by_user_keeps_follow(&list, delta_px);
-        self.transcript_follow = was_following && delta_px < 0.0 && scroll_max_pixels(&list) <= 0.0;
-        self.transcript_list = list;
-    }
-
-    pub fn reveal_transcript_item(&mut self, ix: usize) {
-        scroll_to_item(&self.transcript_list, ix);
-        self.transcript_follow = false;
-    }
-
-    pub fn is_following_output(&self) -> bool {
-        self.transcript_follow
-    }
+    pub fn follow_output(&mut self) { follow_list(&self.transcript_list); }
+    pub fn pin_output(&mut self) { self.transcript_list.pause_following_tail(); }
+    pub fn user_scroll_output(&mut self, delta_px: f32) { apply_user_scroll(&self.transcript_list, delta_px); }
+    pub fn reveal_transcript_item(&mut self, ix: usize) { scroll_to_item(&self.transcript_list, ix); }
+    pub fn is_following_output(&self) -> bool { self.transcript_list.is_following_tail() }
 
     pub fn context_usage(&self) -> (usize, usize) {
         let tokens = self.selected_agent()

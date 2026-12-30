@@ -74,9 +74,11 @@ fn wheel_delta_sign_is_inverted_for_content_scrolling() {
     view.user_scroll_output(wheel_scroll_lines(60.0) as f32 * 20.0);
     assert!(!view.is_following_output());
     let pinned = view.transcript_list.logical_scroll_top();
-    view.user_scroll_output(100.0);
+    view.user_scroll_output(20.0);
     assert!(!view.is_following_output());
-    assert!(view.transcript_list.logical_scroll_top().item_ix <= pinned.item_ix);
+    assert!(view.transcript_list.logical_scroll_top().item_ix >= pinned.item_ix);
+    view.user_scroll_output(200.0);
+    assert!(view.is_following_output());
     view.follow_output();
     assert!(view.is_following_output());
     let _ = gpui::px(1.0);
@@ -301,7 +303,7 @@ fn external_reload_follows_selected_new_messages_without_yanking_pinned_scroll()
     assert_eq!(view.transcript_list.item_count(), 1);
     assert!(view.is_following_output());
 
-    view.user_scroll_output(1000.0);
+    view.user_scroll_output(-1000.0);
     assert!(!view.is_following_output());
     let pinned = view.transcript_list.logical_scroll_top();
     let a1_line = serde_json::to_string(&[Message { role: "user".into(), content: Some("later external".into()), tool_calls: None, tool_call_id: None, name: None, reasoning: None, images: None }]).unwrap();

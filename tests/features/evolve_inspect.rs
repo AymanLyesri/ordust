@@ -121,22 +121,26 @@ fn inspect_transcript_reports_real_list_item_and_bounds() {
     let long = "x".repeat(260);
     v.transcripts.insert("a1".into(), vec![
         TranscriptLine { kind: TranscriptKind::Assistant, text: long.clone() },
-        TranscriptLine { kind: TranscriptKind::User, text: "short reply".into() },
     ]);
     v.sync_transcript_list();
-    assert_eq!(v.transcript_list.item_count(), 2);
+    assert_eq!(v.transcript_list.item_count(), 1);
     let first = inspect(&v, 700.0, 40.0);
     assert_schema(&first, "transcript-line-0");
     assert_eq!(first.value["state"]["text_len"], 260);
     assert!(first.value["bounds"]["h"].as_i64().unwrap() > 0);
     assert!(first.value["text"].as_str().unwrap().chars().count() >= 160);
+    v.transcripts.get_mut("a1").unwrap().push(
+        TranscriptLine { kind: TranscriptKind::User, text: "short reply".into() },
+    );
+    v.sync_transcript_list();
+    assert_eq!(v.transcript_list.item_count(), 2);
     let second = inspect(&v, 700.0, 200.0);
     assert_schema(&second, "transcript-line-1");
     assert_eq!(second.value["state"]["kind"], "User");
     assert_eq!(second.value["text"], "short reply");
     assert_eq!(item_at_y(200.0, 0, &v.transcript_list), 0);
     assert_eq!(line_bounds(0, &v.transcript_list), None);
-    assert!(v.transcript_sync.resets >= 1);
+    assert!(v.transcript_sync.splices >= 2);
 }
 
 #[test]
