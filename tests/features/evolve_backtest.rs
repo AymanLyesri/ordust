@@ -62,14 +62,13 @@ fn bundled_task_and_objective() {
 
 #[test]
 fn multitask_bundled_task_and_objective() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = root.join("assets/benchmark/multitask-pages.md");
-    let (name, text, objective) = ordust::backtest::load_task(Some(path.to_str().unwrap())).unwrap();
-    assert!(name.ends_with("assets/benchmark/multitask-pages.md"));
+    let text = include_str!("../../assets/benchmark/multitask-pages.md");
     assert!(text.contains("four independent, self-contained websites"));
-    let objective = objective.expect("multitask objective");
+    let objective = ordust::backtest::task::objective_block(text).unwrap().expect("multitask objective");
     assert!(objective.contains("node --check notes/notes.js"));
     assert!(objective.contains("pulse/status.js"));
+    let cmd = ordust::backtest::objective_cmd("/tmp/plain", Some(&objective));
+    assert!(cmd.contains("ORQ_BENCH_OBJECTIVE_EOF"));
 }
 
 #[test]
@@ -404,7 +403,7 @@ for a in "$@"; do
   prev="$a"
 done
 cat > /dev/null
-setsid env ORDUST_STATE_DIR="$state" bash -c 'sleep 1; echo pass > ok.txt' --state-dir "$state" < /dev/null > /dev/null 2>&1 &
+setsid bash -c 'sleep 0.3; setsid env ORDUST_STATE_DIR="$0" bash -c "sleep 1; echo pass > ok.txt" --state-dir "$0" < /dev/null > /dev/null 2>&1 &' "$state" < /dev/null > /dev/null 2>&1 &
 "#;
     write_exec(path, body);
 }
